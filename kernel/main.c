@@ -1,9 +1,10 @@
 /*
- * MAYNIX Kernel Entry Point (maynix/kernel/main.c)
- *   Unix-like operating system with self-hosting native toolchain (cc, as),
- *   hierarchical MFS filesystem + block disk persistence, pipes/redirection,
- *   MEXE native executable loader, kernel syscall ABI, and hardware-timer
- *   preemptive multitasking.
+ * MAYNIX 1.0 Kernel Entry Point (maynix/kernel/main.c)
+ *   - Booted via Stage-1 ROM -> Stage-2 Hardware-Probing Bootloader (or direct)
+ *   - Banked Muxer VMM (8 windows, 16x4Kw banks) + SHRAM-backed MFS2
+ *   - Hardware Drivers (BLK, DMA, DIV, FPU, FB, PS2, SMP/CoreCtrl)
+ *   - Self-Hosting Optimizing C Compiler (cc -O2), 2-pass Assembler (as), Disassembler (dis)
+ *   - Hardware-Timer Preemptive Multitasking + Unix Shell (sh)
  */
 
 #include "../include/maynix/hw.h"
@@ -11,31 +12,32 @@
 #include "../include/maynix/exec.h"
 #include "../include/libc/string.h"
 #include "kmem.h"
+#include "vmm.h"
+#include "res.h"
 #include "fs.h"
 #include "io.h"
 #include "proc.h"
 #include "syscall.h"
+#include "../drivers/dma.h"
+#include "../drivers/math_hw.h"
+#include "../drivers/fb.h"
+#include "../drivers/smp.h"
 #include "../toolchain/cc.h"
 #include "../toolchain/as.h"
+#include "../toolchain/dis.h"
 #include "../user/coreutils.h"
 #include "../user/sh.h"
 
 int main(void) {
-    /* Map core hardware windows */
-    mux_map(SHRAM_WIN, TILE_SHRAM, 0);
-    mux_map(MBOX0_WIN, TILE_MBOX0, 0);
-    mux_map(BLK_WIN,   TILE_BLK,   0);
-
+    vmm_init();
+    res_init();
     kmem_init();
     io_reset();
     ksys_init();
     mfs_init_root();
     proc_init();
 
-    /* Print /etc/motd on boot */
     cmd_cat("/etc/motd");
-
-    /* Launch Unix shell (init -> sh) */
     sh_main();
     halt();
     return 0;

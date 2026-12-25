@@ -40,5 +40,10 @@
 #define SYS_PUTC       13
 #define SYS_GETC       14
 #define SYS_SYNC       15
+#define SYS_BANK_ALLOC 16
+#define SYS_BANK_FREE  17
+#define SYS_BANK_MAP   18
+#define SYS_SDIV       19
+#define SYS_SMOD       20
 
 #endif

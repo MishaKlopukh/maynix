@@ -5,12 +5,8 @@
 
 /* ============================================================================
  * MAYNIX Unix Shell (`sh`)
- *   Supports:
- *     - Pipelines: `cmd1 | cmd2 | cmd3`
- *     - I/O redirection: `> file`, `>> file`, `< file`
- *     - Quoted arguments: `echo "hello world"`
- *     - `$?` last exit code expansion
- *     - `/bin` PATH resolution for compiled MEXE binaries
+ *   Supports pipelines (`|`), redirection (`>`, `>>`, `<`), quotes, `$?`,
+ *   `/bin` PATH lookup, and optimizing `cc [-O0|-O2]` / `as` / `dis`.
  * ============================================================================ */
 
 int g_last_rc;
@@ -59,16 +55,24 @@ static int sh_exec_single(int argc) {
         return 0;
     }
     if (k_strcmp(cmd, "help") == 0) {
-        k_puts("MAYNIX sh: ls cat echo pwd cd mkdir rm cp wc grep cc as ps preempt uname free df sync mount cores halt\n");
-        k_puts("Supports pipes (|), redirection (>, >>, <), $?, and /bin MEXE execution.\n");
+        k_puts("MAYNIX 1.0 sh: ls cat head echo pwd cd mkdir rm cp mv touch stat wc grep\n");
+        k_puts("  toolchain: cc [-O0|-O2] <src> [-o <out>], as <src> [-o <out>], dis <bin>\n");
+        k_puts("  system: uname dmesg uptime free df lsmem lstiles ps preempt cores smpbench hwbench gui sync mount halt\n");
         return 0;
     }
-    if (k_strcmp(cmd, "uname") == 0)   return cmd_uname();
-    if (k_strcmp(cmd, "free") == 0)    return cmd_free();
-    if (k_strcmp(cmd, "df") == 0)      return cmd_df();
-    if (k_strcmp(cmd, "ps") == 0)      return cmd_ps();
-    if (k_strcmp(cmd, "preempt") == 0) return cmd_preempt();
-    if (k_strcmp(cmd, "cores") == 0)   return cmd_cores();
+    if (k_strcmp(cmd, "uname") == 0)    return cmd_uname();
+    if (k_strcmp(cmd, "dmesg") == 0)    return cmd_dmesg();
+    if (k_strcmp(cmd, "uptime") == 0)   { k_puts("cycles="); k_putint(hw_cycles()); k_putc('\n'); return 0; }
+    if (k_strcmp(cmd, "free") == 0)     return cmd_free();
+    if (k_strcmp(cmd, "df") == 0)       return cmd_df();
+    if (k_strcmp(cmd, "lsmem") == 0)    return cmd_lsmem();
+    if (k_strcmp(cmd, "lstiles") == 0)  return cmd_lstiles();
+    if (k_strcmp(cmd, "ps") == 0)       return cmd_ps();
+    if (k_strcmp(cmd, "preempt") == 0)  return cmd_preempt();
+    if (k_strcmp(cmd, "cores") == 0)    return cmd_cores();
+    if (k_strcmp(cmd, "hwbench") == 0)  return cmd_hwbench();
+    if (k_strcmp(cmd, "smpbench") == 0) return cmd_smpbench();
+    if (k_strcmp(cmd, "gui") == 0)      return cmd_gui();
     if (k_strcmp(cmd, "pwd") == 0) {
         char p[64];
         mfs_pwd_str(g_cwd, p);
@@ -78,17 +82,17 @@ static int sh_exec_single(int argc) {
     if (k_strcmp(cmd, "cd") == 0) {
         const char *p = (argc >= 2) ? sh_arg(1) : "/";
         int ino = mfs_resolve(g_cwd, p);
-        if (ino < 0 || g_inodes[ino].type != FT_DIR) {
-            k_puts("cd: not a directory\n");
-            return 1;
-        }
+        if (ino < 0 || g_inodes[ino].type != FT_DIR) { k_puts("cd: not a directory\n"); return 1; }
         g_cwd = ino;
         return 0;
     }
     if (k_strcmp(cmd, "ls") == 0)    return cmd_ls(argc >= 2 ? sh_arg(1) : "");
     if (k_strcmp(cmd, "cat") == 0)   return cmd_cat(argc >= 2 ? sh_arg(1) : "");
+    if (k_strcmp(cmd, "head") == 0)  return cmd_head(argc >= 2 ? sh_arg(1) : "");
     if (k_strcmp(cmd, "wc") == 0)    return cmd_wc(argc >= 2 ? sh_arg(1) : "");
     if (k_strcmp(cmd, "grep") == 0)  return cmd_grep(argc >= 2 ? sh_arg(1) : "", argc >= 3 ? sh_arg(2) : "");
+    if (k_strcmp(cmd, "stat") == 0)  return argc >= 2 ? cmd_stat(sh_arg(1)) : 1;
+    if (k_strcmp(cmd, "dis") == 0)   return argc >= 2 ? cmd_dis(sh_arg(1)) : 1;
     if (k_strcmp(cmd, "mkdir") == 0) {
         if (argc < 2 || mfs_mkdir(g_cwd, sh_arg(1)) < 0) { k_puts("mkdir: failed\n"); return 1; }
         return 0;
@@ -104,6 +108,10 @@ static int sh_exec_single(int argc) {
     if (k_strcmp(cmd, "cp") == 0) {
         if (argc < 3) { k_puts("usage: cp <src> <dst>\n"); return 1; }
         return cmd_cp(sh_arg(1), sh_arg(2));
+    }
+    if (k_strcmp(cmd, "mv") == 0) {
+        if (argc < 3) { k_puts("usage: mv <src> <dst>\n"); return 1; }
+        return cmd_mv(sh_arg(1), sh_arg(2));
     }
     if (k_strcmp(cmd, "echo") == 0) {
         int i;
@@ -123,16 +131,24 @@ static int sh_exec_single(int argc) {
     }
     if (k_strcmp(cmd, "mount") == 0) {
         int n = mfs_mount();
-        if (n < 0) { k_puts("mount: no valid MFS1 disk\n"); return 1; }
+        if (n < 0) { k_puts("mount: no valid MFS2 disk\n"); return 1; }
         k_puts("mount: loaded "); k_putint(n); k_puts(" inodes\n");
         return 0;
     }
     if (k_strcmp(cmd, "cc") == 0) {
-        if (argc < 2) { k_puts("usage: cc <src.c> [-o <out>]\n"); return 1; }
+        int opt = 2;
+        const char *srcp = "";
         const char *outp = "a.out";
-        if (argc >= 4 && k_strcmp(sh_arg(2), "-o") == 0) outp = sh_arg(3);
-        else if (argc >= 3 && sh_arg(2)[0] != '-') outp = sh_arg(2);
-        return cmd_cc(sh_arg(1), outp);
+        int i = 1;
+        while (i < argc) {
+            if (k_strcmp(sh_arg(i), "-O0") == 0) { opt = 0; i++; }
+            else if (k_strcmp(sh_arg(i), "-O2") == 0) { opt = 2; i++; }
+            else if (k_strcmp(sh_arg(i), "-o") == 0 && i + 1 < argc) { outp = sh_arg(i + 1); i += 2; }
+            else if (srcp[0] == 0) { srcp = sh_arg(i); i++; }
+            else { outp = sh_arg(i); i++; }
+        }
+        if (srcp[0] == 0) { k_puts("usage: cc [-O0|-O2] <src.c> [-o <out>]\n"); return 1; }
+        return cmd_cc(srcp, outp, opt);
     }
     if (k_strcmp(cmd, "as") == 0) {
         if (argc < 2) { k_puts("usage: as <src.s> [-o <out>]\n"); return 1; }
@@ -142,13 +158,12 @@ static int sh_exec_single(int argc) {
         return cmd_as(sh_arg(1), outp);
     }
 
-    /* Try executing a compiled MEXE binary (direct path or /bin/<cmd>) */
+    /* Direct path or /bin/<cmd> MEXE execution */
     int ino = mfs_resolve(g_cwd, cmd);
     if (ino < 0 || g_inodes[ino].type != FT_BIN) {
         char binpath[48];
         k_strcpy(binpath, "/bin/");
-        int blen = 5;
-        int i = 0;
+        int blen = 5, i = 0;
         while (cmd[i] && blen < 47) binpath[blen++] = cmd[i++];
         binpath[blen] = 0;
         ino = mfs_resolve(0, binpath);
@@ -163,11 +178,10 @@ static int sh_exec_single(int argc) {
     return 127;
 }
 
-/* Parse & execute a single stage with optional >, >>, < redirections */
 static int sh_run_stage(const char *seg, int seg_len, int pipe_in, int pipe_out) {
     int raw_argc = sh_tokenize(seg, seg_len);
     int argc = 0;
-    int redir_out_mode = 0; /* 1=trunc, 2=append */
+    int redir_out_mode = 0;
     char redir_out_path[32];
     int redir_in = 0;
     char redir_in_path[32];
@@ -196,7 +210,6 @@ static int sh_run_stage(const char *seg, int seg_len, int pipe_in, int pipe_out)
         }
     }
 
-    /* Configure stdin */
     if (redir_in) {
         int ino = mfs_resolve(g_cwd, redir_in_path);
         if (ino < 0) { io_reset(); k_puts("sh: cannot open input\n"); return 1; }
@@ -210,7 +223,6 @@ static int sh_run_stage(const char *seg, int seg_len, int pipe_in, int pipe_out)
         g_in_mode = IO_CONSOLE;
     }
 
-    /* Configure stdout */
     if (pipe_out) {
         g_out_mode = IO_PIPE;
         g_pipe_b_len = 0;
@@ -238,7 +250,6 @@ static int sh_run_stage(const char *seg, int seg_len, int pipe_in, int pipe_out)
 
 static void sh_exec_line(const char *line) {
     int len = k_strlen(line);
-    /* Find pipe '|' positions (outside quotes) */
     int starts[6];
     int ends[6];
     int nstages = 0;

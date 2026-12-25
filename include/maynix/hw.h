@@ -31,11 +31,12 @@
 /* Core Control Registers (Tile 0x380 + k) */
 #define CCTRL_RST         0
 #define CCTRL_HALTED      1
-#define CCTRL_LOAD_ADDR   2
-#define CCTRL_LOAD_DATA   3
-#define CCTRL_INT_VEC     4
-#define CCTRL_INT_EN      5
-#define CCTRL_IPI         6
+#define CCTRL_IPI         2
+#define CCTRL_INT_VEC     3
+#define CCTRL_INT_EN      4
+#define CCTRL_LOAD_ADDR   6
+#define CCTRL_LOAD_DATA   7
+#define SHRAM_LOCK        0x1FFFF
 
 /* Kernel Window Convention:
  *   Window 0 (0x10000): Shared SRAM (Tile 0x100)
