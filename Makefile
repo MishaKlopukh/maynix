@@ -22,9 +22,9 @@ SRCS := kernel/main.c \
         toolchain/cc.h toolchain/as.h toolchain/dis.h \
         user/coreutils.h user/wm.h user/sh.h
 
-.PHONY: all clean run run32 test test-emu test-rtl
+.PHONY: all clean run run32 run-gui run-wm test test-unified test-emu test-rtl
 
-all: $(BUILD)/maynix_ld $(BUILD)/maynix64.img $(BUILD)/maynix32.img $(BUILD)/stage1_64.bin $(BUILD)/stage1_32.bin
+all: $(BUILD)/maynix_ld $(BUILD)/cc_host $(BUILD)/as_host $(BUILD)/maynix64.img $(BUILD)/maynix32.img $(BUILD)/stage1_64.bin $(BUILD)/stage1_32.bin
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -34,6 +34,12 @@ $(BUILD)/mkdisk: tools/mkdisk.c | $(BUILD)
 
 $(BUILD)/maynix_ld: tools/maynix_ld.c | $(BUILD)
 	$(HOST_CC) -o $@ $<
+
+$(BUILD)/cc_host: toolchain/cc_host.c toolchain/cc.h include/libc/string.h | $(BUILD)
+	$(HOST_CC) -Wno-unused-function -o $@ toolchain/cc_host.c
+
+$(BUILD)/as_host: toolchain/as_host.c toolchain/as.h toolchain/cc.h include/libc/string.h | $(BUILD)
+	$(HOST_CC) -Wno-unused-function -o $@ toolchain/as_host.c
 
 $(BUILD)/maynix_cc: toolchain/maynix_cc.c | $(BUILD)
 	$(HOST_CC) -o $@ $<
@@ -98,7 +104,19 @@ test-rtl: all
 	@echo "=== MAYNIX 1.0 (64b) on 4-Core Verilator RTL ==="
 	@printf 'uname\ncc /src/fib.c -o /bin/fib\ncc -O2 /src/opt.c -o /bin/opt2\ncc /src/bank.c -o /bin/bank\ncc /src/full_c.c -o /bin/full_c\nfib\nopt2\nbank\nfull_c\nsmpbench\nhwbench\npreempt\nhalt\n' | $(RTL64) -v -c 0:$(BUILD)/maynix64.bin -c 1:$(WORKER64) -c 2:$(WORKER64) -c 3:$(WORKER64)
 
-test: test-emu test-rtl
+test-unified: $(BUILD)/cc_host $(BUILD)/as_host
+	@echo "=== Unified Single-Source Toolchain (cc.h / as.h running on Host) ==="
+	$(BUILD)/cc_host -64 -O2 -I apps -o $(BUILD)/app_hello64.mexe apps/hello.c
+	$(BUILD)/cc_host -64 -O2 -I apps -o $(BUILD)/app_fib64.mexe   apps/fib.c
+	$(BUILD)/cc_host -64 -O0 -I apps -o $(BUILD)/app_opt0_64.mexe apps/opt.c
+	$(BUILD)/cc_host -64 -O2 -I apps -o $(BUILD)/app_opt2_64.mexe apps/opt.c
+	$(BUILD)/cc_host -64 -O2 -I apps -o $(BUILD)/app_bank64.mexe  apps/bank.c
+	$(BUILD)/cc_host -64 -O2 -I apps -o $(BUILD)/app_full64.mexe  apps/full_c.c
+	$(BUILD)/as_host -64             -o $(BUILD)/app_add64.mexe   apps/add.s
+	$(BUILD)/cc_host -32 -O2 -I apps -o $(BUILD)/app_full32.mexe  apps/full_c.c
+	$(BUILD)/as_host -32             -o $(BUILD)/app_add32.mexe   apps/add.s
+
+test: test-unified test-emu test-rtl
 
 clean:
 	rm -rf $(BUILD)

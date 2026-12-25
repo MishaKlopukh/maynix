@@ -1,6 +1,7 @@
 #ifndef MAYNIX_CC_H
 #define MAYNIX_CC_H
 
+#ifndef MAYNIX_HOST
 #include "../include/maynix/hw.h"
 #include "../include/maynix/syscall.h"
 #include "../include/maynix/exec.h"
@@ -8,6 +9,16 @@
 #include "../kernel/fs.h"
 #include "../kernel/io.h"
 #include "../kernel/syscall.h"
+#define CC_WORD int
+#define CC_ONE  1
+#else
+#include <stdint.h>
+#include "../include/maynix/syscall.h"
+#include "../include/maynix/exec.h"
+#include "../include/libc/string.h"
+#define CC_WORD int64_t
+#define CC_ONE  ((int64_t)1)
+#endif
 
 /* ============================================================================
  * MAYNIX Self-Hosting Full-Featured Optimizing C Compiler (`cc`)
@@ -45,7 +56,7 @@
 #define MX_REL_RA 3
 #define MX_REL_RB 2
 
-int *g_cc_out;
+CC_WORD *g_cc_out;
 int  g_cc_cap;
 int  g_cc_len;
 int  g_cc_is64;
@@ -121,14 +132,14 @@ int g_cc_brk_slots[24];
 int g_cc_nbrk;
 int g_cc_cont_target;
 
-static void cc_w(int w) {
+static void cc_w(CC_WORD w) {
     if (g_cc_len < g_cc_cap) g_cc_out[g_cc_len++] = w;
     else g_cc_err = 1;
 }
 
 /* On-chip -O2 ALU Operand CSE tracker (invalidated at branch/call/label boundaries) */
-int g_cc_alua_w;
-int g_cc_alub_w;
+CC_WORD g_cc_alua_w;
+CC_WORD g_cc_alub_w;
 
 static void cc_cse_reset(void) {
     g_cc_alua_w = 0;
@@ -141,16 +152,16 @@ static void cc_swi1(int drs, int srs, int lit, int dst, int src) {
         if (drs == 0 && srs == 0 && lit == 1 && dst == src && dst >= 1 && dst <= 6) return;
         if (drs == 0 && srs == MX_REL_SP && lit == 0 && dst == MX_SP && src == 0) return;
     }
-    int one = 1;
-    int w = 0;
+    CC_WORD one = CC_ONE;
+    CC_WORD w = 0;
     if (g_cc_is64) {
-        int m24 = (1 << 24) - 1;
-        int m32 = ((one << 31) << 1) - 1;
-        w = (one << 63) | (drs << 60) | (srs << 57) | (lit << 56) |
-            ((dst & m24) << 32) | (src & m32);
+        CC_WORD m24 = (one << 24) - 1;
+        CC_WORD m32 = ((one << 31) << 1) - 1;
+        w = (one << 63) | ((CC_WORD)drs << 60) | ((CC_WORD)srs << 57) | ((CC_WORD)lit << 56) |
+            (((CC_WORD)dst & m24) << 32) | ((CC_WORD)src & m32);
     } else {
-        w = (one << 31) | (drs << 28) | (srs << 25) | (lit << 24) |
-            ((dst & 4095) << 12) | (src & 4095);
+        w = (one << 31) | ((CC_WORD)drs << 28) | ((CC_WORD)srs << 25) | ((CC_WORD)lit << 24) |
+            (((CC_WORD)dst & 4095) << 12) | ((CC_WORD)src & 4095);
     }
     /* -O2 ALU Operand CSE: skip redundant identical ALU_A (16) / ALU_B (17) load */
     if (g_cc_opt >= 2 && drs == 0 && srs == 0) {
@@ -173,18 +184,18 @@ static void cc_swi1(int drs, int srs, int lit, int dst, int src) {
 
 static int cc_swi0(int drs, int srs, int lit, int dst, int src) {
     cc_cse_reset();
-    int one = 1;
+    CC_WORD one = CC_ONE;
     if (g_cc_is64) {
-        int m56 = (one << 56) - 1;
-        int w = (drs << 60) | (srs << 57) | (lit << 56) | (dst & m56);
+        CC_WORD m56 = (one << 56) - 1;
+        CC_WORD w = ((CC_WORD)drs << 60) | ((CC_WORD)srs << 57) | ((CC_WORD)lit << 56) | ((CC_WORD)dst & m56);
         cc_w(w);
     } else {
-        int m24 = (1 << 24) - 1;
-        int w = (drs << 28) | (srs << 25) | (lit << 24) | (dst & m24);
+        CC_WORD m24 = (one << 24) - 1;
+        CC_WORD w = ((CC_WORD)drs << 28) | ((CC_WORD)srs << 25) | ((CC_WORD)lit << 24) | ((CC_WORD)dst & m24);
         cc_w(w);
     }
     int slot = g_cc_len;
-    cc_w(src);
+    cc_w((CC_WORD)src);
     return slot;
 }
 
@@ -196,16 +207,16 @@ static void cc_push_ra(void) {
 static void cc_pop_reg(int r) {
     /* Peephole: if previous 2 words were PUSH #RA and we're popping into RB/RA */
     if (g_cc_opt >= 2 && g_cc_len >= 2) {
-        int w_sp_dec = 0, w_st_ra = 0;
-        int one = 1;
+        CC_WORD w_sp_dec = 0, w_st_ra = 0;
+        CC_WORD one = CC_ONE;
         if (g_cc_is64) {
-            int m24 = (1 << 24) - 1;
-            int m32 = ((one << 31) << 1) - 1;
-            w_sp_dec = (one << 63) | (MX_REL_SP << 57) | ((MX_SP & m24) << 32) | ((-1) & m32);
-            w_st_ra  = (one << 63) | (MX_REL_SP << 60) | (one << 56) | (MX_RA & m32);
+            CC_WORD m24 = (one << 24) - 1;
+            CC_WORD m32 = ((one << 31) << 1) - 1;
+            w_sp_dec = (one << 63) | ((CC_WORD)MX_REL_SP << 57) | (((CC_WORD)MX_SP & m24) << 32) | ((CC_WORD)(-1) & m32);
+            w_st_ra  = (one << 63) | ((CC_WORD)MX_REL_SP << 60) | (one << 56) | ((CC_WORD)MX_RA & m32);
         } else {
-            w_sp_dec = (one << 31) | (MX_REL_SP << 25) | ((MX_SP & 4095) << 12) | ((-1) & 4095);
-            w_st_ra  = (one << 31) | (MX_REL_SP << 28) | (1 << 24) | (MX_RA & 4095);
+            w_sp_dec = (one << 31) | ((CC_WORD)MX_REL_SP << 25) | (((CC_WORD)MX_SP & 4095) << 12) | ((CC_WORD)(-1) & 4095);
+            w_st_ra  = (one << 31) | ((CC_WORD)MX_REL_SP << 28) | (one << 24) | ((CC_WORD)MX_RA & 4095);
         }
         if (g_cc_out[g_cc_len - 2] == w_sp_dec && g_cc_out[g_cc_len - 1] == w_st_ra) {
             g_cc_len -= 2;
@@ -327,7 +338,7 @@ static void cc_preprocess_str(const char *src, int depth) {
                     int ino = mfs_resolve(g_cwd, incp);
                     if (ino > 0 && g_inodes[ino].type == FT_FILE && g_inodes[ino].slot >= 0) {
                         char ibuf[MFS_DATA_CAP];
-                        int *idata = mfs_slot_ptr(g_inodes[ino].slot);
+                        CC_WORD *idata = mfs_slot_ptr(g_inodes[ino].slot);
                         int isz = g_inodes[ino].size;
                         if (isz >= MFS_DATA_CAP) isz = MFS_DATA_CAP - 1;
                         int k;
@@ -1711,7 +1722,9 @@ static int maynix_cc_compile(const char *src_text, int out_ino, int opt_lvl) {
     g_cc_err       = 0;
     g_cc_opt       = opt_lvl;
     g_cc_is64      = hw_is_64bit();
+#ifndef MAYNIX_HOST
     g_cc_base_addr = (int)g_exec_buf;
+#endif
     g_cc_nmacros   = 0;
     g_cc_nstructs  = 0;
     g_cc_nfuncs    = 0;
@@ -1769,7 +1782,8 @@ static int maynix_cc_compile(const char *src_text, int out_ino, int opt_lvl) {
 
     if (g_cc_err) return -1;
 
-    int *img = mfs_slot_ptr(g_inodes[out_ino].slot);
+    /* Write MEXE header + payload into output buffer / banked MFS slot */
+    CC_WORD *img = mfs_slot_ptr(g_inodes[out_ino].slot);
     img[0] = MEXE_MAGIC;
     img[1] = g_cc_is64 ? 64 : 32;
     img[2] = main_off;

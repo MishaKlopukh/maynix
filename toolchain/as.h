@@ -261,12 +261,16 @@ static int maynix_as_assemble(const char *src_text, int out_ino) {
     g_cc_is64 = hw_is_64bit();
     g_as_nlabels = 0;
 
+#ifndef MAYNIX_HOST
     int base_addr = (int)g_exec_buf;
+#else
+    int base_addr = g_cc_base_addr;
+#endif
     as_pass(src_text, 0, base_addr);
     if (!g_cc_err) as_pass(src_text, 1, base_addr);
     if (g_cc_err) return -1;
 
-    int *img = mfs_slot_ptr(g_inodes[out_ino].slot);
+    CC_WORD *img = mfs_slot_ptr(g_inodes[out_ino].slot);
     img[0] = MEXE_MAGIC;
     img[1] = g_cc_is64 ? 64 : 32;
     img[2] = 0;
