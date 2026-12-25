@@ -20,7 +20,7 @@ SRCS := kernel/main.c \
         kernel/kmem.h kernel/vmm.h kernel/res.h kernel/fs.h kernel/io.h kernel/proc.h kernel/syscall.h \
         drivers/dma.h drivers/math_hw.h drivers/fb.h drivers/smp.h \
         toolchain/cc.h toolchain/as.h toolchain/dis.h \
-        user/coreutils.h user/sh.h
+        user/coreutils.h user/wm.h user/sh.h
 
 .PHONY: all clean run run32 test test-emu test-rtl
 
@@ -39,7 +39,7 @@ $(BUILD)/stage1_32.bin: boot/stage1.masm | $(BUILD)
 	$(AS_MAYN) -32 -o $@ $<
 
 $(BUILD)/stage2.masm: boot/stage2.c include/maynix/hw.h | $(BUILD)
-	$(CC_MAYN) -O2 --org 0xC000 --sp 0xFC00 --soc ../../std/soc.masm -o $@ boot/stage2.c
+	$(CC_MAYN) -O2 --org 0xE000 --sp 0xFC00 --soc ../../std/soc.masm -o $@ boot/stage2.c
 
 $(BUILD)/stage2_64.bin: $(BUILD)/stage2.masm
 	$(AS_MAYN) -O2 -o $@ $<
@@ -69,13 +69,15 @@ run32: all
 	$(EMU32) -n 4 -B $(BUILD)/maynix32.img -c 0:$(BUILD)/stage1_32.bin -c 1:$(WORKER32) -c 2:$(WORKER32) -c 3:$(WORKER32)
 
 run-gui: all
-	printf 'gui -i\nhalt\n' | $(EMU64) -n 4 -G -B $(BUILD)/maynix64.img -c 0:$(BUILD)/stage1_64.bin -c 1:$(WORKER64) -c 2:$(WORKER64) -c 3:$(WORKER64)
+	printf 'wm -i\nhalt\n' | $(EMU64) -n 4 -G -B $(BUILD)/maynix64.img -c 0:$(BUILD)/stage1_64.bin -c 1:$(WORKER64) -c 2:$(WORKER64) -c 3:$(WORKER64)
+
+run-wm: run-gui
 
 test-emu: all
 	@cp $(BUILD)/maynix64.img $(BUILD)/test64.img
 	@cp $(BUILD)/maynix32.img $(BUILD)/test32.img
 	@echo "=== MAYNIX 1.0 (64b) 2-Stage Cold Boot + Optimizing CC + Banked VMM + SMP + HW + Preempt ==="
-	@printf 'uname\ndmesg\nlsmem\nlstiles\ndf\nfree\ncd /src\ncc hello.c -o /bin/hello\ncc fib.c -o /bin/fib\ncc -O0 opt.c -o /bin/opt0\ncc -O2 opt.c -o /bin/opt2\ncc bank.c -o /bin/bank\ncc full_c.c -o /bin/full_c\nas add.s -o /bin/add\ndis /bin/add\nhello | wc\nfib\nopt0\nopt2\nbank\nfull_c\nadd\necho $$?\nsmpbench\nhwbench\ngui\npreempt\nps\nsync\nhalt\n' | $(EMU64) -n 4 -B $(BUILD)/test64.img --fb-out $(BUILD)/maynix_gui64.ppm -c 0:$(BUILD)/stage1_64.bin -c 1:$(WORKER64) -c 2:$(WORKER64) -c 3:$(WORKER64)
+	@printf 'uname\ndmesg\nlsmem\nlstiles\ndf\nfree\ncd /src\ncc hello.c -o /bin/hello\ncc fib.c -o /bin/fib\ncc -O0 opt.c -o /bin/opt0\ncc -O2 opt.c -o /bin/opt2\ncc bank.c -o /bin/bank\ncc full_c.c -o /bin/full_c\nas add.s -o /bin/add\ndis /bin/add\nhello | wc\nfib\nopt0\nopt2\nbank\nfull_c\nadd\necho $$?\nsmpbench\nhwbench\nwm\npreempt\nps\nsync\nhalt\n' | $(EMU64) -n 4 -B $(BUILD)/test64.img --fb-out $(BUILD)/maynix_wm64.ppm -c 0:$(BUILD)/stage1_64.bin -c 1:$(WORKER64) -c 2:$(WORKER64) -c 3:$(WORKER64)
 	@echo "=== MAYNIX 1.0 (64b) 2-Stage Reboot Persistence (mount & execute saved MEXE binaries) ==="
 	@printf 'mount\nls /bin\nhello\nfib\nopt2\nbank\nfull_c\nhalt\n' | $(EMU64) -n 4 -B $(BUILD)/test64.img -c 0:$(BUILD)/stage1_64.bin -c 1:$(WORKER64) -c 2:$(WORKER64) -c 3:$(WORKER64)
 	@echo "=== MAYNIX 1.0 (32b) 2-Stage Cold Boot + Banked VMM + Optimizing CC + SMP + Preempt ==="

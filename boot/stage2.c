@@ -102,7 +102,7 @@ int main(void) {
         int w;
         for (w = 0; w < 256; w++) {
             int val = peek(BLK_BUF + w);
-            if (dst >= 0x40 && dst < 0xB800) {
+            if (dst >= 0x40 && dst < 0xDF00) {
                 poke(dst, val);
             }
             dst++;

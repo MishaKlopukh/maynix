@@ -13,8 +13,8 @@
 
 #define SECTOR_WORDS   256
 #define MXBT_MAGIC     0x4D584254ULL
-#define STAGE2_ORG     0xC000
-#define MFS_LBA_START  200
+#define STAGE2_ORG     0xE000
+#define MFS_LBA_START  240
 #define TOTAL_SECTORS  512
 
 static uint64_t read_be_word(FILE *f, int is64) {

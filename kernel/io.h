@@ -20,6 +20,7 @@
 #define IO_PIPE    1
 #define IO_FILE    2
 #define IO_NULL    3
+#define IO_TERM    4
 
 #define PIPE_CAP   512
 
@@ -34,6 +35,53 @@ int  g_pipe_a_len;
 char g_pipe_b[PIPE_CAP];
 int  g_pipe_b_len;
 
+/* Terminal emulator output ring buffer (for WM Terminal App) */
+#define TERM_COLS  26
+#define TERM_ROWS  11
+char g_term_buf[286]; /* 11 * 26 */
+int  g_term_cx;
+int  g_term_cy;
+
+static void term_scroll(void) {
+    int r, c;
+    for (r = 0; r < TERM_ROWS - 1; r++) {
+        for (c = 0; c < TERM_COLS; c++) {
+            g_term_buf[r * TERM_COLS + c] = g_term_buf[(r + 1) * TERM_COLS + c];
+        }
+    }
+    for (c = 0; c < TERM_COLS; c++) g_term_buf[(TERM_ROWS - 1) * TERM_COLS + c] = ' ';
+    g_term_cy = TERM_ROWS - 1;
+}
+
+static void term_clear(void) {
+    int i;
+    for (i = 0; i < TERM_ROWS * TERM_COLS; i++) g_term_buf[i] = ' ';
+    g_term_cx = 0;
+    g_term_cy = 0;
+}
+
+static void term_putc(int ch) {
+    if (ch == '\r') return;
+    if (ch == '\n') {
+        g_term_cx = 0;
+        g_term_cy++;
+        if (g_term_cy >= TERM_ROWS) term_scroll();
+        return;
+    }
+    if (ch == '\t') {
+        term_putc(' '); term_putc(' ');
+        return;
+    }
+    if (ch < 32 || ch > 126) return;
+    g_term_buf[g_term_cy * TERM_COLS + g_term_cx] = ch;
+    g_term_cx++;
+    if (g_term_cx >= TERM_COLS) {
+        g_term_cx = 0;
+        g_term_cy++;
+        if (g_term_cy >= TERM_ROWS) term_scroll();
+    }
+}
+
 static void io_reset(void) {
     g_out_mode = IO_CONSOLE;
     g_out_ino  = -1;
@@ -45,6 +93,8 @@ static void io_reset(void) {
 static void k_putc(int ch) {
     if (g_out_mode == IO_CONSOLE) {
         putc(ch);
+    } else if (g_out_mode == IO_TERM) {
+        term_putc(ch);
     } else if (g_out_mode == IO_PIPE) {
         if (g_pipe_b_len < PIPE_CAP - 1) {
             g_pipe_b[g_pipe_b_len++] = ch;

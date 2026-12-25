@@ -2,15 +2,17 @@
 #define MAYNIX_SH_H
 
 #include "coreutils.h"
+#include "wm.h"
 
 /* ============================================================================
  * MAYNIX Unix Shell (`sh`)
  *   Supports pipelines (`|`), redirection (`>`, `>>`, `<`), quotes, `$?`,
- *   `/bin` PATH lookup, and optimizing `cc [-O0|-O2]` / `as` / `dis`.
+ *   `/bin` PATH lookup, optimizing `cc [-O0|-O2]` / `as` / `dis`, and `wm`.
  * ============================================================================ */
 
 int g_last_rc;
 int g_sh_halt;
+int g_sh_in_term;
 
 #define SH_MAX_ARGS 12
 char g_argv_buf[384]; /* 12 * 32 */
@@ -73,6 +75,7 @@ static int sh_exec_single(int argc) {
     if (k_strcmp(cmd, "hwbench") == 0)  return cmd_hwbench();
     if (k_strcmp(cmd, "smpbench") == 0) return cmd_smpbench();
     if (k_strcmp(cmd, "gui") == 0)      return cmd_gui(argc >= 2 && k_strcmp(sh_arg(1), "-i") == 0);
+    if (k_strcmp(cmd, "wm") == 0)       return cmd_wm(argc >= 2 && k_strcmp(sh_arg(1), "-i") == 0);
     if (k_strcmp(cmd, "pwd") == 0) {
         char p[64];
         mfs_pwd_str(g_cwd, p);
@@ -240,12 +243,24 @@ static int sh_run_stage(const char *seg, int seg_len, int pipe_in, int pipe_out)
             g_out_ino = ino;
         }
     } else {
-        g_out_mode = IO_CONSOLE;
+        g_out_mode = g_sh_in_term ? IO_TERM : IO_CONSOLE;
     }
 
     int rc = sh_exec_single(argc);
     io_reset();
+    if (g_sh_in_term) g_out_mode = IO_TERM;
     return rc;
+}
+
+static void sh_exec_line(const char *line);
+
+static void sh_exec_line_in_term(const char *line) {
+    int prev = g_sh_in_term;
+    g_sh_in_term = 1;
+    g_out_mode = IO_TERM;
+    sh_exec_line(line);
+    g_sh_in_term = prev;
+    if (!g_sh_in_term) io_reset();
 }
 
 static void sh_exec_line(const char *line) {
