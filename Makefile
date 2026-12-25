@@ -24,12 +24,15 @@ SRCS := kernel/main.c \
 
 .PHONY: all clean run run32 test test-emu test-rtl
 
-all: $(BUILD)/maynix64.img $(BUILD)/maynix32.img $(BUILD)/stage1_64.bin $(BUILD)/stage1_32.bin
+all: $(BUILD)/maynix_ld $(BUILD)/maynix64.img $(BUILD)/maynix32.img $(BUILD)/stage1_64.bin $(BUILD)/stage1_32.bin
 
 $(BUILD):
 	mkdir -p $(BUILD)
 
 $(BUILD)/mkdisk: tools/mkdisk.c | $(BUILD)
+	$(HOST_CC) -o $@ $<
+
+$(BUILD)/maynix_ld: tools/maynix_ld.c | $(BUILD)
 	$(HOST_CC) -o $@ $<
 
 $(BUILD)/maynix_cc: toolchain/maynix_cc.c | $(BUILD)
