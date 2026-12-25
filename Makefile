@@ -6,8 +6,8 @@ MAYN_BUILD := $(MAYN_ROOT)/build
 BUILD := build
 
 HOST_CC  := cc -O3 -Wall -Wextra -Werror
-CC_MAYN  := $(MAYN_BUILD)/mayn_cc
-AS_MAYN  := $(MAYN_BUILD)/mayn_as
+CC_MAYN  := $(BUILD)/maynix_cc
+AS_MAYN  := $(BUILD)/maynix_as
 EMU64    := $(MAYN_BUILD)/mayn_soc_emu
 EMU32    := $(MAYN_BUILD)/mayn32_soc_emu
 RTL32    := $(MAYN_BUILD)/mayn32_mp_rtl
@@ -32,29 +32,35 @@ $(BUILD):
 $(BUILD)/mkdisk: tools/mkdisk.c | $(BUILD)
 	$(HOST_CC) -o $@ $<
 
-$(BUILD)/stage1_64.bin: boot/stage1.masm | $(BUILD)
-	$(AS_MAYN) -o $@ $<
+$(BUILD)/maynix_cc: toolchain/maynix_cc.c | $(BUILD)
+	$(HOST_CC) -o $@ $<
 
-$(BUILD)/stage1_32.bin: boot/stage1.masm | $(BUILD)
-	$(AS_MAYN) -32 -o $@ $<
+$(BUILD)/maynix_as: toolchain/maynix_as.c | $(BUILD)
+	$(HOST_CC) -o $@ $<
 
-$(BUILD)/stage2.masm: boot/stage2.c include/maynix/hw.h | $(BUILD)
-	$(CC_MAYN) -O2 --org 0xE000 --sp 0xFC00 --soc ../../std/soc.masm -o $@ boot/stage2.c
+$(BUILD)/stage1_64.bin: boot/stage1.masm $(BUILD)/maynix_as | $(BUILD)
+	$(AS_MAYN) -o $@ boot/stage1.masm
 
-$(BUILD)/stage2_64.bin: $(BUILD)/stage2.masm
-	$(AS_MAYN) -O2 -o $@ $<
+$(BUILD)/stage1_32.bin: boot/stage1.masm $(BUILD)/maynix_as | $(BUILD)
+	$(AS_MAYN) -32 -o $@ boot/stage1.masm
 
-$(BUILD)/stage2_32.bin: $(BUILD)/stage2.masm
-	$(AS_MAYN) -32 -O2 -o $@ $<
+$(BUILD)/stage2.masm: boot/stage2.c include/maynix/hw.h $(BUILD)/maynix_cc | $(BUILD)
+	$(CC_MAYN) -O2 --org 0xE000 --sp 0xFC00 --soc ../include/maynix/soc.masm -o $@ boot/stage2.c
 
-$(BUILD)/maynix.masm: $(SRCS) | $(BUILD)
-	$(CC_MAYN) -O2 --soc ../../std/soc.masm -o $@ kernel/main.c
+$(BUILD)/stage2_64.bin: $(BUILD)/stage2.masm $(BUILD)/maynix_as
+	$(AS_MAYN) -O2 -o $@ $(BUILD)/stage2.masm
 
-$(BUILD)/maynix64.bin: $(BUILD)/maynix.masm
-	$(AS_MAYN) -O2 -o $@ $<
+$(BUILD)/stage2_32.bin: $(BUILD)/stage2.masm $(BUILD)/maynix_as
+	$(AS_MAYN) -32 -O2 -o $@ $(BUILD)/stage2.masm
 
-$(BUILD)/maynix32.bin: $(BUILD)/maynix.masm
-	$(AS_MAYN) -32 -O2 -o $@ $<
+$(BUILD)/maynix.masm: $(SRCS) $(BUILD)/maynix_cc | $(BUILD)
+	$(CC_MAYN) -O2 --soc ../include/maynix/soc.masm -o $@ kernel/main.c
+
+$(BUILD)/maynix64.bin: $(BUILD)/maynix.masm $(BUILD)/maynix_as
+	$(AS_MAYN) -O2 -o $@ $(BUILD)/maynix.masm
+
+$(BUILD)/maynix32.bin: $(BUILD)/maynix.masm $(BUILD)/maynix_as
+	$(AS_MAYN) -32 -O2 -o $@ $(BUILD)/maynix.masm
 
 $(BUILD)/maynix64.img: $(BUILD)/mkdisk $(BUILD)/stage2_64.bin $(BUILD)/maynix64.bin
 	$(BUILD)/mkdisk -64 -s2 $(BUILD)/stage2_64.bin -k $(BUILD)/maynix64.bin -o $@

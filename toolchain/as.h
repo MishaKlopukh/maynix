@@ -213,7 +213,12 @@ static void as_pass(const char *src, int pass, int base_addr) {
             as_next_tok(src, &pos, a1);
             int tgt = (pass == 1) ? as_find_label(a1) : 0;
             if (pass == 1 && tgt < 0) { g_cc_err = 1; break; }
-            cc_swi0(0, 0, 0, MX_IP, tgt);
+            /* Peephole: skip dead fallthrough JMP to immediately following instruction */
+            if (k_strcmp(op, "JMP") == 0 && pass == 1 && tgt == base_addr + g_cc_len + 2) {
+                /* no-op jump */
+            } else {
+                cc_swi0(0, 0, 0, MX_IP, tgt);
+            }
         } else if (k_strcmp(op, "JZ") == 0 || k_strcmp(op, "JNZ") == 0) {
             int is_jz = (k_strcmp(op, "JZ") == 0);
             as_next_tok(src, &pos, a1);

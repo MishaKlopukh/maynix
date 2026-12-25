@@ -126,22 +126,53 @@ static void cc_w(int w) {
     else g_cc_err = 1;
 }
 
+/* On-chip -O2 ALU Operand CSE tracker (invalidated at branch/call/label boundaries) */
+int g_cc_alua_w;
+int g_cc_alub_w;
+
+static void cc_cse_reset(void) {
+    g_cc_alua_w = 0;
+    g_cc_alub_w = 0;
+}
+
 static void cc_swi1(int drs, int srs, int lit, int dst, int src) {
+    /* -O2 Peephole: skip no-op self-moves (#r ~> r) and SP+0 ~> SP */
+    if (g_cc_opt >= 2) {
+        if (drs == 0 && srs == 0 && lit == 1 && dst == src && dst >= 1 && dst <= 6) return;
+        if (drs == 0 && srs == MX_REL_SP && lit == 0 && dst == MX_SP && src == 0) return;
+    }
     int one = 1;
+    int w = 0;
     if (g_cc_is64) {
         int m24 = (1 << 24) - 1;
         int m32 = ((one << 31) << 1) - 1;
-        int w = (one << 63) | (drs << 60) | (srs << 57) | (lit << 56) |
-                ((dst & m24) << 32) | (src & m32);
-        cc_w(w);
+        w = (one << 63) | (drs << 60) | (srs << 57) | (lit << 56) |
+            ((dst & m24) << 32) | (src & m32);
     } else {
-        int w = (one << 31) | (drs << 28) | (srs << 25) | (lit << 24) |
-                ((dst & 4095) << 12) | (src & 4095);
-        cc_w(w);
+        w = (one << 31) | (drs << 28) | (srs << 25) | (lit << 24) |
+            ((dst & 4095) << 12) | (src & 4095);
     }
+    /* -O2 ALU Operand CSE: skip redundant identical ALU_A (16) / ALU_B (17) load */
+    if (g_cc_opt >= 2 && drs == 0 && srs == 0) {
+        if (dst == 16) {
+            if (w == g_cc_alua_w && w != 0) return;
+            g_cc_alua_w = w;
+        } else if (dst == 17) {
+            if (w == g_cc_alub_w && w != 0) return;
+            g_cc_alub_w = w;
+        } else {
+            /* Writing a register invalidates cached ALU operand that read it */
+            if (dst == MX_IP) cc_cse_reset();
+            else { g_cc_alua_w = 0; g_cc_alub_w = 0; }
+        }
+    } else {
+        cc_cse_reset();
+    }
+    cc_w(w);
 }
 
 static int cc_swi0(int drs, int srs, int lit, int dst, int src) {
+    cc_cse_reset();
     int one = 1;
     if (g_cc_is64) {
         int m56 = (one << 56) - 1;
@@ -1647,14 +1678,25 @@ static void cc_parse_top(void) {
     cc_swi1(MX_REL_SP, 0, 1, 0, MX_FP);
     cc_swi1(0, 0, 1, MX_FP, MX_SP);
     int sp_patch_idx = g_cc_len;
-    cc_swi1(0, MX_REL_SP, 0, MX_SP, 0);
+    cc_w(0); /* reserved for SP-nlocals ~> SP (or no-op) */
 
     cc_block();
 
     if (g_cc_nlocals > 0) {
         int saved_len = g_cc_len;
+        int saved_opt = g_cc_opt;
         g_cc_len = sp_patch_idx;
+        g_cc_opt = 0;
         cc_swi1(0, MX_REL_SP, 0, MX_SP, -g_cc_nlocals);
+        g_cc_opt = saved_opt;
+        g_cc_len = saved_len;
+    } else {
+        int saved_len = g_cc_len;
+        int saved_opt = g_cc_opt;
+        g_cc_len = sp_patch_idx;
+        g_cc_opt = 0;
+        cc_swi1(0, MX_REL_SP, 0, MX_SP, 0);
+        g_cc_opt = saved_opt;
         g_cc_len = saved_len;
     }
 
