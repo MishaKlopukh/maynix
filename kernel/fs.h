@@ -417,9 +417,22 @@ static void mfs_init_root(void) {
     mfs_append_text(b_ino,
         "bank_free(b);putint(s);putc(10);return s;}\n");
 
-    /* Assembly sample */
+    /* Assembly sample using .const + native ~> syntax + mnemonics */
     mfs_write_text(0, "/src/add.s",
-        "main:\n  MOV RA 19\n  ADD RA 23\n  RET\n");
+        ".const A 19\nmain:\n  A ~> RA\n  ADD RA 23\n  RET\n");
+
+    /* Header + Full-C feature test (#include, #ifdef, struct, ptr, enum, sizeof, switch, do-while, ?:) */
+    mfs_write_text(0, "/etc/defs.h", "#define BASE 10\n");
+    int fc = mfs_write_text(0, "/src/full_c.c",
+        "#include \"/etc/defs.h\"\ntypedef struct{int x;int y;}pt;\nenum{K=5};\nint g[]={1,2,3};\n");
+    mfs_append_text(fc,
+        "int main(){pt p;pt *q=&p;p.x=BASE;q->y=K+sizeof(pt);\n");
+    mfs_append_text(fc,
+        "int r=0;int i=0;do{r+=g[i++];}while(i<3);\n");
+    mfs_append_text(fc,
+        "switch(r){case 6:r+=q->x+q->y;break;default:r=0;}\n");
+    mfs_append_text(fc,
+        "r=(r>20&&1)?r:0;putint(r);putc(10);return r;}\n");
 }
 
 #endif

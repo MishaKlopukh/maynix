@@ -377,15 +377,111 @@ static int cmd_smpbench(void) {
     return 0;
 }
 
-static int cmd_gui(void) {
-    drv_fb_clear(drv_rgb(12, 18, 30));
-    drv_fb_rect(0, 0, 256, 18, drv_rgb(30, 80, 140));
-    drv_fb_text(6, 5, "MAYNIX 1.0 WORKSTATION", drv_rgb(255, 255, 255), drv_rgb(30, 80, 140));
-    drv_fb_rect(8, 28, 240, 148, drv_rgb(20, 28, 44));
-    drv_fb_text(16, 40, "Stage-2 Boot + Banked VMM", drv_rgb(100, 255, 180), drv_rgb(20, 28, 44));
-    drv_fb_text(16, 56, "Self-Hosting Optimizing CC", drv_rgb(255, 220, 100), drv_rgb(20, 28, 44));
+static void gui_draw_num(int x, int y, int n, int fg, int bg) {
+    char buf[16];
+    int i = 0;
+    if (n == 0) { drv_fb_char(x, y, '0', fg, bg); return; }
+    if (n < 0) { drv_fb_char(x, y, '-', fg, bg); x += 8; n = -n; }
+    while (n > 0 && i < 15) { buf[i++] = '0' + (n % 10); n = n / 10; }
+    while (i > 0) { drv_fb_char(x, y, buf[--i], fg, bg); x += 8; }
+}
+
+static void gui_render_desktop(const char *status_msg, int last_val, int clicks) {
+    int bg = drv_rgb(14, 20, 34);
+    int bar = drv_rgb(28, 74, 138);
+    int pan = drv_rgb(22, 32, 52);
+    int fg = drv_rgb(235, 242, 255);
+    int grn = drv_rgb(90, 245, 165);
+    int ylw = drv_rgb(255, 215, 95);
+    int btn = drv_rgb(42, 66, 108);
+    int qbtn = drv_rgb(140, 42, 54);
+
+    drv_fb_clear(bg);
+    drv_fb_rect(0, 0, 256, 16, bar);
+    drv_fb_text(4, 4, hw_is_64bit() ? "MAYNIX 1.0 (MAYN64)" : "MAYNIX 1.0 (MAYN32)", fg, bar);
+    gui_draw_num(208, 4, hw_core_count(), grn, bar);
+    drv_fb_text(220, 4, "CPU", fg, bar);
+
+    /* System Info Panel */
+    drv_fb_rect(6, 22, 244, 64, pan);
+    drv_fb_text(12, 28, "Stage-2 Boot | Banked VMM", grn, pan);
+    drv_fb_text(12, 42, "TILES: SHRAM BLK DMA DIV FPU", fg, pan);
+    drv_fb_text(12, 56, "BANKS:", ylw, pan);
+    int b;
+    for (b = 0; b < VMM_NUM_BANKS; b++) {
+        int col = drv_rgb(60, 160, 90);
+        if (g_bank_owner[b] == -2) col = drv_rgb(220, 90, 80);
+        else if (g_bank_owner[b] == -1) col = drv_rgb(70, 140, 230);
+        else if (g_bank_owner[b] > 0) col = drv_rgb(235, 185, 60);
+        drv_fb_rect(64 + b * 11, 56, 9, 8, col);
+    }
+    drv_fb_text(12, 70, "MFS2: SHRAM Banks 2..7", fg, pan);
+
+    /* Interactive Action Buttons */
+    drv_fb_rect(6,   94, 58, 24, btn); drv_fb_text(14,  102, "SMP",   fg, btn);
+    drv_fb_rect(68,  94, 58, 24, btn); drv_fb_text(76,  102, "BENCH", fg, btn);
+    drv_fb_rect(130, 94, 58, 24, btn); drv_fb_text(134, 102, "SCHED", fg, btn);
+    drv_fb_rect(192, 94, 58, 24, qbtn); drv_fb_text(204, 102, "QUIT", fg, qbtn);
+
+    /* Status / Output Console Panel */
+    drv_fb_rect(6, 126, 244, 58, pan);
+    drv_fb_text(12, 134, "STATUS:", ylw, pan);
+    drv_fb_text(12, 148, status_msg, grn, pan);
+    drv_fb_text(12, 166, "VAL=", fg, pan);
+    gui_draw_num(46, 166, last_val, ylw, pan);
+    drv_fb_text(124, 166, "CLICKS=", fg, pan);
+    gui_draw_num(182, 166, clicks, fg, pan);
+
     drv_fb_present();
-    k_puts("gui: rendered dashboard frame\n");
+}
+
+static int cmd_gui(int interactive) {
+    int clicks = 0;
+    int last_val = 0;
+    const char *msg = "Click a button or press Q";
+    gui_render_desktop(msg, last_val, clicks);
+    if (!interactive) {
+        k_puts("gui: rendered dashboard frame\n");
+        return 0;
+    }
+    while (1) {
+        vmm_map_win(GFX_WIN, TILE_PS2, 0);
+        int ev = peek(GFX_WIN_BASE + 2); /* blocking pop */
+        int etype = (ev >> 24) & 255;
+        if (etype == 6) break; /* EV_QUIT */
+        if (etype == 1) {      /* EV_KEY_DOWN */
+            int key = ev & 255;
+            if (key == 'q' || key == 'Q' || key == 27) break;
+        }
+        if (etype == 3) {      /* EV_MOUSE_DOWN */
+            int mx = ev & 255;
+            int my = (ev >> 8) & 255;
+            clicks++;
+            if (my >= 94 && my <= 118) {
+                if (mx >= 6 && mx < 64) {
+                    int cm = 0;
+                    last_val = drv_smp_parallel_map(6, 3, &cm);
+                    msg = "SMP 6-job map -> sum=91";
+                } else if (mx >= 68 && mx < 126) {
+                    int fa = drv_fpu_itof(10), fb = drv_fpu_itof(4);
+                    int fc = drv_fpu_itof(6),  fd = drv_fpu_itof(2);
+                    last_val = drv_fpu_ftoi(drv_fpu_div(drv_fpu_mul(drv_fpu_add(fa, fb), fc), fd));
+                    msg = "HW FPU ((10+4)*6/2)=42";
+                } else if (mx >= 130 && mx < 188) {
+                    g_mx_a = 0; g_mx_b = 0; g_mx_last = 0; g_mx_interleaves = 0;
+                    proc_init();
+                    proc_spawn("alpha", fn_addr(mx_task_alpha));
+                    proc_spawn("beta",  fn_addr(mx_task_beta));
+                    proc_run_preempt(400);
+                    last_val = g_mx_interleaves;
+                    msg = "Preempt: 2 procs done!";
+                } else if (mx >= 192 && mx < 250) {
+                    break;
+                }
+            }
+            gui_render_desktop(msg, last_val, clicks);
+        }
+    }
     return 0;
 }
 

@@ -72,7 +72,7 @@ static int sh_exec_single(int argc) {
     if (k_strcmp(cmd, "cores") == 0)    return cmd_cores();
     if (k_strcmp(cmd, "hwbench") == 0)  return cmd_hwbench();
     if (k_strcmp(cmd, "smpbench") == 0) return cmd_smpbench();
-    if (k_strcmp(cmd, "gui") == 0)      return cmd_gui();
+    if (k_strcmp(cmd, "gui") == 0)      return cmd_gui(argc >= 2 && k_strcmp(sh_arg(1), "-i") == 0);
     if (k_strcmp(cmd, "pwd") == 0) {
         char p[64];
         mfs_pwd_str(g_cwd, p);

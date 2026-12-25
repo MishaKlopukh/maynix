@@ -68,21 +68,24 @@ run: all
 run32: all
 	$(EMU32) -n 4 -B $(BUILD)/maynix32.img -c 0:$(BUILD)/stage1_32.bin -c 1:$(WORKER32) -c 2:$(WORKER32) -c 3:$(WORKER32)
 
+run-gui: all
+	printf 'gui -i\nhalt\n' | $(EMU64) -n 4 -G -B $(BUILD)/maynix64.img -c 0:$(BUILD)/stage1_64.bin -c 1:$(WORKER64) -c 2:$(WORKER64) -c 3:$(WORKER64)
+
 test-emu: all
 	@cp $(BUILD)/maynix64.img $(BUILD)/test64.img
 	@cp $(BUILD)/maynix32.img $(BUILD)/test32.img
 	@echo "=== MAYNIX 1.0 (64b) 2-Stage Cold Boot + Optimizing CC + Banked VMM + SMP + HW + Preempt ==="
-	@printf 'uname\ndmesg\nlsmem\nlstiles\ndf\nfree\ncd /src\ncc hello.c -o /bin/hello\ncc fib.c -o /bin/fib\ncc -O0 opt.c -o /bin/opt0\ncc -O2 opt.c -o /bin/opt2\ncc bank.c -o /bin/bank\nas add.s -o /bin/add\ndis /bin/add\nhello | wc\nfib\nopt0\nopt2\nbank\nadd\necho $$?\nsmpbench\nhwbench\ngui\npreempt\nps\nsync\nhalt\n' | $(EMU64) -n 4 -B $(BUILD)/test64.img --fb-out $(BUILD)/maynix_gui64.ppm -c 0:$(BUILD)/stage1_64.bin -c 1:$(WORKER64) -c 2:$(WORKER64) -c 3:$(WORKER64)
+	@printf 'uname\ndmesg\nlsmem\nlstiles\ndf\nfree\ncd /src\ncc hello.c -o /bin/hello\ncc fib.c -o /bin/fib\ncc -O0 opt.c -o /bin/opt0\ncc -O2 opt.c -o /bin/opt2\ncc bank.c -o /bin/bank\ncc full_c.c -o /bin/full_c\nas add.s -o /bin/add\ndis /bin/add\nhello | wc\nfib\nopt0\nopt2\nbank\nfull_c\nadd\necho $$?\nsmpbench\nhwbench\ngui\npreempt\nps\nsync\nhalt\n' | $(EMU64) -n 4 -B $(BUILD)/test64.img --fb-out $(BUILD)/maynix_gui64.ppm -c 0:$(BUILD)/stage1_64.bin -c 1:$(WORKER64) -c 2:$(WORKER64) -c 3:$(WORKER64)
 	@echo "=== MAYNIX 1.0 (64b) 2-Stage Reboot Persistence (mount & execute saved MEXE binaries) ==="
-	@printf 'mount\nls /bin\nhello\nfib\nopt2\nbank\nhalt\n' | $(EMU64) -n 4 -B $(BUILD)/test64.img -c 0:$(BUILD)/stage1_64.bin -c 1:$(WORKER64) -c 2:$(WORKER64) -c 3:$(WORKER64)
+	@printf 'mount\nls /bin\nhello\nfib\nopt2\nbank\nfull_c\nhalt\n' | $(EMU64) -n 4 -B $(BUILD)/test64.img -c 0:$(BUILD)/stage1_64.bin -c 1:$(WORKER64) -c 2:$(WORKER64) -c 3:$(WORKER64)
 	@echo "=== MAYNIX 1.0 (32b) 2-Stage Cold Boot + Banked VMM + Optimizing CC + SMP + Preempt ==="
-	@printf 'uname\ndmesg\ncc /src/fib.c -o /bin/fib\ncc -O0 /src/opt.c -o /bin/opt0\ncc -O2 /src/opt.c -o /bin/opt2\ncc /src/bank.c -o /bin/bank\nas /src/add.s -o /bin/add\nfib\nopt2\nbank\nadd\necho $$?\nsmpbench\nhwbench\npreempt\nhalt\n' | $(EMU32) -n 4 -B $(BUILD)/test32.img -c 0:$(BUILD)/stage1_32.bin -c 1:$(WORKER32) -c 2:$(WORKER32) -c 3:$(WORKER32)
+	@printf 'uname\ndmesg\ncc /src/fib.c -o /bin/fib\ncc -O0 /src/opt.c -o /bin/opt0\ncc -O2 /src/opt.c -o /bin/opt2\ncc /src/bank.c -o /bin/bank\ncc /src/full_c.c -o /bin/full_c\nas /src/add.s -o /bin/add\nfib\nopt2\nbank\nfull_c\nadd\necho $$?\nsmpbench\nhwbench\npreempt\nhalt\n' | $(EMU32) -n 4 -B $(BUILD)/test32.img -c 0:$(BUILD)/stage1_32.bin -c 1:$(WORKER32) -c 2:$(WORKER32) -c 3:$(WORKER32)
 
 test-rtl: all
 	@echo "=== MAYNIX 1.0 (32b) on 4-Core Verilator RTL ==="
-	@printf 'uname\ncc /src/fib.c -o /bin/fib\ncc -O2 /src/opt.c -o /bin/opt2\ncc /src/bank.c -o /bin/bank\nfib\nopt2\nbank\nsmpbench\nhwbench\npreempt\nhalt\n' | $(RTL32) -v -c 0:$(BUILD)/maynix32.bin -c 1:$(WORKER32) -c 2:$(WORKER32) -c 3:$(WORKER32)
+	@printf 'uname\ncc /src/fib.c -o /bin/fib\ncc -O2 /src/opt.c -o /bin/opt2\ncc /src/bank.c -o /bin/bank\ncc /src/full_c.c -o /bin/full_c\nfib\nopt2\nbank\nfull_c\nsmpbench\nhwbench\npreempt\nhalt\n' | $(RTL32) -v -c 0:$(BUILD)/maynix32.bin -c 1:$(WORKER32) -c 2:$(WORKER32) -c 3:$(WORKER32)
 	@echo "=== MAYNIX 1.0 (64b) on 4-Core Verilator RTL ==="
-	@printf 'uname\ncc /src/fib.c -o /bin/fib\ncc -O2 /src/opt.c -o /bin/opt2\ncc /src/bank.c -o /bin/bank\nfib\nopt2\nbank\nsmpbench\nhwbench\npreempt\nhalt\n' | $(RTL64) -v -c 0:$(BUILD)/maynix64.bin -c 1:$(WORKER64) -c 2:$(WORKER64) -c 3:$(WORKER64)
+	@printf 'uname\ncc /src/fib.c -o /bin/fib\ncc -O2 /src/opt.c -o /bin/opt2\ncc /src/bank.c -o /bin/bank\ncc /src/full_c.c -o /bin/full_c\nfib\nopt2\nbank\nfull_c\nsmpbench\nhwbench\npreempt\nhalt\n' | $(RTL64) -v -c 0:$(BUILD)/maynix64.bin -c 1:$(WORKER64) -c 2:$(WORKER64) -c 3:$(WORKER64)
 
 test: test-emu test-rtl
 
