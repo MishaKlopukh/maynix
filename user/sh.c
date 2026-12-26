@@ -6,6 +6,7 @@
 #include "../kernel/io.h"
 #include "../kernel/proc.h"
 #include "../kernel/syscall.h"
+#include "../drivers/smp.h"
 #include "../toolchain/dis.h"
 
 /* ============================================================================
@@ -105,6 +106,18 @@ static int sh_exec_single(int argc) {
         return 0;
     }
 
+    if (k_strcmp(cmd, "wait") == 0) {
+        smp_wait_all();
+        return 0;
+    }
+
+    /* Check for trailing '&' -> spawn MEXE binary on an SMP AP core in parallel! */
+    int bg = 0;
+    if (argc >= 2 && k_strcmp(sh_arg(argc - 1), "&") == 0) {
+        bg = 1;
+        argc--;
+    }
+
     /* Expand $? in arguments before exec */
     char *argv_ptrs[SH_MAX_ARGS];
     char rc_str[16];
@@ -126,6 +139,13 @@ static int sh_exec_single(int argc) {
         ino = mfs_resolve(0, binpath);
     }
     if (ino > 0 && g_inodes[ino].type == FT_BIN) {
+        if (bg && g_inodes[ino].slot >= 0) {
+            int slot = smp_spawn_mexe(g_inodes[ino].slot, g_inodes[ino].size, cmd);
+            if (slot >= 0) {
+                k_puts("[smp bg pid="); k_putint(peek(SMP_RQ_BASE + slot * 16 + 1)); k_puts("]\n");
+                return 0;
+            }
+        }
         int rc = 0;
         if (mexe_exec_argv(ino, argc, argv_ptrs, &rc) == 0) return rc;
         return 1;
@@ -264,6 +284,6 @@ void sh_main(void) {
         if (line[0] == 0) continue;
         sh_exec_line(line);
     }
-    smp_shutdown_workers();
+    smp_shutdown_all();
     k_puts("MAYNIX halted.\n");
 }

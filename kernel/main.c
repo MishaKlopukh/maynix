@@ -1,7 +1,11 @@
 /*
- * MAYNIX 1.0 Kernel Entry Point (maynix/kernel/main.c)
+ * MAYNIX 1.0 Symmetric Multiprocessing (SMP) Kernel Entry Point (kernel/main.c)
  *   Compiled separately (`maynix_cc -c` -> `maynix_as -c`) and linked with
  *   crt0, libc, kernel, drivers, toolchain, and userland .mo objects via maynix_ld!
+ *
+ *   - Core 0 (BSP): initializes VMM, MFS2, syscall ABI, boots Cores 1..N-1
+ *     with this exact same kernel image, installs /bin/*, and launches sh.
+ *   - Cores 1..N-1 (APs): enter the real SMP kernel scheduler (`smp_ap_main`).
  */
 
 #include "../include/maynix/hw.h"
@@ -17,6 +21,12 @@
 #include "../user/sh.h"
 
 int main(void) {
+    if (hw_core_id() != 0) {
+        smp_ap_main();
+        halt();
+        return 0;
+    }
+
     vmm_init();
     res_init();
     kmem_init();
@@ -29,9 +39,7 @@ int main(void) {
 
     cmd_cat("/etc/motd");
     sh_main();
-    /* Signal any resident toolchain worker daemons to halt cleanly */
-    vmm_map_win(SHRAM_WIN, TILE_SHRAM, 0);
-    poke(SHRAM_BASE + 0x8000, 0xDEAD);
+    smp_shutdown_all();
     halt();
     return 0;
 }

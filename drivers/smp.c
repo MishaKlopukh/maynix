@@ -1,28 +1,27 @@
+/* ============================================================================
+ * MAYNIX True Symmetric Multiprocessing (SMP) Kernel Driver (drivers/smp.c)
+ *
+ *   Single-image SMP: Core 0 (BSP) boots Cores 1..N-1 with the EXACT SAME
+ *   MAYNIX kernel image from Core 0's LRAM via Tile 0x380+k (CoreCtrl).
+ *   Every AP core enters `smp_ap_main()`, claims READY tasks/MEXE binaries
+ *   from the spinlock-protected SHRAM run queue, and executes them natively
+ *   in true hardware parallelism alongside Core 0!
+ * ============================================================================ */
+
 #include "smp.h"
+#include "../include/maynix/exec.h"
 #include "../kernel/vmm.h"
 #include "../kernel/res.h"
 #include "../kernel/fs.h"
+#include "../kernel/io.h"
+#include "../kernel/syscall.h"
 
-void drv_smp_boot_all(void) {
-    if (g_boot_wrk_lba <= 0 || g_boot_wrk_secs <= 0) return;
-    int nc = hw_core_count();
-    int cid;
-    vmm_map_win(BLK_WIN, TILE_BLK, 0);
-    for (cid = 1; cid < nc; cid++) {
-        vmm_map_win(SCRATCH_WIN, TILE_CORE_CTRL0 + cid, 0);
-        poke(SCRATCH_BASE + CCTRL_RST, 1);
-        poke(SCRATCH_BASE + CCTRL_LOAD_ADDR, 0);
-        int sec, w;
-        for (sec = 0; sec < g_boot_wrk_secs; sec++) {
-            poke(BLK_LBA, g_boot_wrk_lba + sec);
-            poke(BLK_CMD, 1);
-            for (w = 0; w < 256; w++) {
-                poke(SCRATCH_BASE + CCTRL_LOAD_DATA, peek(BLK_BUF + w));
-            }
-        }
-        poke(SCRATCH_BASE + CCTRL_RST, 0);
-    }
-}
+/* Per-core private LRAM arguments for SMP kernel tasks */
+static int g_ap_arg0;
+static int g_ap_arg1;
+
+int smp_cur_arg0(void) { return g_ap_arg0; }
+int smp_cur_arg1(void) { return g_ap_arg1; }
 
 int drv_core_is_halted(int cid) {
     vmm_map_win(SCRATCH_WIN, TILE_CORE_CTRL0 + cid, 0);
@@ -50,41 +49,219 @@ void drv_core_boot_program(int cid, int *code, int n_words, int entry_addr,
     poke(SCRATCH_BASE + CCTRL_RST, 0);
 }
 
-int drv_smp_run(int slot, int op, int a, int b, int *out_wid) {
-    int ptr = SMP_JOB_BASE + slot * 8;
-    poke(ptr + 0, op);
-    poke(ptr + 1, a);
-    poke(ptr + 2, b);
-    poke(ptr + 3, 0);
-    poke(ptr + 4, 0);
-    poke(MBOX0_BASE + 0, slot);
-    vmm_map_win(SCRATCH_WIN, TILE_MBOX0 + 1, 0);
-    int done_slot = peek(SCRATCH_BASE + 1);
-    int rptr = SMP_JOB_BASE + done_slot * 8;
-    if (out_wid) *out_wid = peek(rptr + 4);
-    return peek(rptr + 3);
+void smp_mark_core_state(int cid, int st) {
+    if (cid < 0 || cid >= 8) return;
+    poke(SMP_CORE_TABLE + cid * 8 + 0, st);
 }
 
-int drv_smp_parallel_map(int n_jobs, int op, int *out_cores_used) {
-    int j;
-    for (j = 0; j < n_jobs; j++) {
-        int ptr = SMP_JOB_BASE + j * 8;
-        poke(ptr + 0, op);
-        poke(ptr + 1, j + 1);
-        poke(ptr + 2, j + 1);
-        poke(ptr + 3, 0);
-        poke(ptr + 4, 0);
-        poke(MBOX0_BASE + 0, j);
+int smp_core_state(int cid) {
+    if (cid < 0 || cid >= 8) return SMP_CORE_OFFLINE;
+    return peek(SMP_CORE_TABLE + cid * 8 + 0);
+}
+
+int smp_core_jobs(int cid) {
+    if (cid < 0 || cid >= 8) return 0;
+    return peek(SMP_CORE_TABLE + cid * 8 + 1);
+}
+
+/* Boot all secondary cores (1..N-1) with the running MAYNIX kernel image */
+void drv_smp_boot_all(void) {
+    int nc = hw_core_count();
+    int i;
+    vmm_map_win(SHRAM_WIN, TILE_SHRAM, 0);
+    poke(SMP_SHUTDOWN, 0);
+    poke(SMP_NEXT_PID, 10);
+    for (i = 0; i < 8; i++) {
+        poke(SMP_CORE_TABLE + i * 8 + 0, SMP_CORE_OFFLINE);
+        poke(SMP_CORE_TABLE + i * 8 + 1, 0);
+        poke(SMP_CORE_TABLE + i * 8 + 2, 0);
     }
-    vmm_map_win(SCRATCH_WIN, TILE_MBOX0 + 1, 0);
-    int sum = 0, cmask = 0;
-    for (j = 0; j < n_jobs; j++) {
-        int done = peek(SCRATCH_BASE + 1);
-        int rptr = SMP_JOB_BASE + done * 8;
-        sum += peek(rptr + 3);
-        int wid = peek(rptr + 4);
-        if (wid >= 0 && wid < 16) cmask |= (1 << wid);
+    poke(SMP_CORE_TABLE + 0, SMP_CORE_BSP);
+    for (i = 0; i < SMP_RQ_SLOTS; i++) {
+        poke(SMP_RQ_BASE + i * 16 + 0, SMP_TASK_FREE);
     }
-    if (out_cores_used) *out_cores_used = cmask;
-    return sum;
+
+    if (nc <= 1 || g_boot_kern_words <= 0) return;
+
+    int klen = g_boot_kern_words;
+    if (klen > 0xEF00) klen = 0xEF00;
+
+    int cid;
+    for (cid = 1; cid < nc; cid++) {
+        vmm_map_win(SCRATCH_WIN, TILE_CORE_CTRL0 + cid, 0);
+        poke(SCRATCH_BASE + CCTRL_RST, 1);
+        poke(SCRATCH_BASE + CCTRL_LOAD_ADDR, 0);
+        poke(SCRATCH_BASE + CCTRL_LOAD_DATA, 0x40); /* _start entry */
+        poke(SCRATCH_BASE + CCTRL_LOAD_ADDR, 0x40);
+        int addr;
+        for (addr = 0x40; addr < klen; addr++) {
+            poke(SCRATCH_BASE + CCTRL_LOAD_DATA, peek(addr));
+        }
+        poke(SCRATCH_BASE + CCTRL_RST, 0);
+    }
+
+    /* Wait briefly for APs to come online */
+    int spins = 0;
+    while (spins < 50000) {
+        int ready = 1;
+        for (cid = 1; cid < nc; cid++) {
+            if (smp_core_state(cid) == SMP_CORE_OFFLINE) { ready = 0; break; }
+        }
+        if (ready) break;
+        spins++;
+    }
+}
+
+/* Application Processor (Core 1..N-1) SMP Kernel Scheduler Loop */
+void smp_ap_main(void) {
+    int cid = hw_core_id();
+    mux_map(SHRAM_WIN, TILE_SHRAM, 0);
+    mux_map(MFS_WIN, TILE_SHRAM, 2 * VMM_BANK_WORDS);
+    io_reset();
+
+    smp_mark_core_state(cid, SMP_CORE_IDLE);
+
+    while (1) {
+        if (peek(SMP_SHUTDOWN) != 0) {
+            smp_mark_core_state(cid, SMP_CORE_HALTED);
+            halt();
+        }
+
+        int claimed = -1;
+        res_lock();
+        int i;
+        for (i = 0; i < SMP_RQ_SLOTS; i++) {
+            int base = SMP_RQ_BASE + i * 16;
+            if (peek(base + 0) == SMP_TASK_READY) {
+                poke(base + 0, SMP_TASK_RUNNING);
+                poke(base + 7, cid);
+                claimed = i;
+                break;
+            }
+        }
+        res_unlock();
+
+        if (claimed < 0) continue;
+
+        int base   = SMP_RQ_BASE + claimed * 16;
+        int pid    = peek(base + 1);
+        int kind   = peek(base + 2);
+        int target = peek(base + 3);
+        int arg0   = peek(base + 4);
+        int arg1   = peek(base + 5);
+
+        smp_mark_core_state(cid, SMP_CORE_RUN);
+        poke(SMP_CORE_TABLE + cid * 8 + 2, pid);
+
+        int t0 = hw_cycles();
+        int rc = -1;
+
+        if (kind == SMP_KIND_FN) {
+            g_ap_arg0 = arg0;
+            g_ap_arg1 = arg1;
+            rc = call_addr(target);
+        } else if (kind == SMP_KIND_MEXE) {
+            int slot = arg0;
+            int sz   = arg1;
+            if (slot >= 0 && sz >= MEXE_HDR_WORDS) {
+                int *img = (int *)(MFS_WIN_BASE + slot * MFS_DATA_CAP);
+                int want_arch = hw_is_64bit() ? 64 : 32;
+                if (img[0] == MEXE_MAGIC && img[1] == want_arch) {
+                    int entry_off = img[2];
+                    int nwords    = img[3];
+                    if (nwords > 0 && nwords <= MEXE_MAX_WORDS) {
+                        int k;
+                        for (k = 0; k < nwords; k++) g_exec_buf[k] = img[MEXE_HDR_WORDS + k];
+                        rc = call_addr((int)(g_exec_buf + entry_off));
+                    }
+                }
+            }
+        }
+
+        int dt = hw_cycles() - t0;
+        poke(base + 6, rc);
+        poke(base + 8, dt);
+        poke(base + 0, SMP_TASK_DONE);
+
+        int jobs = peek(SMP_CORE_TABLE + cid * 8 + 1);
+        poke(SMP_CORE_TABLE + cid * 8 + 1, jobs + 1);
+        poke(SMP_CORE_TABLE + cid * 8 + 2, 0);
+        smp_mark_core_state(cid, SMP_CORE_IDLE);
+    }
+}
+
+static int smp_enqueue(int kind, int target, int arg0, int arg1, const char *name) {
+    vmm_map_win(SHRAM_WIN, TILE_SHRAM, 0);
+    res_lock();
+    int slot = -1, i;
+    for (i = 0; i < SMP_RQ_SLOTS; i++) {
+        int st = peek(SMP_RQ_BASE + i * 16 + 0);
+        if (st == SMP_TASK_FREE) { slot = i; break; }
+    }
+    if (slot < 0) {
+        for (i = 0; i < SMP_RQ_SLOTS; i++) {
+            int st = peek(SMP_RQ_BASE + i * 16 + 0);
+            if (st == SMP_TASK_DONE) { slot = i; break; }
+        }
+    }
+    if (slot < 0) { res_unlock(); return -1; }
+
+    int pid = peek(SMP_NEXT_PID);
+    poke(SMP_NEXT_PID, pid + 1);
+
+    int base = SMP_RQ_BASE + slot * 16;
+    poke(base + 1, pid);
+    poke(base + 2, kind);
+    poke(base + 3, target);
+    poke(base + 4, arg0);
+    poke(base + 5, arg1);
+    poke(base + 6, 0);
+    poke(base + 7, -1);
+    poke(base + 8, 0);
+    int k;
+    for (k = 0; k < 7; k++) {
+        int ch = (name && name[k]) ? name[k] : 0;
+        poke(base + 9 + k, ch);
+        if (!ch) {
+            for (k = k + 1; k < 7; k++) poke(base + 9 + k, 0);
+            break;
+        }
+    }
+    poke(base + 0, SMP_TASK_READY);
+    res_unlock();
+    return slot;
+}
+
+int smp_spawn_fn(int fn_entry, int arg0, int arg1, const char *name) {
+    return smp_enqueue(SMP_KIND_FN, fn_entry, arg0, arg1, name);
+}
+
+int smp_spawn_mexe(int mfs_slot, int mfs_size, const char *name) {
+    return smp_enqueue(SMP_KIND_MEXE, 0, mfs_slot, mfs_size, name);
+}
+
+int smp_wait_slot(int slot, int *out_rc, int *out_cid) {
+    if (slot < 0 || slot >= SMP_RQ_SLOTS) return -1;
+    int base = SMP_RQ_BASE + slot * 16;
+    while (peek(base + 0) != SMP_TASK_DONE) {}
+    if (out_rc)  *out_rc  = peek(base + 6);
+    if (out_cid) *out_cid = peek(base + 7);
+    return 0;
+}
+
+void smp_wait_all(void) {
+    int i;
+    for (i = 0; i < SMP_RQ_SLOTS; i++) {
+        int base = SMP_RQ_BASE + i * 16;
+        int st = peek(base + 0);
+        if (st == SMP_TASK_READY || st == SMP_TASK_RUNNING) {
+            while (peek(base + 0) != SMP_TASK_DONE) {}
+        }
+    }
+}
+
+void smp_shutdown_all(void) {
+    vmm_map_win(SHRAM_WIN, TILE_SHRAM, 0);
+    poke(SMP_SHUTDOWN, 1);
+    poke(SHRAM_BASE + 0x8000, 0xDEAD);
 }

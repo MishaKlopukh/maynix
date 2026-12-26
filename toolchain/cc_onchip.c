@@ -20,6 +20,7 @@
 #include "../kernel/res.h"
 #include "../kernel/fs.h"
 #include "../kernel/syscall.h"
+#include "../drivers/smp.h"
 
 #define TC_IPC_MAGIC_CC  0x43434950 /* "CCIP" */
 #define TC_IPC_MAGIC_AS  0x41534950 /* "ASIP" */
@@ -56,6 +57,7 @@ static void tc_ensure_core(int tool_id, int lba, int secs) {
         }
     }
     poke(SCRATCH_BASE + CCTRL_RST, 0);
+    smp_mark_core_state(cid, SMP_CORE_TOOLCHAIN);
     g_tc_loaded_tool = tool_id;
 }
 

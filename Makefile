@@ -97,13 +97,6 @@ $(BUILD)/ld_native64.bin: $(BUILD)/ld_native.masm $(AS_MAYN)
 $(BUILD)/ld_native32.bin: $(BUILD)/ld_native.masm $(AS_MAYN)
 	$(AS_MAYN) -32 -O2 -o $@ $<
 
-# SMP Secondary Core Worker (booted dynamically by Core 0 via Tile 0x380+k)
-$(BUILD)/smp_worker64.bin: kernel/smp_worker.masm $(AS_MAYN) | $(BUILD)
-	$(AS_MAYN) -O2 -o $@ kernel/smp_worker.masm
-
-$(BUILD)/smp_worker32.bin: kernel/smp_worker.masm $(AS_MAYN) | $(BUILD)
-	$(AS_MAYN) -32 -O2 -o $@ kernel/smp_worker.masm
-
 # Stage-1 & Stage-2 Bootloaders
 $(BUILD)/stage1_64.bin: boot/stage1.masm $(AS_MAYN) | $(BUILD)
 	$(AS_MAYN) -o $@ boot/stage1.masm
@@ -144,12 +137,12 @@ $(BUILD)/maynix64.bin: $(OBJS64) $(LD_MAYN)
 $(BUILD)/maynix32.bin: $(OBJS32) $(LD_MAYN)
 	$(LD_MAYN) -32 --org 0x40 --entry _start -s $(BUILD)/maynix32.sym -o $@ $(OBJS32)
 
-# Bootable 2-Stage Disk Images (Stage-2 + Kernel + Self-Hosted CC/AS/LD + SMP Worker + MFS2)
-$(BUILD)/maynix64.img: $(BUILD)/mkdisk $(BUILD)/stage2_64.bin $(BUILD)/maynix64.bin $(BUILD)/cc_native64.bin $(BUILD)/as_native64.bin $(BUILD)/ld_native64.bin $(BUILD)/smp_worker64.bin
-	$(BUILD)/mkdisk -64 -s2 $(BUILD)/stage2_64.bin -k $(BUILD)/maynix64.bin -cc $(BUILD)/cc_native64.bin -as $(BUILD)/as_native64.bin -ld $(BUILD)/ld_native64.bin -w $(BUILD)/smp_worker64.bin -o $@
+# Bootable 2-Stage Disk Images (Stage-2 + Single-Image SMP Kernel + Self-Hosted CC/AS/LD + MFS2)
+$(BUILD)/maynix64.img: $(BUILD)/mkdisk $(BUILD)/stage2_64.bin $(BUILD)/maynix64.bin $(BUILD)/cc_native64.bin $(BUILD)/as_native64.bin $(BUILD)/ld_native64.bin
+	$(BUILD)/mkdisk -64 -s2 $(BUILD)/stage2_64.bin -k $(BUILD)/maynix64.bin -cc $(BUILD)/cc_native64.bin -as $(BUILD)/as_native64.bin -ld $(BUILD)/ld_native64.bin -o $@
 
-$(BUILD)/maynix32.img: $(BUILD)/mkdisk $(BUILD)/stage2_32.bin $(BUILD)/maynix32.bin $(BUILD)/cc_native32.bin $(BUILD)/as_native32.bin $(BUILD)/ld_native32.bin $(BUILD)/smp_worker32.bin
-	$(BUILD)/mkdisk -32 -s2 $(BUILD)/stage2_32.bin -k $(BUILD)/maynix32.bin -cc $(BUILD)/cc_native32.bin -as $(BUILD)/as_native32.bin -ld $(BUILD)/ld_native32.bin -w $(BUILD)/smp_worker32.bin -o $@
+$(BUILD)/maynix32.img: $(BUILD)/mkdisk $(BUILD)/stage2_32.bin $(BUILD)/maynix32.bin $(BUILD)/cc_native32.bin $(BUILD)/as_native32.bin $(BUILD)/ld_native32.bin
+	$(BUILD)/mkdisk -32 -s2 $(BUILD)/stage2_32.bin -k $(BUILD)/maynix32.bin -cc $(BUILD)/cc_native32.bin -as $(BUILD)/as_native32.bin -ld $(BUILD)/ld_native32.bin -o $@
 
 run: all
 	$(EMU64) -n 4 -B $(BUILD)/maynix64.img -c 0:$(BUILD)/stage1_64.bin
@@ -176,17 +169,17 @@ test-emu: all
 	@cp $(BUILD)/maynix64.img $(BUILD)/test64.img
 	@cp $(BUILD)/maynix32.img $(BUILD)/test32.img
 	@echo "=== MAYNIX 1.0 (64b, 22 linked .mo + Self-Hosted CC/AS/LD + /bin Tools + vi + 640x480 WM) ==="
-	@printf 'uname\ndmesg\nls /bin\nstat /etc/wm.conf\nhexdump /etc/hostname\nvi /tmp/note.txt\niMAYNIX vi works!\033:wq\ncat /tmp/note.txt\ncd /src\ncc hello.c -o /bin/hello\ncc fib.c -o /bin/fib\ncc -O0 opt.c -o /bin/opt0\ncc -O2 opt.c -o /bin/opt2\ncc bank.c -o /bin/bank\ncc full_c.c -o /bin/full_c\ncc -c hello.c -o /tmp/h.mo\nld /tmp/h.mo -o /bin/hld\nas add.s -o /bin/add\ndis /bin/add\nhello | wc\nfib\nopt0\nopt2\nbank\nfull_c\nhld\nadd\necho $$?\nsmpbench\nhwbench\nwm\npreempt\nps\nsync\nhalt\n' | $(EMU64) -n 4 -B $(BUILD)/test64.img --fb-out $(BUILD)/maynix_wm64.ppm -c 0:$(BUILD)/stage1_64.bin
+	@printf 'uname\ndmesg\ncores\nls /bin\nstat /etc/wm.conf\nhexdump /etc/hostname\nvi /tmp/note.txt\niMAYNIX vi works!\033:wq\ncat /tmp/note.txt\ncd /src\ncc hello.c -o /bin/hello\ncc fib.c -o /bin/fib\ncc -O0 opt.c -o /bin/opt0\ncc -O2 opt.c -o /bin/opt2\ncc bank.c -o /bin/bank\ncc full_c.c -o /bin/full_c\ncc -c hello.c -o /tmp/h.mo\nld /tmp/h.mo -o /bin/hld\nas add.s -o /bin/add\ndis /bin/add\nhello | wc\nfib &\nopt2 &\nwait\nopt0\nbank\nfull_c\nhld\nadd\necho $$?\nsmpbench\ncores\nhwbench\nwm\npreempt\nps\nsync\nhalt\n' | $(EMU64) -n 4 -B $(BUILD)/test64.img --fb-out $(BUILD)/maynix_wm64.ppm -c 0:$(BUILD)/stage1_64.bin
 	@echo "=== MAYNIX 1.0 (64b) 2-Stage Reboot Persistence ==="
 	@printf 'mount\ncat /tmp/note.txt\nhello\nfib\nopt2\nbank\nfull_c\nhalt\n' | $(EMU64) -n 4 -B $(BUILD)/test64.img -c 0:$(BUILD)/stage1_64.bin
 	@echo "=== MAYNIX 1.0 (32b, 22 linked .mo + Self-Hosted CC/AS/LD) 2-Stage Boot ==="
 	@printf 'uname\ndmesg\ncc /src/fib.c -o /bin/fib\ncc -O0 /src/opt.c -o /bin/opt0\ncc -O2 /src/opt.c -o /bin/opt2\ncc /src/bank.c -o /bin/bank\ncc /src/full_c.c -o /bin/full_c\nas /src/add.s -o /bin/add\nfib\nopt2\nbank\nfull_c\nadd\necho $$?\nsmpbench\nhwbench\npreempt\nhalt\n' | $(EMU32) -n 4 -B $(BUILD)/test32.img -c 0:$(BUILD)/stage1_32.bin
 
 test-rtl: all
-	@echo "=== MAYNIX 1.0 (32b, linked .mo + Self-Hosted Native CC/AS) on 4-Core Verilator RTL ==="
-	@printf 'uname\nstat /etc/wm.conf\nvi /tmp/v.txt\niRTL!\033:wq\ncat /tmp/v.txt\ncc /src/fib.c -o /bin/fib\ncc /src/full_c.c -o /bin/full_c\nfib\nfull_c\nsmpbench\nhwbench\npreempt\nhalt\n' | $(RTL32) -v -c 0:$(BUILD)/maynix32.bin -c 1:$(BUILD)/smp_worker32.bin -c 2:$(BUILD)/cc_native32.bin -c 3:$(BUILD)/as_native32.bin
-	@echo "=== MAYNIX 1.0 (64b, linked .mo + Self-Hosted Native CC/AS) on 4-Core Verilator RTL ==="
-	@printf 'uname\nstat /etc/wm.conf\nvi /tmp/v.txt\niRTL!\033:wq\ncat /tmp/v.txt\ncc /src/fib.c -o /bin/fib\ncc /src/full_c.c -o /bin/full_c\nfib\nfull_c\nsmpbench\nhwbench\npreempt\nhalt\n' | $(RTL64) -v -c 0:$(BUILD)/maynix64.bin -c 1:$(BUILD)/smp_worker64.bin -c 2:$(BUILD)/cc_native64.bin -c 3:$(BUILD)/as_native64.bin
+	@echo "=== MAYNIX 1.0 (32b, True Single-Image SMP + Self-Hosted CC/AS) on 4-Core Verilator RTL ==="
+	@printf 'uname\nstat /etc/wm.conf\nvi /tmp/v.txt\niRTL!\033:wq\ncat /tmp/v.txt\ncc /src/fib.c -o /bin/fib\ncc /src/full_c.c -o /bin/full_c\nfib &\nwait\nfull_c\nsmpbench\ncores\nhwbench\npreempt\nhalt\n' | $(RTL32) -v -c 0:$(BUILD)/maynix32.bin -c 1:$(BUILD)/maynix32.bin -c 2:$(BUILD)/cc_native32.bin -c 3:$(BUILD)/as_native32.bin
+	@echo "=== MAYNIX 1.0 (64b, True Single-Image SMP + Self-Hosted CC/AS) on 4-Core Verilator RTL ==="
+	@printf 'uname\nstat /etc/wm.conf\nvi /tmp/v.txt\niRTL!\033:wq\ncat /tmp/v.txt\ncc /src/fib.c -o /bin/fib\ncc /src/full_c.c -o /bin/full_c\nfib &\nwait\nfull_c\nsmpbench\ncores\nhwbench\npreempt\nhalt\n' | $(RTL64) -v -c 0:$(BUILD)/maynix64.bin -c 1:$(BUILD)/maynix64.bin -c 2:$(BUILD)/cc_native64.bin -c 3:$(BUILD)/as_native64.bin
 
 test: test-apps test-emu test-rtl
 
