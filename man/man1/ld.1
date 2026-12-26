@@ -9,8 +9,8 @@ SYNOPSIS
 DESCRIPTION
     ld links one or more MOBJ v2 (.mo) relocatable object files into a
     runnable MAYNIX MEXE executable (or MEX2 SHRAM executable when linked at
-    --org 0x60000). The self-hosted `maynix_ld` binary (/src/tools/maynix_ld.c)
-    resolves cross-module symbols and patches ABS_WORD, DWI_DST, SWI64_SRC,
+    --org 0x600000 on MAYN64 / --org 0x300000 on MAYN32). The self-hosted
+    `maynix_ld` binary (/src/tools/maynix_ld.c) resolves cross-module symbols and patches ABS_WORD, DWI_DST, SWI64_SRC,
     and SWI64_DST relocations.
 
 EXAMPLE

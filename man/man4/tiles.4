@@ -4,11 +4,13 @@ NAME
     tiles - MAYN SoC hardware tile address map
 
 DESCRIPTION
-    Each MAYN core maps remote tiles into 8 programmable 64Kw windows
-    (0x10000..0x8FFFF) via its local Muxer (0x0008..0x000F).
+    Each MAYN core maps remote tiles into 8 programmable windows via its
+    local Muxer (0x0008..0x000F):
+    - MAYN64: 1Mw windows (0x100000..0x8FFFFF, 72 MB mapped)
+    - MAYN32: 512Kw windows (0x080000..0x47FFFF, 18 MB mapped)
 
 TILE ID MAP
-    0x100        Shared SRAM (SHRAM, 64Kw default; up to 256M words in emu)
+    0x100        Shared SRAM (SHRAM, 16Mw default on 64b / 2Mw on 32b in emu)
     0x200..0x20F Hardware Mailboxes / Spinlocks (up to 16)
     0x300..0x307 Shared UARTs (up to 8)
     0x380+cid    Per-Core Control Tile (RST, HALTED, IPI, INT_VEC, LOAD_ADDR,

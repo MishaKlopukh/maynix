@@ -20,7 +20,7 @@ ON-DISK LAYOUT (relative to MFS_LBA_START = 256)
 CACHING & PERSISTENCE
     - Live 256-inode table resides in SHRAM Bank 1 (0x11000..0x11FFF).
     - 96-slot Write-Back LRU Block Cache resides in SHRAM Banks 2..7
-      (MFS_WIN_BASE = 0x50000, 24 Kw).
+      (MFS_WIN_BASE = 0x500000 on MAYN64 / 0x280000 on MAYN32, 24 Kw).
     - Auto-mounts on cold boot; run `sync` to flush dirty blocks & metadata.
     - Transparently falls back to a 96-block RAM disk on diskless RTL.
 

@@ -11,9 +11,10 @@ DESCRIPTION
         Word 2: entry_off     Word 3: code_words
         Word 4..: machine code linked for kernel g_exec_buf[].
 
-    MEX2 ("MEX2", 0x4D455832) — SHRAM User Executable (up to 32,768 words)
-        Same 4-word header with magic 0x4D455832. Linked at --org 0x60000
-        and streamed by the kernel into USER_WIN_A (SHRAM Banks 8..15).
+    MEX2 ("MEX2", 0x4D455832) — SHRAM User Executable
+        Same 4-word header with magic 0x4D455832. Linked at USER_WIN_A_BASE
+        (--org 0x600000 on MAYN64 up to 128Kw/slot, --org 0x300000 on MAYN32
+        up to 64Kw/slot) and loaded into isolated SHRAM process slots.
         Used by standalone graphical games and large applications.
 
     MOBJ v2 ("MOBJ", 0x4D4F424A) — Relocatable Object (.mo)
