@@ -18,11 +18,16 @@
  */
 
 #define MEXE_MAGIC      0x4D455845
-#define MEXE_MAGIC_SH   0x4D455832 /* "MEX2": SHRAM 0x60000 executable (up to 32Kw) */
+#define MEXE_MAGIC_SH   0x4D455832 /* "MEX2": SHRAM USER_WIN_A executable */
 #define MEXT_MAGIC      0x4D455854
 #define MEXE_HDR_WORDS  4
 #define MEXE_MAX_WORDS  508
-#define MEXE_SHRAM_BASE 0x60000
-#define MEXE_SHRAM_MAX  32768
+#ifdef __MAYN64__
+#define MEXE_SHRAM_BASE 0x600000
+#define MEXE_SHRAM_MAX  0x100000   /* up to 1Mw (8 MB) per MEX2 binary */
+#else
+#define MEXE_SHRAM_BASE 0x300000
+#define MEXE_SHRAM_MAX  0x80000    /* up to 512Kw (2 MB) per MEX2 binary */
+#endif
 
 #endif

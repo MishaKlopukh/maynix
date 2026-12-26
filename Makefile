@@ -70,48 +70,60 @@ $(AS_MAYN): toolchain/maynix_as.c | $(BUILD)
 	$(HOST_CC) -o $@ $<
 
 # Native Self-Hosted Compiler, Assembler & Linker Binaries (MAYN64 & MAYN32)
-$(BUILD)/cc_native.masm: toolchain/maynix_cc.c include/libc/selfhost.h $(CC_MAYN) | $(BUILD)
-	$(CC_MAYN) -O2 --soc $(CURDIR)/include/maynix/soc.masm -o $@ toolchain/maynix_cc.c
+$(BUILD)/cc_native64.masm: toolchain/maynix_cc.c include/libc/selfhost.h $(CC_MAYN) | $(BUILD)
+	$(CC_MAYN) -O2 -D__MAYN64__=1 --soc $(CURDIR)/include/maynix/soc.masm -o $@ toolchain/maynix_cc.c
 
-$(BUILD)/cc_native64.bin: $(BUILD)/cc_native.masm $(AS_MAYN)
+$(BUILD)/cc_native32.masm: toolchain/maynix_cc.c include/libc/selfhost.h $(CC_MAYN) | $(BUILD)
+	$(CC_MAYN) -O2 -D__MAYN32__=1 --soc $(CURDIR)/include/maynix/soc.masm -o $@ toolchain/maynix_cc.c
+
+$(BUILD)/cc_native64.bin: $(BUILD)/cc_native64.masm $(AS_MAYN)
 	$(AS_MAYN) -O2 -o $@ $<
 
-$(BUILD)/cc_native32.bin: $(BUILD)/cc_native.masm $(AS_MAYN)
+$(BUILD)/cc_native32.bin: $(BUILD)/cc_native32.masm $(AS_MAYN)
 	$(AS_MAYN) -32 -O2 -o $@ $<
 
-$(BUILD)/as_native.masm: toolchain/maynix_as.c include/libc/selfhost.h $(CC_MAYN) | $(BUILD)
-	$(CC_MAYN) -O2 --soc $(CURDIR)/include/maynix/soc.masm -o $@ toolchain/maynix_as.c
+$(BUILD)/as_native64.masm: toolchain/maynix_as.c include/libc/selfhost.h $(CC_MAYN) | $(BUILD)
+	$(CC_MAYN) -O2 -D__MAYN64__=1 --soc $(CURDIR)/include/maynix/soc.masm -o $@ toolchain/maynix_as.c
 
-$(BUILD)/as_native64.bin: $(BUILD)/as_native.masm $(AS_MAYN)
+$(BUILD)/as_native32.masm: toolchain/maynix_as.c include/libc/selfhost.h $(CC_MAYN) | $(BUILD)
+	$(CC_MAYN) -O2 -D__MAYN32__=1 --soc $(CURDIR)/include/maynix/soc.masm -o $@ toolchain/maynix_as.c
+
+$(BUILD)/as_native64.bin: $(BUILD)/as_native64.masm $(AS_MAYN)
 	$(AS_MAYN) -O2 -o $@ $<
 
-$(BUILD)/as_native32.bin: $(BUILD)/as_native.masm $(AS_MAYN)
+$(BUILD)/as_native32.bin: $(BUILD)/as_native32.masm $(AS_MAYN)
 	$(AS_MAYN) -32 -O2 -o $@ $<
 
-$(BUILD)/ld_native.masm: tools/maynix_ld.c include/libc/selfhost.h $(CC_MAYN) | $(BUILD)
-	$(CC_MAYN) -O2 --soc $(CURDIR)/include/maynix/soc.masm -o $@ tools/maynix_ld.c
+$(BUILD)/ld_native64.masm: tools/maynix_ld.c include/libc/selfhost.h $(CC_MAYN) | $(BUILD)
+	$(CC_MAYN) -O2 -D__MAYN64__=1 --soc $(CURDIR)/include/maynix/soc.masm -o $@ tools/maynix_ld.c
 
-$(BUILD)/ld_native64.bin: $(BUILD)/ld_native.masm $(AS_MAYN)
+$(BUILD)/ld_native32.masm: tools/maynix_ld.c include/libc/selfhost.h $(CC_MAYN) | $(BUILD)
+	$(CC_MAYN) -O2 -D__MAYN32__=1 --soc $(CURDIR)/include/maynix/soc.masm -o $@ tools/maynix_ld.c
+
+$(BUILD)/ld_native64.bin: $(BUILD)/ld_native64.masm $(AS_MAYN)
 	$(AS_MAYN) -O2 -o $@ $<
 
-$(BUILD)/ld_native32.bin: $(BUILD)/ld_native.masm $(AS_MAYN)
+$(BUILD)/ld_native32.bin: $(BUILD)/ld_native32.masm $(AS_MAYN)
 	$(AS_MAYN) -32 -O2 -o $@ $<
 
 # Stage-1 & Stage-2 Bootloaders
-$(BUILD)/stage1_64.bin: boot/stage1.masm $(AS_MAYN) | $(BUILD)
-	$(AS_MAYN) -o $@ boot/stage1.masm
+$(BUILD)/stage1_64.bin: boot/stage1_64.masm $(AS_MAYN) | $(BUILD)
+	$(AS_MAYN) -o $@ boot/stage1_64.masm
 
-$(BUILD)/stage1_32.bin: boot/stage1.masm $(AS_MAYN) | $(BUILD)
-	$(AS_MAYN) -32 -o $@ boot/stage1.masm
+$(BUILD)/stage1_32.bin: boot/stage1_32.masm $(AS_MAYN) | $(BUILD)
+	$(AS_MAYN) -32 -o $@ boot/stage1_32.masm
 
-$(BUILD)/stage2.masm: boot/stage2.c include/maynix/hw.h $(CC_MAYN) | $(BUILD)
-	$(CC_MAYN) -O2 --org 0xF000 --sp 0xFFE0 --soc ../include/maynix/soc.masm -o $@ boot/stage2.c
+$(BUILD)/stage2_64.masm: boot/stage2.c include/maynix/hw.h $(CC_MAYN) | $(BUILD)
+	$(CC_MAYN) -O2 -D__MAYN64__=1 --org 0xF000 --sp 0xFFE0 --soc ../include/maynix/soc.masm -o $@ boot/stage2.c
 
-$(BUILD)/stage2_64.bin: $(BUILD)/stage2.masm $(AS_MAYN)
-	$(AS_MAYN) -O2 -o $@ $(BUILD)/stage2.masm
+$(BUILD)/stage2_32.masm: boot/stage2.c include/maynix/hw.h $(CC_MAYN) | $(BUILD)
+	$(CC_MAYN) -O2 -D__MAYN32__=1 --org 0xF000 --sp 0xFFE0 --soc ../include/maynix/soc.masm -o $@ boot/stage2.c
 
-$(BUILD)/stage2_32.bin: $(BUILD)/stage2.masm $(AS_MAYN)
-	$(AS_MAYN) -32 -O2 -o $@ $(BUILD)/stage2.masm
+$(BUILD)/stage2_64.bin: $(BUILD)/stage2_64.masm $(AS_MAYN)
+	$(AS_MAYN) -O2 -o $@ $(BUILD)/stage2_64.masm
+
+$(BUILD)/stage2_32.bin: $(BUILD)/stage2_32.masm $(AS_MAYN)
+	$(AS_MAYN) -32 -O2 -o $@ $(BUILD)/stage2_32.masm
 
 # Separate Compilation Rules: .c -> .masm -> .64.mo / .32.mo
 $(OBJ)/crt0.64.mo: kernel/crt0.masm $(AS_MAYN) | $(OBJ)
@@ -156,14 +168,14 @@ MAN_FILES := $(wildcard man/man1/* man/man2/* man/man3/* man/man4/* man/man5/* m
 MKDISK_SRCS := $(foreach f,$(SRC_FILES),-f /src/$(f)=$(f)) $(foreach f,$(INC_FILES),-f /$(f)=$(f)) $(foreach f,$(MAN_FILES),-f /usr/$(f)=$(f))
 
 $(BUILD)/game_%64.mexe: apps/%.c include/libc/gfx.h include/libc/wm.h $(CC_MAYN) $(AS_MAYN) $(LD_MAYN) | $(OBJ)
-	$(CC_MAYN) --mexe -O2 --soc $(CURDIR)/include/maynix/soc.masm -o $(OBJ)/apps/$*.masm $<
-	$(AS_MAYN) -c -O2 -o $(OBJ)/apps/$*.64.mo $(OBJ)/apps/$*.masm
-	$(LD_MAYN) -64 -f mexe --org 0x60000 --entry _mexe_entry -o $@ $(OBJ)/apps/$*.64.mo
+	$(CC_MAYN) --mexe -O2 -D__MAYN64__=1 --soc $(CURDIR)/include/maynix/soc.masm -o $(OBJ)/apps/$*.64.masm $<
+	$(AS_MAYN) -c -O2 -o $(OBJ)/apps/$*.64.mo $(OBJ)/apps/$*.64.masm
+	$(LD_MAYN) -64 -f mexe --org 0x600000 --entry _mexe_entry -o $@ $(OBJ)/apps/$*.64.mo
 
 $(BUILD)/game_%32.mexe: apps/%.c include/libc/gfx.h include/libc/wm.h $(CC_MAYN) $(AS_MAYN) $(LD_MAYN) | $(OBJ)
-	$(CC_MAYN) --mexe -O2 --soc $(CURDIR)/include/maynix/soc.masm -o $(OBJ)/apps/$*.masm $<
-	$(AS_MAYN) -32 -c -O2 -o $(OBJ)/apps/$*.32.mo $(OBJ)/apps/$*.masm
-	$(LD_MAYN) -32 -f mexe --org 0x60000 --entry _mexe_entry -o $@ $(OBJ)/apps/$*.32.mo
+	$(CC_MAYN) --mexe -O2 -D__MAYN32__=1 --soc $(CURDIR)/include/maynix/soc.masm -o $(OBJ)/apps/$*.32.masm $<
+	$(AS_MAYN) -32 -c -O2 -o $(OBJ)/apps/$*.32.mo $(OBJ)/apps/$*.32.masm
+	$(LD_MAYN) -32 -f mexe --org 0x300000 --entry _mexe_entry -o $@ $(OBJ)/apps/$*.32.mo
 
 # Bootable 2-Stage Disk Images (Stage-2 + Single-Image SMP Kernel + Self-Hosted CC/AS/LD + MFS3 + /bin Games + All Sources/Headers)
 $(BUILD)/maynix64.img: $(BUILD)/mkdisk $(BUILD)/stage2_64.bin $(BUILD)/maynix64.bin $(BUILD)/cc_native64.bin $(BUILD)/as_native64.bin $(BUILD)/ld_native64.bin $(GAMES64) $(SRC_FILES) $(INC_FILES) $(MAN_FILES)
@@ -177,13 +189,13 @@ $(BUILD)/maynix32.img: $(BUILD)/mkdisk $(BUILD)/stage2_32.bin $(BUILD)/maynix32.
 		$(MKDISK_SRCS) -o $@
 
 run: all
-	$(EMU64) -n 4 -s 4194304 -B $(BUILD)/maynix64.img -c 0:$(BUILD)/stage1_64.bin
+	$(EMU64) -n 4 -s 16777216 -B $(BUILD)/maynix64.img -c 0:$(BUILD)/stage1_64.bin
 
 run32: all
-	$(EMU32) -n 4 -s 262144 -B $(BUILD)/maynix32.img -c 0:$(BUILD)/stage1_32.bin
+	$(EMU32) -n 4 -s 2097152 -B $(BUILD)/maynix32.img -c 0:$(BUILD)/stage1_32.bin
 
 run-gui: all
-	printf 'wm -i\nhalt\n' | $(EMU64) -n 4 -s 4194304 -G -B $(BUILD)/maynix64.img -c 0:$(BUILD)/stage1_64.bin
+	printf 'wm -i\nhalt\n' | $(EMU64) -n 4 -s 16777216 -G -B $(BUILD)/maynix64.img -c 0:$(BUILD)/stage1_64.bin
 
 run-wm: run-gui
 

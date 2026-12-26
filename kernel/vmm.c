@@ -1,4 +1,5 @@
 #include "vmm.h"
+#include "res.h"
 
 int g_win_tile[VMM_NUM_WINS];
 int g_win_off[VMM_NUM_WINS];
@@ -55,9 +56,21 @@ int vmm_bank_free(int bank_id) {
     return 0;
 }
 
+int vmm_bank_sh_off(int bank_id) {
+    if (bank_id >= VMM_USER_FIRST && g_hw.shram_words >= 0x800000) {
+        /* 64Kw (512 KB) user banks above 128Kw*64 MEX2 region */
+        return 0xC20000 + (bank_id - VMM_USER_FIRST) * 0x10000;
+    }
+    if (bank_id >= VMM_USER_FIRST && g_hw.shram_words >= 0x140000) {
+        /* 16Kw user banks in top 256Kw of SHRAM */
+        return (g_hw.shram_words - 0x40000) + ((bank_id - VMM_USER_FIRST) & 15) * 0x4000;
+    }
+    return bank_id * 4096;
+}
+
 int vmm_map_user_bank(int slot, int bank_id) {
     if (bank_id < 0 || bank_id >= VMM_NUM_BANKS) return 0;
     int win = (slot == 0) ? USER_WIN_A : USER_WIN_B;
-    vmm_map_win(win, TILE_SHRAM, bank_id * VMM_BANK_WORDS);
+    vmm_map_win(win, TILE_SHRAM, vmm_bank_sh_off(bank_id));
     return (slot == 0) ? USER_WIN_A_BASE : USER_WIN_B_BASE;
 }

@@ -11,7 +11,7 @@
 #define KEXEC_BUF_WORDS 512
 #else
 #define MEX2_MAX_SLOTS 8
-#define KEXEC_BUF_WORDS 384
+#define KEXEC_BUF_WORDS 256
 #endif
 
 extern int  g_exec_buf[KEXEC_BUF_WORDS];

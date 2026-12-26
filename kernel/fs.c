@@ -45,7 +45,7 @@ static int g_cache_age[MFS_CACHE_SLOTS];
 static int g_cache_tick;
 
 static int *cache_slot_ptr(int slot) {
-    vmm_map_win(MFS_WIN, TILE_SHRAM, 2 * VMM_BANK_WORDS);
+    vmm_map_win(MFS_WIN, TILE_SHRAM, 0x2000);
     return (int *)(MFS_WIN_BASE + slot * MFS_BLK_WORDS);
 }
 

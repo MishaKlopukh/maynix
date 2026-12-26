@@ -37,22 +37,31 @@
 #define CCTRL_INT_EN      4
 #define CCTRL_LOAD_ADDR   6
 #define CCTRL_LOAD_DATA   7
-#define SHRAM_LOCK        0x1FFFF
+/* Architecture-Scaled Muxer Window Size:
+ *   MAYN64: 1M words (0x100000 = 8 MB per window; 8 windows = 64 MB mapped)
+ *   MAYN32: 512K words (0x80000 = 2 MB per window; 8 windows = 16 MB mapped)
+ */
+#ifdef __MAYN64__
+#define WIN_SIZE          0x100000
+#else
+#define WIN_SIZE          0x80000
+#endif
 
 /* Kernel Window Convention:
- *   Window 0 (0x10000): Shared SRAM (Tile 0x100)
- *   Window 1 (0x20000): Mailbox 0   (Tile 0x200)
- *   Window 2 (0x30000): Dynamic scratch (DMA / DIV / FPU / CoreCtrl / MBOX1)
- *   Window 3 (0x40000): Block Device (Tile 0x400)
+ *   Window 0 (1 * WIN_SIZE): Shared SRAM (Tile 0x100)
+ *   Window 1 (2 * WIN_SIZE): Mailbox 0   (Tile 0x200)
+ *   Window 2 (3 * WIN_SIZE): Dynamic scratch (DMA / DIV / FPU / CoreCtrl / MBOX1)
+ *   Window 3 (4 * WIN_SIZE): Block Device (Tile 0x400)
  */
 #define SHRAM_WIN         0
-#define SHRAM_BASE        0x10000
+#define SHRAM_BASE        (1 * WIN_SIZE)
 #define MBOX0_WIN         1
-#define MBOX0_BASE        0x20000
+#define MBOX0_BASE        (2 * WIN_SIZE)
 #define SCRATCH_WIN       2
-#define SCRATCH_BASE      0x30000
+#define SCRATCH_BASE      (3 * WIN_SIZE)
 #define BLK_WIN           3
-#define BLK_BASE          0x40000
+#define BLK_BASE          (4 * WIN_SIZE)
+#define SHRAM_LOCK        (SHRAM_BASE + 0xFFFF)
 
 /* Fixed Kernel Syscall ABI Table in Shared SRAM (accessible to MEXE user programs) */
 #define MAYNIX_ABI_MAGIC      0x4D584142 /* "MXAB" */

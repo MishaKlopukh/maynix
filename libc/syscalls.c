@@ -10,12 +10,16 @@
 #include "../include/libc/string.h"
 
 int syscall(int num, int a0, int a1, int a2) {
-    /* Invoke kernel ksys_dispatch(num, a0, a1, a2) via ABI vector 0x10011 */
+    /* Invoke kernel ksys_dispatch(num, a0, a1, a2) via SHRAM ABI vector */
     asm("    PUSH #FP+5");
     asm("    PUSH #FP+4");
     asm("    PUSH #FP+3");
     asm("    PUSH #FP+2");
-    asm("    #0x10011 ~> IP");
+#ifdef __MAYN64__
+    asm("    #0x100011 ~> IP");
+#else
+    asm("    #0x80011 ~> IP");
+#endif
     asm("    SP+4 ~> SP");
     asm("    #FP ~> SP");
     asm("    POP FP");

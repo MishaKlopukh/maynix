@@ -1943,7 +1943,8 @@ static void emit_mexe_sys(int sys_num, const expr_t *e, const char *dst) {
             emit("    PUSH 0");
         }
     }
-    emit("    #0x10011 ~> IP");
+    if (pp_find("__MAYN32__") != NULL) emit("    #0x80011 ~> IP");
+    else emit("    #0x100011 ~> IP");
     emit("    SP+4 ~> SP");
     if (strcmp(dst, "RA") != 0 && strcmp(dst, "DROP") != 0) emit("    #RA ~> %s", dst);
 }
@@ -2716,6 +2717,12 @@ int main(int argc, char **argv) {
 
     pp_macros   = calloc(MAX_MACROS,   sizeof(macro_t));
     structs     = calloc(MAX_STRUCTS,  sizeof(struct_def_t));
+#ifdef __MAYN32__
+    pp_define("__MAYN32__", "1");
+#endif
+#ifdef __MAYN64__
+    pp_define("__MAYN64__", "1");
+#endif
 #ifndef __MAYN__
     for (int i = 0; i < n_cli_defs; i++) {
         char dname[64];
@@ -2810,7 +2817,8 @@ int main(int argc, char **argv) {
             emit("    PUSH #SP+3");
             emit("    PUSH #SP+3");
             emit("    PUSH 0");
-            emit("    #0x10011 ~> IP");
+            if (pp_find("__MAYN32__") != NULL) emit("    #0x80011 ~> IP");
+    else emit("    #0x100011 ~> IP");
             emit("    SP+4 ~> SP");
             emit("    POP RP");
             emit("    RET");
@@ -2820,7 +2828,8 @@ int main(int argc, char **argv) {
             emit("    PUSH #SP+3");
             emit("    PUSH #SP+3");
             emit("    PUSH 0");
-            emit("    #0x10011 ~> IP");
+            if (pp_find("__MAYN32__") != NULL) emit("    #0x80011 ~> IP");
+    else emit("    #0x100011 ~> IP");
             emit("    SP+4 ~> SP");
             emit("    POP RP");
             emit("    RET");

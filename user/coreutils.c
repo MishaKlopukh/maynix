@@ -234,7 +234,7 @@ int cmd_hwbench(void) {
     int b1 = vmm_bank_alloc(1);
     int b2 = vmm_bank_alloc(1);
     t0 = hw_cycles();
-    drv_dma_fill(b1 * VMM_BANK_WORDS, 64, 0xCAFE);
+    drv_dma_fill(vmm_bank_sh_off(b1), 64, 0xCAFE);
     drv_dma_bank_copy(b1, b2, 64);
     t1 = hw_cycles();
     int p2 = vmm_map_user_bank(0, b2);

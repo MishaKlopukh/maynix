@@ -39,7 +39,12 @@
 
 /* Compact LRAM fallback when SHRAM < 256Kw (e.g. 64Kw RTL) */
 static int g_lram_pcb[4 * PCB_WORDS];
-static int g_lram_stacks[480]; /* 3 * 160w for PIDs 1..3 */
+#ifdef __MAYN64__
+#define LRAM_STK_WORDS 160
+#else
+#define LRAM_STK_WORDS 128
+#endif
+static int g_lram_stacks[3 * LRAM_STK_WORDS]; /* PIDs 1..3 */
 
 int g_cur_pid;
 int g_proc_high_pid;
@@ -70,12 +75,22 @@ int proc_max(void) {
 }
 
 static int proc_stk_sh_off(int pid) {
-    if (g_hw.shram_words >= 0x140000) return 0x20000 + pid * 0x400; /* 1024w stack per proc */
+    if (g_hw.shram_words >= 0x800000) return 0x20000 + pid * 0x1000; /* 4Kw (32KB) stack per proc */
+#ifdef __MAYN32__
+    if (g_hw.shram_words >= 0x140000) return 0x20000 + pid * 0x1000; /* 4Kw (16KB) stack on 32b >=1.25Mw */
+#else
+    if (g_hw.shram_words >= 0x140000) return 0x20000 + pid * 0x400;  /* 1Kw (8KB) stack on 64b 1.25..8Mw */
+#endif
     return 0x12000 + pid * 0x200; /* 512w stack on 256Kw SHRAM */
 }
 
 static int proc_stk_top_vaddr(void) {
+    if (g_hw.shram_words >= 0x800000) return USER_WIN_B_BASE + 4092;
+#ifdef __MAYN32__
+    if (g_hw.shram_words >= 0x140000) return USER_WIN_B_BASE + 4092;
+#else
     if (g_hw.shram_words >= 0x140000) return USER_WIN_B_BASE + 1020;
+#endif
     return USER_WIN_B_BASE + 508;
 }
 
@@ -276,7 +291,7 @@ int proc_spawn_ex(const char *name, int entry_addr, int prio, int sh_off) {
             stk_off = proc_stk_sh_off(pid);
             sp_top  = proc_stk_top_vaddr();
         } else {
-            sp_top = (int)g_lram_stacks + (pid - 1) * 160 + 156;
+            sp_top = (int)g_lram_stacks + (pid - 1) * LRAM_STK_WORDS + (LRAM_STK_WORDS - 4);
         }
         pcb_set_name_raw(pid, name);
         pcb_wr_raw(pid, PCB_IP,      entry_addr);

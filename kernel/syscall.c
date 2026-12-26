@@ -29,7 +29,7 @@ static int g_gfx_bg;
 #define KPIPE_CAP  512
 #else
 #define MAX_PIPES  2
-#define KPIPE_CAP  192
+#define KPIPE_CAP  128
 #endif
 
 static int  g_fd_type[MAX_FDS];
@@ -529,7 +529,7 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
         int prev_off  = g_win_off[USER_WIN_A];
         int slot = g_mex2_depth;
         int sh_off   = mexe_slot_sh_off(slot);
-        int slot_cap = (g_hw.shram_words >= 0x40000) ? 0x4000 : 0x2000;
+        int slot_cap = mexe_slot_words();
         int max_s    = mexe_max_slots();
         if (slot >= max_s || nwords > slot_cap) {
             k_puts("exec: MEX2 exceeds SHRAM slot\n");
@@ -589,18 +589,33 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
     return 0;
 }
 
+static int mexe_slot_words(void) {
+    if (g_hw.shram_words >= 0x800000) return 0x20000; /* 128Kw (1 MB on 64b) per process! */
+    if (g_hw.shram_words >= 0x140000) return 0x10000; /*  64Kw (512 KB 64b / 256 KB 32b) */
+    if (g_hw.shram_words >= 0x40000)  return 0x4000;  /*  16Kw on 256Kw SHRAM */
+    return 0x2000;                                    /*   8Kw on 64Kw SHRAM */
+}
+
 int mexe_slot_sh_off(int slot) {
-    /* >=1.25Mw SHRAM: 16Kw slots starting at 0x120000 (PCBs at 0x10000, 1024*1Kw stacks at 0x20000)
-     * 256Kw SHRAM:    16Kw slots starting at 0x14000  (PCBs at 0x10000, 16*512w stacks at 0x12000)
-     * 64Kw SHRAM:      8Kw slots starting at 0x8000 */
-    if (g_hw.shram_words >= 0x140000) return 0x120000 + slot * 0x4000;
+    /* >=8Mw SHRAM:    128Kw slots starting at 0x420000 (PCBs 0x10000, 1024*4Kw stacks 0x20000)
+     * >=1.25Mw SHRAM:  64Kw slots starting at 0x120000 (PCBs 0x10000, stacks 0x20000)
+     * 256Kw SHRAM:     16Kw slots starting at 0x14000  (PCBs 0x10000, 16*512w stacks 0x12000)
+     * 64Kw SHRAM:       8Kw slots starting at 0x8000 */
+    if (g_hw.shram_words >= 0x800000) return 0x420000 + slot * 0x20000;
+    if (g_hw.shram_words >= 0x140000) return 0x120000 + slot * 0x10000;
     if (g_hw.shram_words >= 0x40000)  return 0x14000  + slot * 0x4000;
     return 0x8000 + slot * 0x2000;
 }
 
 static int mexe_max_slots(void) {
+    if (g_hw.shram_words >= 0x800000) {
+        int m = (g_hw.shram_words - 0x420000) >> 17;
+        return (m < MEX2_MAX_SLOTS) ? m : MEX2_MAX_SLOTS;
+    }
     if (g_hw.shram_words >= 0x140000) {
-        int m = (g_hw.shram_words - 0x120000) >> 14;
+        /* Reserve top 256Kw for VMM user banks */
+        int avail = g_hw.shram_words - 0x120000 - 0x40000;
+        int m = (avail > 0) ? (avail >> 16) : 0;
         return (m < MEX2_MAX_SLOTS) ? m : MEX2_MAX_SLOTS;
     }
     if (g_hw.shram_words >= 0x40000) {
@@ -625,7 +640,7 @@ int mexe_load_slot(int ino, int slot, int *out_entry) {
     if (hdr[1] != want_arch) return -1;
     int entry_off = hdr[2];
     int nwords    = hdr[3];
-    int slot_cap  = (g_hw.shram_words >= 0x40000) ? 0x4000 : 0x2000;
+    int slot_cap  = mexe_slot_words();
     int max_s     = mexe_max_slots();
     if (slot >= max_s || nwords <= 0 || nwords > slot_cap) return -1;
 

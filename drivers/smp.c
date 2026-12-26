@@ -123,7 +123,7 @@ void drv_smp_boot_all(void) {
 void smp_ap_main(void) {
     int cid = hw_core_id();
     mux_map(SHRAM_WIN, TILE_SHRAM, 0);
-    mux_map(MFS_WIN, TILE_SHRAM, 2 * VMM_BANK_WORDS);
+    mux_map(MFS_WIN, TILE_SHRAM, 0x2000);
     io_reset();
 
     smp_mark_core_state(cid, SMP_CORE_IDLE);

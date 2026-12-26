@@ -29,5 +29,5 @@ void drv_dma_copy(int src_shram_off, int dst_shram_off, int len) {
 }
 
 void drv_dma_bank_copy(int src_bank, int dst_bank, int words) {
-    drv_dma_copy(src_bank * VMM_BANK_WORDS, dst_bank * VMM_BANK_WORDS, words);
+    drv_dma_copy(vmm_bank_sh_off(src_bank), vmm_bank_sh_off(dst_bank), words);
 }

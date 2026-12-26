@@ -28,9 +28,15 @@ typedef int uint32_t;
 #define CC_IPC_MAGIC 0x43434950
 #define AS_IPC_MAGIC 0x41534950
 #define LD_IPC_MAGIC 0x4C444950
-#define CC_IPC_BASE  0x18000
-#define CC_SRC_BASE  0x18010
-#define CC_OUT_BASE  0x1A000
+#ifdef __MAYN64__
+#define CC_IPC_BASE  0x108000
+#define CC_SRC_BASE  0x108010
+#define CC_OUT_BASE  0x10A000
+#else
+#define CC_IPC_BASE  0x88000
+#define CC_SRC_BASE  0x88010
+#define CC_OUT_BASE  0x8A000
+#endif
 #ifndef CC_HEAP_BASE
 #define CC_HEAP_BASE 0x9000
 #endif

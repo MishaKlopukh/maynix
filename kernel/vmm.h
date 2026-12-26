@@ -4,18 +4,24 @@
 #include "../include/maynix/hw.h"
 
 #define VMM_NUM_WINS    8
-#define VMM_NUM_BANKS   16
-#define VMM_BANK_WORDS  4096
+#ifdef __MAYN64__
+#define VMM_NUM_BANKS   64
+#define VMM_BANK_WORDS  65536   /* 64Kw = 512 KB per user bank on MAYN64 */
 #define VMM_USER_FIRST  8
+#else
+#define VMM_NUM_BANKS   32
+#define VMM_BANK_WORDS  16384   /* 16Kw = 64 KB per user bank on MAYN32 */
+#define VMM_USER_FIRST  8
+#endif
 
 #define MFS_WIN         4
-#define MFS_WIN_BASE    0x50000
+#define MFS_WIN_BASE    (5 * WIN_SIZE)
 #define USER_WIN_A      5
-#define USER_WIN_A_BASE 0x60000
+#define USER_WIN_A_BASE (6 * WIN_SIZE)
 #define USER_WIN_B      6
-#define USER_WIN_B_BASE 0x70000
+#define USER_WIN_B_BASE (7 * WIN_SIZE)
 #define GFX_WIN         7
-#define GFX_WIN_BASE    0x80000
+#define GFX_WIN_BASE    (8 * WIN_SIZE)
 
 extern int g_win_tile[VMM_NUM_WINS];
 extern int g_win_off[VMM_NUM_WINS];
@@ -26,6 +32,7 @@ void vmm_map_win(int win, int tile, int offset);
 void vmm_init(void);
 int  vmm_bank_alloc(int owner_pid);
 int  vmm_bank_free(int bank_id);
+int  vmm_bank_sh_off(int bank_id);
 int  vmm_map_user_bank(int slot, int bank_id);
 
 #endif

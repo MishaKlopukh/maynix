@@ -303,7 +303,7 @@ int main(int argc, char **argv) {
     if (!err) {
         FILE *out = (FILE *)0;
         if (fmt_mexe) {
-            write_be(out, (org_addr == 0x60000) ? MEXE_MAGIC_SH : MEXE_MAGIC, is64);
+            write_be(out, (org_addr == 0x600000 || org_addr == 0x300000 || org_addr == 0x60000) ? MEXE_MAGIC_SH : MEXE_MAGIC, is64);
             write_be(out, is64 ? 64 : 32, is64);
             write_be(out, entry_addr - org_addr, is64);
             write_be(out, n_code, is64);
@@ -328,7 +328,7 @@ int main(int argc, char **argv) {
     FILE *out = fopen(out_path, "wb");
     if (!out) { perror(out_path); return 1; }
     if (fmt_mexe) {
-        write_be(out, (org_addr == 0x60000) ? MEXE_MAGIC_SH : MEXE_MAGIC, is64);
+        write_be(out, (org_addr == 0x600000 || org_addr == 0x300000 || org_addr == 0x60000) ? MEXE_MAGIC_SH : MEXE_MAGIC, is64);
         write_be(out, is64 ? 64 : 32, is64);
         write_be(out, entry_addr - org_addr, is64);
         write_be(out, n_code, is64);
