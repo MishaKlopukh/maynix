@@ -1,0 +1,26 @@
+STRING(3)                  MAYNIX Library Calls                  STRING(3)
+
+NAME
+    string.h, ctype.h - string manipulation and character classification
+
+SYNOPSIS
+    #include <libc/string.h>
+    int   k_strlen(const char *s);
+    int   k_strcmp(const char *a, const char *b);
+    int   k_strncmp(const char *a, const char *b, int n);
+    void  k_strcpy(char *dst, const char *src);
+    void  k_strncpy(char *dst, const char *src, int cap);
+
+    #include <libc/ctype.h>
+    int   u_isdigit(int c);
+    int   u_isalpha(int c);
+    int   u_isspace(int c);
+    int   u_toupper(int c);
+    int   u_tolower(int c);
+
+FILES
+    /include/libc/string.h, /src/libc/string.c
+    /include/libc/ctype.h
+
+SEE ALSO
+    stdio(3), stdlib(3)

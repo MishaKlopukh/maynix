@@ -144,11 +144,12 @@ GAMES := flappy snake mines solitaire spider
 GAMES64 := $(patsubst %,$(BUILD)/game_%64.mexe,$(GAMES))
 GAMES32 := $(patsubst %,$(BUILD)/game_%32.mexe,$(GAMES))
 
-# Full MAYNIX source & header tree packed into MFS3 (/src/* and /include/*)
+# Full MAYNIX source, header & manual tree packed into MFS3 (/src/*, /include/*, /usr/man/*)
 SRC_DIRS := apps boot drivers kernel libc toolchain tools user
 SRC_FILES := $(foreach d,$(SRC_DIRS),$(wildcard $(d)/*.c $(d)/*.h $(d)/*.masm))
 INC_FILES := $(wildcard include/libc/*.h include/maynix/*.h include/maynix/*.masm)
-MKDISK_SRCS := $(foreach f,$(SRC_FILES),-f /src/$(f)=$(f)) $(foreach f,$(INC_FILES),-f /$(f)=$(f))
+MAN_FILES := $(wildcard man/man1/* man/man2/* man/man3/* man/man4/* man/man5/* man/man6/* man/man8/*)
+MKDISK_SRCS := $(foreach f,$(SRC_FILES),-f /src/$(f)=$(f)) $(foreach f,$(INC_FILES),-f /$(f)=$(f)) $(foreach f,$(MAN_FILES),-f /usr/$(f)=$(f))
 
 $(BUILD)/game_%64.mexe: apps/%.c include/libc/gfx.h $(CC_MAYN) $(AS_MAYN) $(LD_MAYN) | $(OBJ)
 	$(CC_MAYN) --mexe -O2 --soc $(CURDIR)/include/maynix/soc.masm -o $(OBJ)/apps/$*.masm $<
@@ -161,12 +162,12 @@ $(BUILD)/game_%32.mexe: apps/%.c include/libc/gfx.h $(CC_MAYN) $(AS_MAYN) $(LD_M
 	$(LD_MAYN) -32 -f mexe --org 0x60000 --entry _mexe_entry -o $@ $(OBJ)/apps/$*.32.mo
 
 # Bootable 2-Stage Disk Images (Stage-2 + Single-Image SMP Kernel + Self-Hosted CC/AS/LD + MFS3 + /bin Games + All Sources/Headers)
-$(BUILD)/maynix64.img: $(BUILD)/mkdisk $(BUILD)/stage2_64.bin $(BUILD)/maynix64.bin $(BUILD)/cc_native64.bin $(BUILD)/as_native64.bin $(BUILD)/ld_native64.bin $(GAMES64) $(SRC_FILES) $(INC_FILES)
+$(BUILD)/maynix64.img: $(BUILD)/mkdisk $(BUILD)/stage2_64.bin $(BUILD)/maynix64.bin $(BUILD)/cc_native64.bin $(BUILD)/as_native64.bin $(BUILD)/ld_native64.bin $(GAMES64) $(SRC_FILES) $(INC_FILES) $(MAN_FILES)
 	$(BUILD)/mkdisk -64 -s2 $(BUILD)/stage2_64.bin -k $(BUILD)/maynix64.bin -cc $(BUILD)/cc_native64.bin -as $(BUILD)/as_native64.bin -ld $(BUILD)/ld_native64.bin \
 		-b flappy=$(BUILD)/game_flappy64.mexe -b snake=$(BUILD)/game_snake64.mexe -b mines=$(BUILD)/game_mines64.mexe -b solitaire=$(BUILD)/game_solitaire64.mexe -b spider=$(BUILD)/game_spider64.mexe \
 		$(MKDISK_SRCS) -o $@
 
-$(BUILD)/maynix32.img: $(BUILD)/mkdisk $(BUILD)/stage2_32.bin $(BUILD)/maynix32.bin $(BUILD)/cc_native32.bin $(BUILD)/as_native32.bin $(BUILD)/ld_native32.bin $(GAMES32) $(SRC_FILES) $(INC_FILES)
+$(BUILD)/maynix32.img: $(BUILD)/mkdisk $(BUILD)/stage2_32.bin $(BUILD)/maynix32.bin $(BUILD)/cc_native32.bin $(BUILD)/as_native32.bin $(BUILD)/ld_native32.bin $(GAMES32) $(SRC_FILES) $(INC_FILES) $(MAN_FILES)
 	$(BUILD)/mkdisk -32 -s2 $(BUILD)/stage2_32.bin -k $(BUILD)/maynix32.bin -cc $(BUILD)/cc_native32.bin -as $(BUILD)/as_native32.bin -ld $(BUILD)/ld_native32.bin \
 		-b flappy=$(BUILD)/game_flappy32.mexe -b snake=$(BUILD)/game_snake32.mexe -b mines=$(BUILD)/game_mines32.mexe -b solitaire=$(BUILD)/game_solitaire32.mexe -b spider=$(BUILD)/game_spider32.mexe \
 		$(MKDISK_SRCS) -o $@
@@ -198,7 +199,7 @@ test-emu: all
 	@echo "=== MAYNIX 1.0 (64b, 22 linked .mo + Self-Hosted CC/AS/LD + /bin Tools + vi + 640x480 WM) ==="
 	@printf 'uname\ndmesg\ndf\ncores\nls /bin\nstat /etc/wm.conf\nhexdump /etc/hostname\nvi /tmp/note.txt\niMAYNIX vi works!\033:wq\ncat /tmp/note.txt\ncd /src\ncc hello.c -o /bin/hello\ncc fib.c -o /bin/fib\ncc -O0 opt.c -o /bin/opt0\ncc -O2 opt.c -o /bin/opt2\ncc bank.c -o /bin/bank\ncc full_c.c -o /bin/full_c\ncc bigfs.c -o /bin/bigfs\ncc -c hello.c -o /tmp/h.mo\nld /tmp/h.mo -o /bin/hld\nas add.s -o /bin/add\ndis /bin/add\nhello | wc\nfib &\nopt2 &\nwait\nopt0\nbank\nfull_c\nbigfs\nstat /tmp/big.dat\nhld\nadd\necho $$?\nsmpbench\ncores\nhwbench\nwm\npreempt\nps\ndf\nsync\nhalt\n' | $(EMU64) -n 4 -B $(BUILD)/test64.img --fb-out $(BUILD)/maynix_wm64.ppm -c 0:$(BUILD)/stage1_64.bin
 	@echo "=== MAYNIX 1.0 (64b) 2-Stage Reboot Persistence (Auto-Mounted MFS3!) ==="
-	@printf 'df\nls /include/libc\nls /src/kernel\nstat /src/toolchain/maynix_cc.c\nhead /src/apps/spider.c\ncat /tmp/note.txt\nstat /tmp/big.dat\nhello\nfib\nopt2\nbank\nfull_c\nbigfs\nflappy -d\nsnake -d\nmines -d\nsolitaire -d\nspider -d\nhalt\n' | $(EMU64) -n 4 -B $(BUILD)/test64.img -c 0:$(BUILD)/stage1_64.bin
+	@printf 'df\nman -l\nman ls\nman 3 gfx\nman -k undo\nls /include/libc\nls /src/kernel\nstat /src/toolchain/maynix_cc.c\nhead /src/apps/spider.c\ncat /tmp/note.txt\nstat /tmp/big.dat\nhello\nfib\nopt2\nbank\nfull_c\nbigfs\nflappy -d\nsnake -d\nmines -d\nsolitaire -d\nspider -d\nhalt\n' | $(EMU64) -n 4 -B $(BUILD)/test64.img -c 0:$(BUILD)/stage1_64.bin
 	@echo "=== MAYNIX 1.0 (32b, 22 linked .mo + Self-Hosted CC/AS/LD) 2-Stage Boot ==="
 	@printf 'uname\ndmesg\ncc /src/fib.c -o /bin/fib\ncc -O0 /src/opt.c -o /bin/opt0\ncc -O2 /src/opt.c -o /bin/opt2\ncc /src/bank.c -o /bin/bank\ncc /src/full_c.c -o /bin/full_c\nas /src/add.s -o /bin/add\nfib\nopt2\nbank\nfull_c\nadd\necho $$?\nsmpbench\nhwbench\npreempt\nhalt\n' | $(EMU32) -n 4 -B $(BUILD)/test32.img -c 0:$(BUILD)/stage1_32.bin
 

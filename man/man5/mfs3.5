@@ -1,0 +1,28 @@
+MFS3(5)                    MAYNIX File Formats                     MFS3(5)
+
+NAME
+    mfs3 - MAYNIX block-allocated disk filesystem
+
+DESCRIPTION
+    MFS3 is a Unix-inspired block-allocated filesystem on Block Disk
+    (Tile 0x400, starting at LBA 256, 3072 blocks = 768 Kw).
+
+ON-DISK LAYOUT (relative to MFS_LBA_START = 256)
+    +0        Superblock: magic 0x4D465333 ("MFS3"), total_blks=3072,
+              bmp_lba=1, ino_lba=2, data_lba=18, max_inodes=256.
+    +1        Block Allocation Bitmap (192 words x 16 bits = 3072 blocks).
+    +2..+17   Inode Table (256 inodes x 16 words = 4096 words):
+              used, type, parent, size, direct[5], indirect, indirect2,
+              entry_fn, name_w[4] (16 chars packed 4 bytes/word).
+    +18..     256-word Data Blocks. Max file size = (5 + 256 + 256) * 256
+              = 132,352 words/file.
+
+CACHING & PERSISTENCE
+    - Live 256-inode table resides in SHRAM Bank 1 (0x11000..0x11FFF).
+    - 96-slot Write-Back LRU Block Cache resides in SHRAM Banks 2..7
+      (MFS_WIN_BASE = 0x50000, 24 Kw).
+    - Auto-mounts on cold boot; run `sync` to flush dirty blocks & metadata.
+    - Transparently falls back to a 96-block RAM disk on diskless RTL.
+
+SEE ALSO
+    open(2), mexe(5), boot(8), sysadmin(8)

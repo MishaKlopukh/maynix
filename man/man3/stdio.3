@@ -1,0 +1,27 @@
+STDIO(3)                   MAYNIX Library Calls                   STDIO(3)
+
+NAME
+    stdio.h - userspace formatted output and whole-file I/O helpers
+
+SYNOPSIS
+    #include <libc/stdio.h>
+    void u_putc(int c);
+    void u_puts(const char *s);
+    void u_putint(int v);
+    void u_printf(const char *fmt, ...);
+    int  u_getc(void);
+    int  u_read_file(const char *path, char *buf, int cap);
+    int  u_write_file(const char *path, const char *buf, int len);
+
+DESCRIPTION
+    Provides standard console I/O and convenience file helpers layered over
+    the MAYNIX syscall ABI (SYS_PUTC, SYS_PUTS, SYS_PUTINT, SYS_GETC,
+    SYS_OPEN, SYS_READ, SYS_WRITE, SYS_CLOSE). u_printf supports %d, %s,
+    %c, %x, and %%.
+
+FILES
+    /include/libc/stdio.h
+    /src/libc/syscalls.c
+
+SEE ALSO
+    unistd(3), string(3), stdlib(3), syscalls(2)

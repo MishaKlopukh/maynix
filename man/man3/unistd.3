@@ -1,0 +1,32 @@
+UNISTD(3)                  MAYNIX Library Calls                  UNISTD(3)
+
+NAME
+    unistd.h - POSIX-like userspace filesystem and process wrappers
+
+SYNOPSIS
+    #include <libc/unistd.h>
+    int u_open(const char *path, int flags);
+    int u_close(int fd);
+    int u_read(int fd, char *buf, int len);
+    int u_write(int fd, const char *buf, int len);
+    int u_unlink(const char *path);
+    int u_mkdir(const char *path);
+    int u_chdir(const char *path);
+    int u_rename(const char *oldp, const char *newp);
+    int u_stat(const char *path, mstat_t *st);
+    int u_readdir(const char *dir, int idx, char *name_out, mstat_t *st);
+    int u_getcwd(char *buf);
+    int u_argc(void);
+    char *u_argv(int i);
+
+DESCRIPTION
+    Thin userspace wrappers around the MAYNIX kernel syscall dispatch vector.
+    Used by all /bin/* coreutils, vi, sh, and wm so userspace programs never
+    access kernel internals directly.
+
+FILES
+    /include/libc/unistd.h
+    /src/libc/syscalls.c
+
+SEE ALSO
+    open(2), syscalls(2), stdio(3)

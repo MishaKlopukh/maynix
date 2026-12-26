@@ -1,0 +1,49 @@
+SYSCALLS(2)                MAYNIX System Calls                SYSCALLS(2)
+
+NAME
+    syscalls - MAYNIX kernel system call ABI
+
+SYNOPSIS
+    #include <maynix/syscall.h>
+    int ksys_dispatch(int num, int a0, int a1, int a2);
+
+DESCRIPTION
+    Userspace programs invoke the kernel through the SHRAM ABI vector at
+    0x10011 (MAYNIX_ABI_SYS_ADDR; magic 0x4D585359 at 0x10010, arch width
+    at 0x10012). Arguments (num, a0, a1, a2) are passed on the stack and the
+    return value is returned in RA.
+
+SYSCALL TABLE
+    1  SYS_EXIT        Exit process
+    2  SYS_READ        read(fd, buf, len)
+    3  SYS_WRITE       write(fd, buf, len)
+    4  SYS_OPEN        open(path, flags)
+    5  SYS_CLOSE       close(fd)
+    6  SYS_UNLINK      unlink(path)
+    7  SYS_MKDIR       mkdir(path)
+    8  SYS_CHDIR       chdir(path)
+    9  SYS_GETPID      getpid()
+    10 SYS_TICKS       ticks() -> hardware cycle counter
+    11 SYS_PUTINT      putint(val)
+    12 SYS_PUTS        puts(str)
+    13 SYS_PUTC        putc(ch)
+    14 SYS_GETC        getc()
+    15 SYS_SYNC        sync() -> flush MFS3 to disk
+    16 SYS_BANK_ALLOC  bank_alloc() -> SHRAM bank id (8..15)
+    17 SYS_BANK_FREE   bank_free(bank_id)
+    18 SYS_BANK_MAP    bank_map(slot, bank_id) -> window base addr
+    19 SYS_SDIV        sdiv(a, b) -> hardware divider quotient
+    20 SYS_SMOD        smod(a, b) -> hardware divider remainder
+    21 SYS_STAT        stat(path, mstat_t *st)
+    22 SYS_READDIR     readdir(dir, idx, name_out)
+    23 SYS_GETCWD      getcwd(buf)
+    24 SYS_ARGC        argc()
+    25 SYS_ARGV        argv(idx)
+    26 SYS_CC_RUN      Compile C file via on-chip cc_native
+    27 SYS_AS_RUN      Assemble .s file via on-chip as_native
+    28 SYS_LD_RUN      Link MOBJ v2 files via on-chip ld_native
+    30 SYS_RENAME      rename(old, new)
+    32 SYS_GFX         Framebuffer & PS/2 input operations (see gfx(2))
+
+SEE ALSO
+    open(2), vmm(2), gfx(2), unistd(3), stdio(3), stdlib(3)

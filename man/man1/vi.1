@@ -1,0 +1,30 @@
+VI(1)                      MAYNIX General Commands                      VI(1)
+
+NAME
+    vi - MAYNIX modal visual text editor
+
+SYNOPSIS
+    vi [file]
+
+DESCRIPTION
+    vi is a lightweight modal text editor for editing files on MFS3 from the
+    serial console or WM terminal.
+
+MODES & KEYS
+    Normal mode (default; press ESC to return from Insert mode):
+        h / j / k / l    Move cursor left / down / up / right
+        i                Enter Insert mode at cursor
+        a                Append after cursor
+        o                Open new line below cursor and enter Insert mode
+        x                Delete character under cursor
+        d                Delete current line
+        :                Enter Command-line mode
+
+    Command-line mode:
+        :w               Write buffer to disk (MFS3)
+        :q               Quit editor
+        :wq              Write buffer and quit
+        :q!              Force quit without saving
+
+SEE ALSO
+    wm(1), coreutils(1), mfs3(5)

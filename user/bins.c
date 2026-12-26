@@ -385,3 +385,157 @@ int bin_ld_main(void) {
     u_printf("ld: linked %d obj -> %s (%dw MEXE)\n", n_in, out, w);
     return 0;
 }
+
+/* ---- /bin/man (Manual Page Viewer & Apropos Search) ---- */
+static const char *man_alias(const char *t) {
+    if (k_strcmp(t, "ls") == 0 || k_strcmp(t, "cat") == 0 || k_strcmp(t, "wc") == 0 ||
+        k_strcmp(t, "grep") == 0 || k_strcmp(t, "head") == 0 || k_strcmp(t, "tail") == 0 ||
+        k_strcmp(t, "cp") == 0 || k_strcmp(t, "mv") == 0 || k_strcmp(t, "rm") == 0 ||
+        k_strcmp(t, "mkdir") == 0 || k_strcmp(t, "touch") == 0 || k_strcmp(t, "stat") == 0 ||
+        k_strcmp(t, "hexdump") == 0 || k_strcmp(t, "diff") == 0 || k_strcmp(t, "sort") == 0 ||
+        k_strcmp(t, "uniq") == 0 || k_strcmp(t, "echo") == 0) return "coreutils";
+    if (k_strcmp(t, "uname") == 0 || k_strcmp(t, "dmesg") == 0 || k_strcmp(t, "df") == 0 ||
+        k_strcmp(t, "free") == 0 || k_strcmp(t, "lsmem") == 0 || k_strcmp(t, "lstiles") == 0 ||
+        k_strcmp(t, "ps") == 0 || k_strcmp(t, "cores") == 0 || k_strcmp(t, "preempt") == 0 ||
+        k_strcmp(t, "hwbench") == 0 || k_strcmp(t, "smpbench") == 0 ||
+        k_strcmp(t, "sync") == 0 || k_strcmp(t, "mount") == 0) return "sysadmin";
+    if (k_strcmp(t, "read") == 0 || k_strcmp(t, "write") == 0 || k_strcmp(t, "close") == 0) return "open";
+    if (k_strcmp(t, "gui") == 0) return "wm";
+    if (k_strcmp(t, "ctype") == 0) return "string";
+    if (k_strcmp(t, "mex2") == 0 || k_strcmp(t, "mobj") == 0) return "mexe";
+    if (k_strcmp(t, "bank_alloc") == 0 || k_strcmp(t, "bank_map") == 0 || k_strcmp(t, "bank_free") == 0) return "vmm";
+    return t;
+}
+
+static void man_build_path(char *out, int sec, const char *topic) {
+    const char *p = "/usr/man/man";
+    int k = 0;
+    while (p[k]) { out[k] = p[k]; k++; }
+    out[k++] = '0' + sec;
+    out[k++] = '/';
+    int j = 0;
+    while (topic[j] && k < 56) out[k++] = topic[j++];
+    out[k++] = '.';
+    out[k++] = '0' + sec;
+    out[k] = 0;
+}
+
+static int man_show_file(const char *path) {
+    int fd = u_open(path, O_RDONLY);
+    if (fd < 0) return -1;
+    char buf[128];
+    int n;
+    while ((n = u_read(fd, buf, 128)) > 0) u_write(STDOUT_FILENO, buf, n);
+    u_close(fd);
+    return 0;
+}
+
+static int man_contains(const char *hay, const char *ndl) {
+    int nlen = k_strlen(ndl);
+    if (nlen == 0) return 1;
+    int i = 0;
+    while (hay[i]) {
+        int j = 0;
+        while (j < nlen && hay[i + j]) {
+            int a = hay[i + j], b = ndl[j];
+            if (a >= 'A' && a <= 'Z') a += 32;
+            if (b >= 'A' && b <= 'Z') b += 32;
+            if (a != b) break;
+            j++;
+        }
+        if (j == nlen) return 1;
+        i++;
+    }
+    return 0;
+}
+
+int bin_man_main(void) {
+    int argc = u_argc();
+    int secs[7];
+    secs[0] = 1; secs[1] = 2; secs[2] = 3; secs[3] = 4; secs[4] = 5; secs[5] = 6; secs[6] = 8;
+
+    if (argc < 2 || k_strcmp(u_argv(1), "-l") == 0) {
+        int si;
+        for (si = 0; si < 7; si++) {
+            char dir[24];
+            const char *p = "/usr/man/man";
+            int k = 0;
+            while (p[k]) { dir[k] = p[k]; k++; }
+            dir[k++] = '0' + secs[si]; dir[k] = 0;
+            u_printf("Section %d:", secs[si]);
+            int idx = 0; char nm[20]; mstat_t st;
+            while (u_readdir(dir, idx, nm, &st) >= 0) {
+                u_puts(" "); u_puts(nm);
+                idx++;
+            }
+            u_puts("\n");
+        }
+        return 0;
+    }
+
+    if (k_strcmp(u_argv(1), "-k") == 0 && argc >= 3) {
+        const char *kw = u_argv(2);
+        int si, found = 0;
+        for (si = 0; si < 7; si++) {
+            char dir[24];
+            const char *p = "/usr/man/man";
+            int k = 0;
+            while (p[k]) { dir[k] = p[k]; k++; }
+            dir[k++] = '0' + secs[si]; dir[k] = 0;
+            int idx = 0; char nm[20]; mstat_t st;
+            while (u_readdir(dir, idx, nm, &st) >= 0) {
+                char fp[64];
+                int a = 0, b = 0;
+                while (dir[a]) { fp[a] = dir[a]; a++; }
+                fp[a++] = '/';
+                while (nm[b] && a < 62) fp[a++] = nm[b++];
+                fp[a] = 0;
+                int n = u_read_file(fp, g_ubuf_a, 511);
+                if (n > 0) {
+                    g_ubuf_a[n] = 0;
+                    if (man_contains(g_ubuf_a, kw)) {
+                        u_printf("  %s (%s)\n", nm, fp);
+                        found++;
+                    }
+                }
+                idx++;
+            }
+        }
+        if (!found) u_printf("man: nothing appropriate for '%s'\n", kw);
+        return found ? 0 : 1;
+    }
+
+    int want_sec = 0;
+    const char *topic = u_argv(1);
+    if (argc >= 3 && topic[0] >= '1' && topic[0] <= '8' && topic[1] == 0) {
+        want_sec = topic[0] - '0';
+        topic = u_argv(2);
+    }
+    const char *resolved = man_alias(topic);
+
+    char path[64];
+    if (want_sec > 0) {
+        man_build_path(path, want_sec, topic);
+        if (man_show_file(path) == 0) return 0;
+        if (resolved != topic) {
+            man_build_path(path, want_sec, resolved);
+            if (man_show_file(path) == 0) return 0;
+        }
+        u_printf("man: no entry for %s in section %d\n", topic, want_sec);
+        return 1;
+    }
+
+    int si;
+    for (si = 0; si < 7; si++) {
+        man_build_path(path, secs[si], topic);
+        if (man_show_file(path) == 0) return 0;
+    }
+    if (resolved != topic) {
+        for (si = 0; si < 7; si++) {
+            man_build_path(path, secs[si], resolved);
+            if (man_show_file(path) == 0) return 0;
+        }
+    }
+    u_printf("man: no manual entry for '%s' (try `man -l` or `man -k <word>`)\n", topic);
+    return 1;
+}

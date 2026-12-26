@@ -22,5 +22,6 @@ int bin_cc_main(void);
 int bin_as_main(void);
 int bin_ld_main(void);
 int bin_vi_main(void);
+int bin_man_main(void);
 
 #endif

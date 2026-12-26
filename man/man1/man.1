@@ -1,0 +1,30 @@
+MAN(1)                     MAYNIX General Commands                     MAN(1)
+
+NAME
+    man - display MAYNIX online reference manuals
+
+SYNOPSIS
+    man [section] <topic>
+    man -k <keyword>
+    man -l
+
+DESCRIPTION
+    man formats and displays manual pages stored under /usr/man/man<sec>/.
+    When no section is specified, man searches sections 1, 2, 3, 4, 5, 6, 8
+    in order and resolves common command/library aliases automatically.
+
+OPTIONS
+    -l              List all available manual pages by section.
+    -k <keyword>    Search all manual pages for <keyword> (apropos).
+
+SECTIONS
+    1   User commands and toolchain (sh, coreutils, vi, cc, as, ld, dis, wm)
+    2   Kernel system calls (syscalls, open, vmm, gfx)
+    3   C standard and system libraries (stdio, unistd, string, stdlib, gfx)
+    4   Hardware tiles and devices (tiles)
+    5   File formats and configuration (mfs3, mexe, wm.conf)
+    6   Graphical games (flappy, snake, mines, solitaire, spider)
+    8   System administration and boot (boot, sysadmin)
+
+SEE ALSO
+    sh(1), coreutils(1), syscalls(2)

@@ -1,0 +1,35 @@
+CC(1)                      MAYNIX General Commands                      CC(1)
+
+NAME
+    cc - MAYNIX self-hosting optimizing C compiler
+
+SYNOPSIS
+    cc [-O0|-O1|-O2] [-c] <src.c> [-o <out>]
+
+DESCRIPTION
+    cc compiles C source files natively on MAYN64 and MAYN32 by dispatching
+    the full self-hosted `maynix_cc` binary (loaded from disk onto a worker
+    core via SHRAM IPC). The exact same compiler source runs both on host and
+    on-chip (/src/toolchain/maynix_cc.c).
+
+OPTIONS
+    -O0         Disable optimizations.
+    -O1         Constant folding, algebraic simplification, strength reduction.
+    -O2         Full optimization (default): adds copy propagation, dead code
+                elimination, and peephole optimization.
+    -c          Compile to a relocatable MOBJ v2 object file (.mo) instead of
+                linking directly to an MEXE executable.
+    -o <out>    Output path (default a.out).
+
+LANGUAGE SUPPORT
+    Types: int, char, void, pointers, arrays, structs, typedef, enum, static,
+    extern. Control flow: if/else, while, do/while, for, switch/case, break,
+    continue, ternary ?:, && / || short-circuiting, sizeof, #include, #define.
+
+MEXE BUILT-IN SYSCALL WRAPPERS
+    puts, putc, putint, getc, open, close, read, write, unlink, mkdir,
+    getpid, ticks, sync, bank_alloc, bank_free, bank_map, sdiv, smod,
+    sys_argc, sys_argv, gfx_sys, peek, poke.
+
+SEE ALSO
+    as(1), ld(1), dis(1), syscalls(2), mexe(5), selfhost(3)

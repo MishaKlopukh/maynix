@@ -1,0 +1,22 @@
+SELFHOST(3)                MAYNIX Library Calls                SELFHOST(3)
+
+NAME
+    selfhost.h - freestanding C runtime shim for native on-chip toolchain
+
+SYNOPSIS
+    #ifdef __MAYN__
+    #include "../include/libc/selfhost.h"
+    #endif
+
+DESCRIPTION
+    Provides a self-contained C library (coalescing LRAM malloc/free heap,
+    strcmp/strncmp/strcpy/strlen/memcpy/memset, snprintf, and SHRAM IPC
+    input/output streams) enabling `maynix_cc.c`, `maynix_as.c`, and
+    `maynix_ld.c` to compile unmodified for both host POSIX systems and
+    bare-metal MAYN64 / MAYN32 worker cores.
+
+FILES
+    /include/libc/selfhost.h
+
+SEE ALSO
+    cc(1), as(1), ld(1)

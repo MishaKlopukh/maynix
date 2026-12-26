@@ -1,0 +1,29 @@
+AS(1)                      MAYNIX General Commands                      AS(1)
+
+NAME
+    as - MAYNIX self-hosting 2-pass optimizing macro assembler
+
+SYNOPSIS
+    as [-c] <src.s> [-o <out>]
+
+DESCRIPTION
+    as assembles MAYN assembly (.s / .masm) into MEXE executables or MOBJ v2
+    relocatable objects (.mo) using the self-hosted `maynix_as` binary
+    (/src/toolchain/maynix_as.c). Supports both MAYN64 (64-bit) and MAYN32
+    (32-bit) encodings with automatic SWI/DWI instruction relaxation and
+    peephole optimization.
+
+OPTIONS
+    -c          Emit a relocatable MOBJ v2 object (.mo).
+    -o <out>    Output path.
+
+DIRECTIVES
+    .org <addr>     Set origin address.
+    .const N V      Define symbolic constant.
+    .include "f"    Include assembly header (e.g. soc.masm).
+    .word V ...     Emit machine word(s).
+    .space N        Reserve N zero words.
+    .global sym     Export symbol in MOBJ v2 symbol table.
+
+SEE ALSO
+    cc(1), ld(1), dis(1), mexe(5)

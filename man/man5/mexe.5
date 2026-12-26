@@ -1,0 +1,24 @@
+MEXE(5)                    MAYNIX File Formats                     MEXE(5)
+
+NAME
+    mexe, mex2, mobj - MAYNIX executable and relocatable object formats
+
+DESCRIPTION
+    All MAYNIX binary files are big-endian (64-bit or 32-bit words).
+
+    MEXE ("MEXE", 0x4D455845) — LRAM User Executable (up to 1020 words)
+        Word 0: 0x4D455845    Word 1: arch (64 or 32)
+        Word 2: entry_off     Word 3: code_words
+        Word 4..: machine code linked for kernel g_exec_buf[].
+
+    MEX2 ("MEX2", 0x4D455832) — SHRAM User Executable (up to 32,768 words)
+        Same 4-word header with magic 0x4D455832. Linked at --org 0x60000
+        and streamed by the kernel into USER_WIN_A (SHRAM Banks 8..15).
+        Used by standalone graphical games and large applications.
+
+    MOBJ v2 ("MOBJ", 0x4D4F424A) — Relocatable Object (.mo)
+        Produced by `as -c` and `cc -c`; linked by `maynix_ld` with full
+        symbol table and relocation records (ABS_WORD, DWI_DST, SWI64_SRC/DST).
+
+SEE ALSO
+    cc(1), as(1), ld(1), dis(1), vmm(2)

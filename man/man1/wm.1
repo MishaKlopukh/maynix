@@ -1,0 +1,31 @@
+WM(1)                      MAYNIX General Commands                      WM(1)
+
+NAME
+    wm, gui - MAYNIX configurable multi-instance graphical Window Manager
+
+SYNOPSIS
+    wm [-i]
+
+DESCRIPTION
+    wm launches the 24-bit graphical desktop on Display Tile 0x800 (default
+    640x480, configurable up to 1280x720 via /etc/wm.conf). Without -i, wm
+    renders one desktop frame and exits; with -i, it runs interactively with
+    PS/2 mouse and keyboard input.
+
+TASKBAR LAUNCHERS
+    +TRM    Open an interactive Terminal Emulator window.
+    +EDT    Open a Graphical Text Editor window (Save / Ctrl+S).
+    +FLS    Open a File Browser window (click files to edit, bins to run).
+    +CLC    Open a Hardware-Divider Calculator window.
+    +SYS    Open a System Monitor (SMP cores, SHRAM 16x4Kw banks, tiles).
+    GMS     Games dropdown: Flappy Bird, Snake, Minesweeper, Solitaire, Spider.
+    QUIT    Exit Window Manager and return to sh.
+
+WINDOW CONTROLS
+    - Drag titlebar to move window; click anywhere to bring to front.
+    - Drag bottom-right corner grip to resize window dynamically.
+    - Click [X] in top-right of titlebar to close window.
+    - Press ESC to exit wm.
+
+SEE ALSO
+    wm.conf(5), flappy(6), snake(6), mines(6), solitaire(6), spider(6), gfx(2)

@@ -1,0 +1,23 @@
+STDLIB(3)                  MAYNIX Library Calls                  STDLIB(3)
+
+NAME
+    stdlib.h - numeric conversion, hardware math, and process helpers
+
+SYNOPSIS
+    #include <libc/stdlib.h>
+    int u_atoi(const char *s);
+    int u_sdiv(int a, int b);
+    int u_smod(int a, int b);
+    int u_ticks(void);
+    int u_getpid(void);
+
+DESCRIPTION
+    u_atoi() parses a signed decimal integer string. u_sdiv() and u_smod()
+    invoke the hardware Divider tile (Tile 0x600) via SYS_SDIV / SYS_SMOD.
+    u_ticks() returns the core hardware cycle counter.
+
+FILES
+    /include/libc/stdlib.h
+
+SEE ALSO
+    syscalls(2), stdio(3), string(3)

@@ -1,0 +1,25 @@
+TILES(4)                  MAYNIX Hardware Devices                  TILES(4)
+
+NAME
+    tiles - MAYN SoC hardware tile address map
+
+DESCRIPTION
+    Each MAYN core maps remote tiles into 8 programmable 64Kw windows
+    (0x10000..0x8FFFF) via its local Muxer (0x0008..0x000F).
+
+TILE ID MAP
+    0x100        Shared SRAM (SHRAM, 64Kw default; up to 256M words in emu)
+    0x200..0x20F Hardware Mailboxes / Spinlocks (up to 16)
+    0x300..0x307 Shared UARTs (up to 8)
+    0x380+cid    Per-Core Control Tile (RST, HALTED, IPI, INT_VEC, LOAD_ADDR,
+                 LOAD_DATA) — used for single-image SMP boot & IPIs
+    0x400..0x407 Block Disk Devices (256-word sectors; LBA, CMD, STATUS, BUF)
+    0x500        DMA Engine (SHRAM-to-SHRAM block copy)
+    0x600..0x607 Hardware Integer Dividers (signed 64b/32b quot & rem)
+    0x700..0x707 Hardware Floating-Point Units (FPUs)
+    0x800        24-bit Display / Framebuffer (640x480 default, up to 1280x720)
+    0x900        PS/2 Keyboard & Mouse Input FIFO
+    0xA00..0xA07 Extra ALU Tiles
+
+SEE ALSO
+    vmm(2), gfx(2), boot(8), sysadmin(8)

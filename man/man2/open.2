@@ -1,0 +1,31 @@
+OPEN(2)                    MAYNIX System Calls                    OPEN(2)
+
+NAME
+    open, close, read, write - file descriptor I/O system calls
+
+SYNOPSIS
+    #include <maynix/syscall.h>
+    int open(const char *path, int flags);
+    int close(int fd);
+    int read(int fd, char *buf, int len);
+    int write(int fd, const char *buf, int len);
+
+DESCRIPTION
+    open() resolves path relative to the current working directory and returns
+    a file descriptor (3..15). Standard descriptors 0 (STDIN_FILENO), 1
+    (STDOUT_FILENO), and 2 (STDERR_FILENO) are always open.
+
+FLAGS
+    O_RDONLY   0    Open for reading
+    O_WRONLY   1    Open for writing
+    O_RDWR     2    Open for reading and writing
+    O_CREAT    4    Create file if it does not exist
+    O_TRUNC    8    Truncate existing file to 0 bytes
+    O_APPEND  16    Position write offset at end of file
+
+RETURN VALUE
+    open() returns a non-negative fd on success or -1 on error. read() and
+    write() return the number of bytes transferred, 0 on EOF, or -1 on error.
+
+SEE ALSO
+    syscalls(2), unistd(3), mfs3(5)
