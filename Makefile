@@ -173,13 +173,13 @@ $(BUILD)/maynix32.img: $(BUILD)/mkdisk $(BUILD)/stage2_32.bin $(BUILD)/maynix32.
 		$(MKDISK_SRCS) -o $@
 
 run: all
-	$(EMU64) -n 4 -B $(BUILD)/maynix64.img -c 0:$(BUILD)/stage1_64.bin
+	$(EMU64) -n 4 -s 262144 -B $(BUILD)/maynix64.img -c 0:$(BUILD)/stage1_64.bin
 
 run32: all
-	$(EMU32) -n 4 -B $(BUILD)/maynix32.img -c 0:$(BUILD)/stage1_32.bin
+	$(EMU32) -n 4 -s 262144 -B $(BUILD)/maynix32.img -c 0:$(BUILD)/stage1_32.bin
 
 run-gui: all
-	printf 'wm -i\nhalt\n' | $(EMU64) -n 4 -G -B $(BUILD)/maynix64.img -c 0:$(BUILD)/stage1_64.bin
+	printf 'wm -i\nhalt\n' | $(EMU64) -n 4 -s 262144 -G -B $(BUILD)/maynix64.img -c 0:$(BUILD)/stage1_64.bin
 
 run-wm: run-gui
 

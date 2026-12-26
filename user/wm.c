@@ -41,8 +41,8 @@ static int  g_wm_col_acc;
 /* Dynamic desktop panel registered by /bin/mde (zero hardcoded apps!) */
 static int  g_panel_count;
 static char g_panel_title[16];
-static char g_panel_lbl[WM_MAX_PANEL * 16];
-static char g_panel_cmd[WM_MAX_PANEL * 48];
+static char g_panel_lbl[WM_MAX_PANEL * 12];
+static char g_panel_cmd[WM_MAX_PANEL * 32];
 
 /* Window Table & Z-Order Stack */
 static int  g_win_used[WM_MAX_WINS];
@@ -58,6 +58,7 @@ static int  g_zcount;
 static int  g_wm_focus_wid;
 static int  g_wm_cascade;
 static int  g_wm_dirty_bg;
+static int  g_repaint_idx;
 static int  g_drag_win;
 static int  g_drag_ox;
 static int  g_drag_oy;
@@ -71,7 +72,7 @@ static int  g_resize_oh;
 static int   g_task_entry[MAX_PROCS];
 static int   g_task_argc[MAX_PROCS];
 static char *g_task_argv[MAX_PROCS * 4];
-static char  g_task_argbuf[MAX_PROCS * 64];
+static char  g_task_argbuf[MAX_PROCS * 32];
 #define g_wm_cfg_tmp ((char *)(SHRAM_BASE + 0x0400))
 static char  g_wm_cfg_ln[48];
 static char  g_wm_binp[48];
@@ -121,6 +122,7 @@ static void wm_ensure_init(void) {
     g_wm_focus_wid = -1;
     g_wm_cascade = 0;
     g_wm_dirty_bg = 1;
+    g_repaint_idx = -1;
     g_drag_win = -1;
     g_resize_win = -1;
     g_wm_inited = 1;
@@ -156,7 +158,7 @@ static void wm_draw_topbar(int active_wid) {
     for (i = 0; i < g_panel_count; i++) {
         int col = drv_rgb(44, 72, 114);
         drv_fb_rect(bx, 3, 44, 16, col);
-        drv_fb_text(bx + 4, 7, &g_panel_lbl[i * 16], drv_rgb(245, 250, 255), col);
+        drv_fb_text(bx + 4, 7, &g_panel_lbl[i * 12], drv_rgb(245, 250, 255), col);
         bx += 48;
     }
 
@@ -225,12 +227,20 @@ static int wm_any_gui_proc(void) {
     return 0;
 }
 
-static void wm_proc_trampoline(void) {
-    int pid = g_cur_pid;
-    ksys_set_argv(g_task_argc[pid], &g_task_argv[pid * 4]);
-    call_addr(g_task_entry[pid]);
+static void wm_trigger_full_repaint(void) {
+    drv_fb_clear(g_wm_col_bg);
+    wm_draw_topbar(g_wm_focus_wid);
+    g_wm_dirty_bg = 0;
+    if (g_zcount > 0) {
+        g_repaint_idx = 0;
+        g_win_pending_ev[g_zorder[0]] = (8 << 24); /* WM_EV_REDRAW */
+    } else {
+        g_repaint_idx = -1;
+        drv_fb_present();
+    }
+}
 
-    proc_irq_mask();
+void wm_on_pid_exit(int pid) {
     int i;
     for (i = 0; i < WM_MAX_WINS; i++) {
         if (g_win_used[i] && g_win_pid[i] == pid) {
@@ -241,14 +251,21 @@ static void wm_proc_trampoline(void) {
     }
     g_proc_sh_off[pid] = 0;
     mexe_free_slot(pid);
-    g_wm_dirty_bg = 1;
     if (g_zcount > 0) {
-        int top = g_zorder[g_zcount - 1];
-        g_wm_focus_wid = top;
-        g_win_pending_ev[top] = (8 << 24); /* WM_EV_REDRAW */
+        g_wm_focus_wid = g_zorder[g_zcount - 1];
     } else {
         g_wm_focus_wid = -1;
     }
+    wm_trigger_full_repaint();
+}
+
+static void wm_proc_trampoline(void) {
+    int pid = g_cur_pid;
+    ksys_set_argv(g_task_argc[pid], &g_task_argv[pid * 4]);
+    call_addr(g_task_entry[pid]);
+
+    proc_irq_mask();
+    wm_on_pid_exit(pid);
     proc_irq_unmask();
 }
 
@@ -256,27 +273,27 @@ static void wm_focus_window(int target_wid) {
     if (target_wid < 0 || target_wid >= WM_MAX_WINS || !g_win_used[target_wid]) return;
     wm_z_push(target_wid);
     g_wm_focus_wid = target_wid;
-    g_wm_dirty_bg = 1;
-    g_win_pending_ev[target_wid] = (8 << 24); /* WM_EV_REDRAW */
+    wm_trigger_full_repaint();
 }
 
 static int wm_spawn_cmd(const char *cmd) {
     if (!cmd || !cmd[0]) return -1;
     proc_irq_mask();
 
+    int max_p = (g_hw.shram_words >= 0x40000) ? MAX_PROCS : 4;
     int slot = -1, p;
-    for (p = 1; p < MAX_PROCS; p++) {
+    for (p = 1; p < max_p; p++) {
         if (g_proc_state[p] == 0) { slot = p; break; }
     }
     if (slot < 0) { proc_irq_unmask(); return -1; }
 
-    char *abuf = &g_task_argbuf[slot * 64];
+    char *abuf = &g_task_argbuf[slot * 32];
     int argc = 0, pi = 0, ap = 0;
-    while (cmd[pi] && argc < 4 && ap < 62) {
+    while (cmd[pi] && argc < 4 && ap < 30) {
         while (cmd[pi] == ' ' || cmd[pi] == '\t') pi++;
         if (!cmd[pi]) break;
         g_task_argv[slot * 4 + argc] = &abuf[ap];
-        while (cmd[pi] && cmd[pi] != ' ' && cmd[pi] != '\t' && ap < 62) abuf[ap++] = cmd[pi++];
+        while (cmd[pi] && cmd[pi] != ' ' && cmd[pi] != '\t' && ap < 30) abuf[ap++] = cmd[pi++];
         abuf[ap++] = 0;
         argc++;
     }
@@ -338,7 +355,7 @@ static int wm_filter_client_event(int wid, int ev) {
                 int bi = (mx - pstart) / 48;
                 if (bi >= 0 && bi < g_panel_count) {
                     proc_irq_unmask();
-                    wm_spawn_cmd(&g_panel_cmd[bi * 48]);
+                    wm_spawn_cmd(&g_panel_cmd[bi * 32]);
                     proc_irq_mask();
                     return 0;
                 }
@@ -388,7 +405,9 @@ static int wm_filter_client_event(int wid, int ev) {
         return 0;
     }
     if (et == 4) {
+        int was_moving = (g_drag_win >= 0 || g_resize_win >= 0);
         g_drag_win = -1; g_resize_win = -1;
+        if (was_moving && g_zcount > 1) wm_trigger_full_repaint();
         return 0;
     }
     if (et == 5) {
@@ -419,6 +438,19 @@ static int wm_filter_client_event(int wid, int ev) {
             return (5 << 24) | ((rmy & 4095) << 12) | (rmx & 4095);
         }
         return 0;
+    }
+    return 0;
+}
+
+static int wm_is_occluded(int wid) {
+    int i, above = 0;
+    int x1 = g_win_x[wid], y1 = g_win_y[wid], r1 = x1 + g_win_w[wid], b1 = y1 + g_win_h[wid];
+    for (i = 0; i < g_zcount; i++) {
+        int w = g_zorder[i];
+        if (w == wid) { above = 1; continue; }
+        if (!above || !g_win_used[w]) continue;
+        int x2 = g_win_x[w], y2 = g_win_y[w], r2 = x2 + g_win_w[w], b2 = y2 + g_win_h[w];
+        if (x1 < r2 && r1 > x2 && y1 < b2 && b1 > y2) return 1;
     }
     return 0;
 }
@@ -475,12 +507,9 @@ int wm_server_call(int op, int a1, int a2) {
         if (a1 >= 0 && a1 < WM_MAX_WINS) { g_win_used[a1] = 0; g_win_pending_ev[a1] = 0; }
         wm_z_remove(a1);
         g_drag_win = -1; g_resize_win = -1;
-        g_wm_dirty_bg = 1;
         int top = (g_zcount > 0) ? g_zorder[g_zcount - 1] : -1;
         g_wm_focus_wid = top;
-        if (top >= 0) g_win_pending_ev[top] = (8 << 24); /* WM_EV_REDRAW */
-        wm_draw_desktop_bg(top);
-        drv_fb_present();
+        wm_trigger_full_repaint();
         proc_irq_unmask();
         return 0;
     }
@@ -495,8 +524,8 @@ int wm_server_call(int op, int a1, int a2) {
     if (op == 9) { /* WM_OP_PANEL_ADD */
         proc_irq_mask();
         if (g_panel_count >= WM_MAX_PANEL || !a1 || !a2) { proc_irq_unmask(); return -1; }
-        strncpy(&g_panel_lbl[g_panel_count * 16], (const char *)a1, 16);
-        strncpy(&g_panel_cmd[g_panel_count * 48], (const char *)a2, 48);
+        strncpy(&g_panel_lbl[g_panel_count * 12], (const char *)a1, 12);
+        strncpy(&g_panel_cmd[g_panel_count * 32], (const char *)a2, 32);
         g_panel_count++;
         int r = g_panel_count;
         proc_irq_unmask();
@@ -513,7 +542,17 @@ int wm_server_call(int op, int a1, int a2) {
     }
     if (op == 4) { /* WM_OP_BEGIN_DRAW */
         proc_irq_mask();
-        if (g_preempt_active && a1 != g_wm_focus_wid) { return 0; }
+        if (g_repaint_idx >= 0) {
+            if (g_repaint_idx < g_zcount && a1 == g_zorder[g_repaint_idx]) {
+                wm_draw_chrome(a1, (a1 == g_wm_focus_wid) ? 1 : 0);
+            }
+            return 0;
+        }
+        if (g_preempt_active && a1 != g_wm_focus_wid) {
+            if (wm_is_occluded(a1)) return 0;
+            wm_draw_chrome(a1, 0);
+            return 0;
+        }
         if (g_wm_dirty_bg) {
             wm_draw_desktop_bg(a1);
             g_wm_dirty_bg = 0;
@@ -524,8 +563,19 @@ int wm_server_call(int op, int a1, int a2) {
         return 0;
     }
     if (op == 5) { /* WM_OP_END_DRAW */
-        if (!g_preempt_active || a1 == g_wm_focus_wid) {
+        if (g_repaint_idx >= 0 && g_repaint_idx < g_zcount && a1 == g_zorder[g_repaint_idx]) {
+            if (a1 == g_wm_focus_wid) wm_draw_grip(a1);
+            g_repaint_idx++;
+            if (g_repaint_idx < g_zcount) {
+                g_win_pending_ev[g_zorder[g_repaint_idx]] = (8 << 24); /* WM_EV_REDRAW */
+            } else {
+                g_repaint_idx = -1;
+                drv_fb_present();
+            }
+        } else if (!g_preempt_active || a1 == g_wm_focus_wid) {
             wm_draw_grip(a1);
+            drv_fb_present();
+        } else if (!wm_is_occluded(a1)) {
             drv_fb_present();
         }
         proc_irq_unmask();

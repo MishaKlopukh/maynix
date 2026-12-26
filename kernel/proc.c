@@ -1,8 +1,10 @@
 #include "proc.h"
 #include "vmm.h"
+#include "res.h"
+#include "../user/wm.h"
 
 int  g_proc_state[MAX_PROCS];
-char g_proc_name[64];
+char g_proc_name[128]; /* MAX_PROCS * 16 */
 int  g_proc_ip[MAX_PROCS];
 int  g_proc_rp[MAX_PROCS];
 int  g_proc_sp[MAX_PROCS];
@@ -17,7 +19,7 @@ int  g_proc_prio[MAX_PROCS];
 int  g_proc_slice[MAX_PROCS];
 int  g_proc_wait[MAX_PROCS];
 int  g_proc_sh_off[MAX_PROCS];
-int  g_proc_stacks[768]; /* 3 * 256w for PIDs 1..3 (PID 0 uses main stack 0xFF00) */
+int  g_proc_stacks[600]; /* 3 * 200w LRAM fallback on 64Kw SHRAM; >=256Kw SHRAM uses 7 * 512w in USER_WIN_B! */
 
 int  g_cur_pid;
 int  g_sched_irqs;
@@ -105,6 +107,7 @@ void proc_handle_fault(void) {
     if (pid > 0 && g_preempt_active) {
         g_proc_state[pid] = 0;
         g_proc_sh_off[pid] = 0;
+        wm_on_pid_exit(pid);
         sched_tick();
     } else {
         /* Foreground process fault: reset stack & return cleanly to sh_main */
@@ -122,11 +125,18 @@ static int prio_quantum(int prio) {
 }
 
 int proc_spawn_ex(const char *name, int entry_addr, int prio, int sh_off) {
+    int max_p = (g_hw.shram_words >= 0x40000) ? MAX_PROCS : 4;
     int pid;
-    for (pid = 1; pid < MAX_PROCS; pid++) {
+    for (pid = 1; pid < max_p; pid++) {
         if (g_proc_state[pid] == 0) {
-            /* PID 0 uses main kernel stack (0xFF00); PIDs 1..3 get 256w each */
-            int sp_top = (int)g_proc_stacks + (pid - 1) * 256 + 252;
+            int sp_top;
+            if (g_hw.shram_words >= 0x40000) {
+                /* Map 16Kw SHRAM stack bank (0x30000) into USER_WIN_B (0x70000): 7 * 512w stacks! */
+                vmm_map_win(USER_WIN_B, TILE_SHRAM, 0x30000);
+                sp_top = USER_WIN_B_BASE + (pid - 1) * 512 + 508;
+            } else {
+                sp_top = (int)g_proc_stacks + (pid - 1) * 200 + 196;
+            }
             k_strncpy(&g_proc_name[pid * 16], name, 16);
             g_proc_ip[pid]    = entry_addr;
             g_proc_rp[pid]    = fn_addr(proc_exit_current);
@@ -188,7 +198,7 @@ void sched_tick(void) {
     if (g_proc_state[cur] != 1 || g_proc_slice[cur] <= 0) {
         int best_eff = 99, tries;
         for (tries = 1; tries <= MAX_PROCS; tries++) {
-            int cand = (cur + tries) & 3;
+            int cand = (cur + tries) & (MAX_PROCS - 1);
             if (g_proc_state[cand] != 1) continue;
             int eff = g_proc_prio[cand];
             if (g_proc_wait[cand] >= 6 && eff > 0) eff--;

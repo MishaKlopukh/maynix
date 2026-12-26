@@ -6,12 +6,12 @@
 #include "../include/maynix/exec.h"
 #include "fs.h"
 
-#define MEX2_MAX_SLOTS 4
+#define MEX2_MAX_SLOTS 8
 
-extern int  g_exec_buf[768];
+extern int  g_exec_buf[512];
 extern int  g_mex2_depth;
 extern int  g_mex2_pid[MEX2_MAX_SLOTS];
-extern char g_mex2_name[64];
+extern char g_mex2_name[128];
 
 void  ksys_init(void);
 void  ksys_reset_stdio(void);

@@ -95,8 +95,17 @@ int main(void) {
         return 0;
     }
 
+    int last_t = ticks();
     while (1) {
-        int ev = wm_wait_event(wid);
+        int ev = wm_poll_event(wid);
+        if (ev == 0) {
+            int now = ticks();
+            if (now - last_t > 60000) {
+                last_t = now;
+                sys_draw(wid);
+            }
+            continue;
+        }
         int et = ev_type(ev);
         if (et == WM_EV_CLOSE) break;
         if (et == WM_EV_REDRAW || et == WM_EV_MOUSE_DOWN) { sys_draw(wid); continue; }

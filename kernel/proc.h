@@ -5,7 +5,7 @@
 #include "../include/libc/string.h"
 #include "io.h"
 
-#define MAX_PROCS     4
+#define MAX_PROCS     8
 #define PROC_STK_SIZE 256
 
 #define PRIO_HIGH     0
@@ -13,7 +13,7 @@
 #define PRIO_LOW      2
 
 extern int  g_proc_state[MAX_PROCS];
-extern char g_proc_name[64];
+extern char g_proc_name[128]; /* MAX_PROCS * 16 */
 extern int  g_proc_ticks[MAX_PROCS];
 extern int  g_proc_prio[MAX_PROCS];
 extern int  g_proc_sh_off[MAX_PROCS];
