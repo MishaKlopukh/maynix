@@ -27,6 +27,7 @@ cc /src/full_c.c -o /bin/full_c      # #include, struct, ptr, enum, sizeof, swit
 
 ## On-Chip Full 2-Pass Assembler (`as`) & Disassembler (`dis`)
 - **Native MAYN syntax**: `src ~> dst` with literals, `#addr`/`#reg`, `reg+imm`, `reg-imm`, labels, `.const` symbols, hex (`0x..`), and char (`'A'`) literals
+- **Dense SWI addressing**: unbased absolute memory operands use the complete unsigned SWI fields; immediate values and base-relative offsets remain signed
 - **Directives**: `.const NAME VAL`, `.word VAL`, `.space N`, `label:`
 - **Mnemonics**: `MOV`, `ADD`, `SUB`, `MUL`, `AND`, `OR`, `XOR`, `SHL`, `SHR`, `PUSH`, `POP`, `JMP`, `JZ`, `JNZ`, `CALL`, `SYSCALL`, `RET`
 - **Disassembler**: `dis /bin/<prog>` decodes any `MEXE64` or `MEXE32` binary in MFS2

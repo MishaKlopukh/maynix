@@ -13,6 +13,10 @@ DESCRIPTION
     (32-bit) encodings with automatic SWI/DWI instruction relaxation and
     peephole optimization.
 
+    SWI unbased absolute memory operands use the complete unsigned encoded
+    fields. Immediate values, including control-flow targets, and
+    base-relative offsets remain signed.
+
 OPTIONS
     -c          Emit a relocatable MOBJ v2 object (.mo).
     -o <out>    Output path.

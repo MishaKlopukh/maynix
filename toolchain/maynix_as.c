@@ -60,6 +60,11 @@ static int fits_signed(int64_t v, int bits) {
     return v >= min && v <= max;
 }
 
+static int fits_unsigned(int64_t v, int bits) {
+    uint64_t hi = (1ULL << bits) - 1;
+    return v >= 0 && (uint64_t)v <= hi;
+}
+
 static void fail_at(const char *file, int line, const char *msg) {
     fprintf(stderr, "mayn_as: %s:%d: %s\n", file ? file : "<input>", line, msg);
     exit(1);
@@ -1456,8 +1461,11 @@ static void relax(void) {
                         int64_t sv = eval_expr_reloc(it->src_expr, it->file, it->line, addr, it->scope, 1, &us, &rs, NULL);
                         if (g_obj_mode && g_bits == 64 && (ud || us || rd || rs)) {
                             /* On MAYN64, SWI has 24-bit dst + 32-bit src -> keep 1-word SWI for symbols! */
-                            if (!rd && !ud && !fits_signed(dv, dst_bits)) { it->swi = 0; changed = 1; }
-                            if (!rs && !us && !fits_signed(sv, src_bits)) { it->swi = 0; changed = 1; }
+                            int dst_fits = it->drs == 0 ? fits_unsigned(dv, dst_bits) : fits_signed(dv, dst_bits);
+                            int src_fits = (it->srs == 0 && it->lit)
+                                         ? fits_unsigned(sv, src_bits) : fits_signed(sv, src_bits);
+                            if (!rd && !ud && !dst_fits) { it->swi = 0; changed = 1; }
+                            if (!rs && !us && !src_fits) { it->swi = 0; changed = 1; }
                         } else if (g_obj_mode && (ud || us || rd)) {
                             /* External or relocatable dst must be a 2-word DWI */
                             it->ip_rel_opt = 0;
@@ -1467,7 +1475,8 @@ static void relax(void) {
                             /* Local section-relative src: keep SWI only via position-independent IP-relative */
                             int64_t delta = sv - addr;
                             if (g_opt && it->lit == 0 && (it->srs == 0 || it->ip_rel_opt) &&
-                                fits_signed(dv, dst_bits) && fits_signed(delta, src_bits) &&
+                                (it->drs == 0 ? fits_unsigned(dv, dst_bits) : fits_signed(dv, dst_bits)) &&
+                                fits_signed(delta, src_bits) &&
                                 is_pure_label_ref(it)) {
                                 if (!it->ip_rel_opt) {
                                     it->ip_rel_opt = 1;
@@ -1481,18 +1490,21 @@ static void relax(void) {
                                 changed = 1;
                             }
                         } else if (!ud && !us) {
+                            int dst_fits = it->drs == 0 ? fits_unsigned(dv, dst_bits) : fits_signed(dv, dst_bits);
+                            int src_fits = (it->srs == 0 && it->lit)
+                                         ? fits_unsigned(sv, src_bits) : fits_signed(sv, src_bits);
                             if (it->ip_rel_opt) {
                                 int64_t delta = sv - addr;
-                                if (!fits_signed(dv, dst_bits) || !fits_signed(delta, src_bits)) {
+                                if (!dst_fits || !fits_signed(delta, src_bits)) {
                                     it->ip_rel_opt = 0;
                                     it->srs = 0;
                                     it->swi = 0;
                                     changed = 1;
                                 }
-                            } else if (!fits_signed(dv, dst_bits) || !fits_signed(sv, src_bits)) {
+                            } else if (!dst_fits || !src_fits) {
                                 int64_t delta = sv - addr;
                                 if (g_opt && it->lit == 0 && it->srs == 0 &&
-                                    fits_signed(dv, dst_bits) && fits_signed(delta, src_bits) &&
+                                    dst_fits && fits_signed(delta, src_bits) &&
                                     is_pure_label_ref(it)) {
                                     it->ip_rel_opt = 1;
                                     it->srs = 7; /* (~0)&7 = IP-relative */
@@ -1525,10 +1537,13 @@ static void relax(void) {
                 it->src_val -= it->addr;
             }
             if (it->swi) {
-                if (!fits_signed(it->dst_val, dst_bits)) {
+                if (!(it->drs == 0 ? fits_unsigned(it->dst_val, dst_bits)
+                                   : fits_signed(it->dst_val, dst_bits))) {
                     fail_at(it->file, it->line, "destination operand overflows single-word instruction (use => / <= or ~> / <~)");
                 }
-                if (!fits_signed(it->src_val, src_bits)) {
+                if (!((it->srs == 0 && it->lit)
+                      ? fits_unsigned(it->src_val, src_bits)
+                      : fits_signed(it->src_val, src_bits))) {
                     fail_at(it->file, it->line, "source operand overflows single-word instruction (use => / <= or ~> / <~)");
                 }
             }
