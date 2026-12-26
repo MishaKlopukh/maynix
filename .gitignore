@@ -5,3 +5,4 @@ build/
 *.img
 *.ppm
 *.hex
+**/.DS_Store
