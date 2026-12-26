@@ -14,11 +14,14 @@
 #define SECTOR_WORDS   256
 #define MXBT_MAGIC     0x4D584254ULL
 #define MFS3_MAGIC     0x4D465333ULL
+#define MXAP_MAGIC     0x4D584150ULL
 #define STAGE2_ORG     0xF000
 #define MFS_LBA_START  256
 #define MFS_NUM_BLKS   1280
 #define TC_LBA_START   1536
+#define APP_DIR_LBA    1900
 #define TOTAL_SECTORS  2048
+#define MAX_PACK_APPS  24
 
 static uint64_t read_be_word(FILE *f, int is64) {
     uint8_t b[8] = {0};
@@ -63,6 +66,9 @@ int main(int argc, char **argv) {
     const char *as_path = NULL;
     const char *ld_path = NULL;
     const char *out_path = NULL;
+    const char *app_names[MAX_PACK_APPS];
+    const char *app_paths[MAX_PACK_APPS];
+    int n_apps = 0;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-64") == 0) is64 = 1;
@@ -72,6 +78,16 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "-cc") == 0 && i + 1 < argc) cc_path = argv[++i];
         else if (strcmp(argv[i], "-as") == 0 && i + 1 < argc) as_path = argv[++i];
         else if (strcmp(argv[i], "-ld") == 0 && i + 1 < argc) ld_path = argv[++i];
+        else if (strcmp(argv[i], "-b") == 0 && i + 1 < argc && n_apps < MAX_PACK_APPS) {
+            char *spec = argv[++i];
+            char *eq = strchr(spec, '=');
+            if (eq) {
+                *eq = '\0';
+                app_names[n_apps] = spec;
+                app_paths[n_apps] = eq + 1;
+                n_apps++;
+            }
+        }
         else if (strcmp(argv[i], "-o") == 0 && i + 1 < argc)  out_path = argv[++i];
     }
     if (!s2_path || !k_path || !out_path) {
@@ -167,6 +183,42 @@ int main(int argc, char **argv) {
     disk[13] = as_secs;
     disk[14] = ld_lba;
     disk[15] = ld_secs;
+
+    /* Pack standalone /bin MEXE/MEX2 app bundle at APP_DIR_LBA (1900) */
+    if (n_apps > 0) {
+        if (next_lba > APP_DIR_LBA) {
+            fprintf(stderr, "mkdisk: toolchain (%zu) overlaps APP_DIR_LBA (%d)\n", next_lba, APP_DIR_LBA);
+            return 1;
+        }
+        uint64_t *dir = &disk[APP_DIR_LBA * SECTOR_WORDS];
+        dir[0] = MXAP_MAGIC;
+        dir[1] = (uint64_t)n_apps;
+        size_t app_lba = APP_DIR_LBA + 1;
+        for (int a = 0; a < n_apps; a++) {
+            size_t an = 0;
+            uint64_t *abuf = read_bin_words(app_paths[a], is64, &an);
+            size_t asecs = (an + SECTOR_WORDS - 1) / SECTOR_WORDS;
+            if (app_lba + asecs > TOTAL_SECTORS) {
+                fprintf(stderr, "mkdisk: app %s (%zu secs) overflows disk\n", app_names[a], asecs);
+                return 1;
+            }
+            memcpy(&disk[app_lba * SECTOR_WORDS], abuf, an * sizeof(uint64_t));
+            size_t off = 8 + (size_t)a * 8;
+            dir[off + 0] = app_lba;
+            dir[off + 1] = an;
+            char nm[16];
+            memset(nm, 0, sizeof(nm));
+            strncpy(nm, app_names[a], 15);
+            for (int k = 0; k < 4; k++) {
+                dir[off + 2 + k] = ((uint64_t)(uint8_t)nm[k*4+0] << 24) |
+                                   ((uint64_t)(uint8_t)nm[k*4+1] << 16) |
+                                   ((uint64_t)(uint8_t)nm[k*4+2] << 8)  |
+                                   ((uint64_t)(uint8_t)nm[k*4+3]);
+            }
+            app_lba += asecs;
+            free(abuf);
+        }
+    }
 
     FILE *out = fopen(out_path, "wb");
     if (!out) { perror(out_path); return 1; }

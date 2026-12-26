@@ -21,6 +21,7 @@
 
 #define MOBJ_MAGIC      0x4D4F424A
 #define MEXE_MAGIC      0x4D455845
+#define MEXE_MAGIC_SH   0x4D455832
 #define RELOC_ABS_WORD  1
 #define RELOC_DWI_DST   2
 #define RELOC_SWI64_SRC 3
@@ -302,7 +303,7 @@ int main(int argc, char **argv) {
     if (!err) {
         FILE *out = (FILE *)0;
         if (fmt_mexe) {
-            write_be(out, MEXE_MAGIC, is64);
+            write_be(out, (org_addr == 0x60000) ? MEXE_MAGIC_SH : MEXE_MAGIC, is64);
             write_be(out, is64 ? 64 : 32, is64);
             write_be(out, entry_addr - org_addr, is64);
             write_be(out, n_code, is64);
@@ -327,7 +328,7 @@ int main(int argc, char **argv) {
     FILE *out = fopen(out_path, "wb");
     if (!out) { perror(out_path); return 1; }
     if (fmt_mexe) {
-        write_be(out, MEXE_MAGIC, is64);
+        write_be(out, (org_addr == 0x60000) ? MEXE_MAGIC_SH : MEXE_MAGIC, is64);
         write_be(out, is64 ? 64 : 32, is64);
         write_be(out, entry_addr - org_addr, is64);
         write_be(out, n_code, is64);

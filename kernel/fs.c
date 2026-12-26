@@ -657,4 +657,42 @@ void mfs_init_root(void) {
     mfs_append_text(bf, "close(fd);fd=open(\"/tmp/big.dat\",0);\n");
     mfs_append_text(bf, "while((j=read(fd,b,64))>0){n+=j;for(i=0;i<j;i++){s+=b[i];}}\n");
     mfs_append_text(bf, "close(fd);putint(n);putc(32);putint(s);putc(10);return n;}\n");
+
+    /* Import pre-packed standalone /bin MEXE/MEX2 apps from MXAP bundle (LBA 1900) */
+    if (g_mfs_disk_mode) {
+        int dir[MFS_BLK_WORDS];
+        disk_read_sector(1900, dir);
+        if (dir[0] == 0x4D584150) {
+            int napp = dir[1];
+            if (napp > 24) napp = 24;
+            int a;
+            for (a = 0; a < napp; a++) {
+                int off = 8 + a * 8;
+                int alba = dir[off + 0];
+                int awds = dir[off + 1];
+                char path[24];
+                path[0] = '/'; path[1] = 'b'; path[2] = 'i'; path[3] = 'n'; path[4] = '/';
+                int k;
+                for (k = 0; k < 4; k++) {
+                    int w = dir[off + 2 + k];
+                    path[5 + k * 4 + 0] = (w >> 24) & 255;
+                    path[5 + k * 4 + 1] = (w >> 16) & 255;
+                    path[5 + k * 4 + 2] = (w >> 8)  & 255;
+                    path[5 + k * 4 + 3] = w & 255;
+                }
+                path[20] = 0;
+                int aino = mfs_create(0, path, FT_BIN);
+                if (aino > 0 && awds > 0) {
+                    int pos = 0, sec_i = 0, sbuf[MFS_BLK_WORDS];
+                    while (pos < awds) {
+                        int chunk = (awds - pos < MFS_BLK_WORDS) ? (awds - pos) : MFS_BLK_WORDS;
+                        disk_read_sector(alba + sec_i, sbuf);
+                        mfs_write_at(aino, pos, sbuf, chunk);
+                        pos += chunk;
+                        sec_i++;
+                    }
+                }
+            }
+        }
+    }
 }

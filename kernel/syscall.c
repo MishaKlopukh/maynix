@@ -5,9 +5,13 @@
 #include "vmm.h"
 #include "res.h"
 #include "../drivers/math_hw.h"
+#include "../drivers/fb.h"
 #include "../toolchain/cc_api.h"
 
 int g_exec_buf[1024];
+static int g_gfx_x;
+static int g_gfx_y;
+static int g_gfx_bg;
 
 #define MAX_FDS 16
 static int g_fd_used[MAX_FDS];
@@ -183,6 +187,23 @@ int ksys_dispatch(int num, int a0, int a1, int a2) {
         if (w < 0) { mfs_unlink(g_cwd, out_p); return -1; }
         return w;
     }
+    if (num == SYS_GFX) {
+        if (a0 == 0)  { drv_fb_clear(a1); return 0; }
+        if (a0 == 1)  { drv_fb_present(); return 0; }
+        if (a0 == 2)  { return drv_fb_width(); }
+        if (a0 == 3)  { return drv_fb_height(); }
+        if (a0 == 4)  { drv_fb_set_mode(a1, a2); return 0; }
+        if (a0 == 5)  { g_gfx_x = a1; g_gfx_y = a2; return 0; }
+        if (a0 == 6)  { drv_fb_rect(g_gfx_x, g_gfx_y, (a1 >> 16) & 0xFFFF, a1 & 0xFFFF, a2); return 0; }
+        if (a0 == 7)  { drv_fb_box(g_gfx_x, g_gfx_y, (a1 >> 16) & 0xFFFF, a1 & 0xFFFF, a2); return 0; }
+        if (a0 == 8)  { drv_fb_text(g_gfx_x, g_gfx_y, (const char *)a1, a2, g_gfx_bg); return 0; }
+        if (a0 == 9)  { g_gfx_bg = a1; return 0; }
+        if (a0 == 10) { drv_fb_char(g_gfx_x, g_gfx_y, a1, a2, g_gfx_bg); return 0; }
+        if (a0 == 11) { return drv_ps2_count(); }
+        if (a0 == 12) { return drv_ps2_pop(); }
+        if (a0 == 13) { return drv_ps2_wait(); }
+        return -1;
+    }
     return -1;
 }
 
@@ -212,7 +233,8 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
         return 0;
     }
     int hdr[MEXE_HDR_WORDS];
-    if (g_inodes[ino].size < MEXE_HDR_WORDS || mfs_read_at(ino, 0, hdr, MEXE_HDR_WORDS) != MEXE_HDR_WORDS || hdr[0] != MEXE_MAGIC) {
+    if (g_inodes[ino].size < MEXE_HDR_WORDS || mfs_read_at(ino, 0, hdr, MEXE_HDR_WORDS) != MEXE_HDR_WORDS ||
+        (hdr[0] != MEXE_MAGIC && hdr[0] != MEXE_MAGIC_SH)) {
         k_puts("exec: bad MEXE magic\n");
         g_cur_argc = prev_argc;
         g_cur_argv = prev_argv;
@@ -227,19 +249,44 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
     }
     int entry_off = hdr[2];
     int nwords    = hdr[3];
-    if (nwords <= 0 || nwords > MEXE_MAX_WORDS) {
-        k_puts("exec: bad MEXE size\n");
-        g_cur_argc = prev_argc;
-        g_cur_argv = prev_argv;
-        return -1;
+    int entry_addr = 0;
+    if (hdr[0] == MEXE_MAGIC_SH) {
+        if (nwords <= 0 || nwords > MEXE_SHRAM_MAX) {
+            k_puts("exec: bad MEX2 size\n");
+            g_cur_argc = prev_argc;
+            g_cur_argv = prev_argv;
+            return -1;
+        }
+        vmm_map_win(USER_WIN_A, TILE_SHRAM, 0x8000);
+        int off = 0, tmp[64];
+        while (off < nwords) {
+            int chunk = (nwords - off < 64) ? (nwords - off) : 64;
+            if (mfs_read_at(ino, MEXE_HDR_WORDS + off, tmp, chunk) != chunk) {
+                k_puts("exec: read error\n");
+                g_cur_argc = prev_argc;
+                g_cur_argv = prev_argv;
+                return -1;
+            }
+            int k;
+            for (k = 0; k < chunk; k++) poke(MEXE_SHRAM_BASE + off + k, tmp[k]);
+            off += chunk;
+        }
+        entry_addr = MEXE_SHRAM_BASE + entry_off;
+    } else {
+        if (nwords <= 0 || nwords > MEXE_MAX_WORDS) {
+            k_puts("exec: bad MEXE size\n");
+            g_cur_argc = prev_argc;
+            g_cur_argv = prev_argv;
+            return -1;
+        }
+        if (mfs_read_at(ino, MEXE_HDR_WORDS, g_exec_buf, nwords) != nwords) {
+            k_puts("exec: read error\n");
+            g_cur_argc = prev_argc;
+            g_cur_argv = prev_argv;
+            return -1;
+        }
+        entry_addr = (int)(g_exec_buf + entry_off);
     }
-    if (mfs_read_at(ino, MEXE_HDR_WORDS, g_exec_buf, nwords) != nwords) {
-        k_puts("exec: read error\n");
-        g_cur_argc = prev_argc;
-        g_cur_argv = prev_argv;
-        return -1;
-    }
-    int entry_addr = (int)(g_exec_buf + entry_off);
     rc = call_addr(entry_addr);
     g_cur_argc = prev_argc;
     g_cur_argv = prev_argv;

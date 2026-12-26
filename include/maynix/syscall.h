@@ -56,6 +56,7 @@
 #define SYS_SYSINFO    29
 #define SYS_RENAME     30
 #define SYS_MFS_READ   31
+#define SYS_GFX        32
 
 typedef struct {
     int type;

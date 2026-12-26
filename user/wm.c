@@ -77,6 +77,7 @@ static int  g_resize_mx;
 static int  g_resize_my;
 static int  g_resize_ow;
 static int  g_resize_oh;
+static int  g_games_menu;
 
 /* Multi-instance Terminal state (4 instances) */
 static int  g_term_used[WM_MAX_TERMS];
@@ -556,19 +557,21 @@ static void wm_render(void) {
     drv_fb_rect(0, g_wm_bar_h - 1, g_wm_w, 1, drv_rgb(64, 96, 148));
     drv_fb_text(6, 7, "MAYNIX", drv_rgb(110, 210, 255), g_wm_col_bar);
 
-    const char *btns[6];
+    const char *btns[7];
     btns[0] = "+TRM"; btns[1] = "+EDT"; btns[2] = "+FLS";
-    btns[3] = "+CLC"; btns[4] = "+SYS"; btns[5] = "QUIT";
+    btns[3] = "+CLC"; btns[4] = "+SYS"; btns[5] = "GMS"; btns[6] = "QUIT";
     int b;
-    for (b = 0; b < 6; b++) {
+    for (b = 0; b < 7; b++) {
         int bx = 64 + b * 44;
-        int bcol = (b == 5) ? drv_rgb(142, 46, 56) : drv_rgb(44, 72, 114);
+        int bcol = (b == 6) ? drv_rgb(142, 46, 56)
+                 : (b == 5) ? drv_rgb(42, 124, 68)
+                 : drv_rgb(44, 72, 114);
         drv_fb_rect(bx, 3, 40, 16, bcol);
         drv_fb_text(bx + 4, 7, btns[b], drv_rgb(245, 250, 255), bcol);
     }
 
     /* Open window tabs in taskbar */
-    int tx = 336, zi;
+    int tx = 376, zi;
     for (zi = 0; zi < g_zcount && tx + 52 < g_wm_w - 60; zi++) {
         int wid = g_zorder[zi];
         int tcol = (wid == g_focus_win) ? g_wm_col_acc : drv_rgb(36, 54, 82);
@@ -616,6 +619,18 @@ static void wm_render(void) {
         drv_fb_rect(gx + 6, gy + 2, 2, 6, gc);
         drv_fb_rect(gx + 2, gy + 6, 6, 2, gc);
         drv_fb_rect(gx + 3, gy + 3, 2, 2, gc);
+    }
+
+    if (g_games_menu) {
+        int gx = 64 + 5 * 44;
+        int gy = g_wm_bar_h + 2;
+        int gbg = drv_rgb(24, 42, 64);
+        drv_fb_rect(gx, gy, 116, 84, gbg);
+        drv_fb_box(gx, gy, 116, 84, drv_rgb(90, 210, 120));
+        drv_fb_text(gx + 8, gy + 7,  "Flappy Bird", drv_rgb(255, 224, 96), gbg);
+        drv_fb_text(gx + 8, gy + 27, "Snake",       drv_rgb(110, 245, 130), gbg);
+        drv_fb_text(gx + 8, gy + 47, "Minesweeper", drv_rgb(255, 140, 140), gbg);
+        drv_fb_text(gx + 8, gy + 67, "Solitaire",   drv_rgb(140, 210, 255), gbg);
     }
 
     drv_fb_present();
@@ -726,6 +741,7 @@ int cmd_wm(int interactive) {
     g_focus_win = -1;
     g_drag_win = -1;
     g_resize_win = -1;
+    g_games_menu = 0;
 
     /* Default spacious multi-window layout adapted to current resolution */
     int top_y = g_wm_bar_h + 6;
@@ -782,8 +798,22 @@ int cmd_wm(int interactive) {
         } else if (et == 3) { /* EV_MOUSE_DOWN */
             int mx = ev & 4095;
             int my = (ev >> 12) & 4095;
+            if (g_games_menu) {
+                int gx = 64 + 5 * 44;
+                int gy = g_wm_bar_h + 2;
+                g_games_menu = 0;
+                if (mx >= gx && mx < gx + 116 && my >= gy && my < gy + 84) {
+                    int gi = (my - gy) / 20;
+                    if (gi == 0) sh_exec_line("/bin/flappy");
+                    else if (gi == 1) sh_exec_line("/bin/snake");
+                    else if (gi == 2) sh_exec_line("/bin/mines");
+                    else if (gi == 3) sh_exec_line("/bin/solitaire");
+                    wm_render();
+                    continue;
+                }
+            }
             if (my < g_wm_bar_h) {
-                if (mx >= 64 && mx < 64 + 6 * 44) {
+                if (mx >= 64 && mx < 64 + 7 * 44) {
                     int b = (mx - 64) / 44;
                     int ox = 40 + (cascade & 7) * 20;
                     int oy = g_wm_bar_h + 16 + (cascade & 7) * 16;
@@ -793,9 +823,10 @@ int cmd_wm(int interactive) {
                     else if (b == 2) wm_spawn(W_FILES, ox, oy, 260, 210, "/");
                     else if (b == 3) wm_spawn(W_CALC,  ox, oy, 152, 210, (const char *)0);
                     else if (b == 4) wm_spawn(W_SYS,   ox, oy, 160, 210, (const char *)0);
-                    else if (b == 5) break;
-                } else if (mx >= 336) {
-                    int ti = (mx - 336) / 55;
+                    else if (b == 5) g_games_menu = 1;
+                    else if (b == 6) break;
+                } else if (mx >= 376) {
+                    int ti = (mx - 376) / 55;
                     if (ti >= 0 && ti < g_zcount) wm_focus(g_zorder[ti]);
                 }
                 wm_render();

@@ -1948,6 +1948,9 @@ static void gen_call(const expr_t *e, const char *dst) {
         if (strcmp(name, "bank_map") == 0)   { emit_mexe_sys(18, e, dst); return; }
         if (strcmp(name, "sdiv") == 0)       { emit_mexe_sys(19, e, dst); return; }
         if (strcmp(name, "smod") == 0)       { emit_mexe_sys(20, e, dst); return; }
+        if (strcmp(name, "sys_argc") == 0)   { emit_mexe_sys(24, e, dst); return; }
+        if (strcmp(name, "sys_argv") == 0)   { emit_mexe_sys(25, e, dst); return; }
+        if (strcmp(name, "gfx_sys") == 0)    { emit_mexe_sys(32, e, dst); return; }
     }
     if (strcmp(name, "putc") == 0) {
         char s[64];
