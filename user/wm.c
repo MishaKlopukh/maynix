@@ -150,9 +150,23 @@ static void term_exec_slot(int t, const char *cmd) {
     term_puts_slot(t, cmd);
     term_putc_slot(t, '\n');
     g_active_term_slot = t;
-    g_out_mode = IO_TERM;
+    int s_in  = u_dup(STDIN_FILENO);
+    int s_out = u_dup(STDOUT_FILENO);
+    int s_err = u_dup(STDERR_FILENO);
+    int tty   = u_open("/dev/tty", O_RDWR);
+    if (tty >= 0) {
+        u_dup2(tty, STDIN_FILENO);
+        u_dup2(tty, STDOUT_FILENO);
+        u_dup2(tty, STDERR_FILENO);
+        u_close(tty);
+    }
     sh_exec_line(cmd);
-    io_reset();
+    u_dup2(s_in, STDIN_FILENO);
+    u_dup2(s_out, STDOUT_FILENO);
+    u_dup2(s_err, STDERR_FILENO);
+    u_close(s_in);
+    u_close(s_out);
+    u_close(s_err);
 }
 
 static void wm_focus(int wid) {

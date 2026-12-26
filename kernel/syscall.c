@@ -7,23 +7,120 @@
 #include "../drivers/math_hw.h"
 #include "../drivers/fb.h"
 #include "../toolchain/cc_api.h"
+#include "../user/wm.h"
 
 int g_exec_buf[768];
 static int g_gfx_x;
 static int g_gfx_y;
 static int g_gfx_bg;
 
-#define MAX_FDS 16
-static int g_fd_used[MAX_FDS];
-static int g_fd_ino[MAX_FDS];
-static int g_fd_pos[MAX_FDS];
-static int g_fd_flags[MAX_FDS];
+#define MAX_FDS    16
+#define FD_NONE    0
+#define FD_CONSOLE 1
+#define FD_FILE    2
+#define FD_NULL    3
+#define FD_PIPE_R  4
+#define FD_PIPE_W  5
+#define FD_TTY     6
+
+#define MAX_PIPES  2
+#define KPIPE_CAP  512
+
+static int  g_fd_type[MAX_FDS];
+static int  g_fd_ino[MAX_FDS];
+static int  g_fd_pos[MAX_FDS];
+static int  g_fd_flags[MAX_FDS];
+static int  g_fd_pipe[MAX_FDS];
+
+static char g_pipe_buf[MAX_PIPES * KPIPE_CAP];
+static int  g_pipe_head[MAX_PIPES];
+static int  g_pipe_tail[MAX_PIPES];
+static int  g_pipe_next;
 
 static int    g_cur_argc;
 static char **g_cur_argv;
 static char   g_sys_src[MFS_DATA_CAP];
 
+static int fd_alloc(int min_fd) {
+    int fd;
+    for (fd = min_fd; fd < MAX_FDS; fd++) {
+        if (g_fd_type[fd] == FD_NONE) return fd;
+    }
+    return -1;
+}
+
+static int ksys_dup(int oldfd) {
+    if (oldfd < 0 || oldfd >= MAX_FDS || g_fd_type[oldfd] == FD_NONE) return -1;
+    int nfd = fd_alloc(0);
+    if (nfd < 0) return -1;
+    g_fd_type[nfd]  = g_fd_type[oldfd];
+    g_fd_ino[nfd]   = g_fd_ino[oldfd];
+    g_fd_pos[nfd]   = g_fd_pos[oldfd];
+    g_fd_flags[nfd] = g_fd_flags[oldfd];
+    g_fd_pipe[nfd]  = g_fd_pipe[oldfd];
+    return nfd;
+}
+
+static int ksys_dup2(int oldfd, int newfd) {
+    if (oldfd < 0 || oldfd >= MAX_FDS || g_fd_type[oldfd] == FD_NONE) return -1;
+    if (newfd < 0 || newfd >= MAX_FDS) return -1;
+    if (oldfd == newfd) return newfd;
+    g_fd_type[newfd]  = g_fd_type[oldfd];
+    g_fd_ino[newfd]   = g_fd_ino[oldfd];
+    g_fd_pos[newfd]   = g_fd_pos[oldfd];
+    g_fd_flags[newfd] = g_fd_flags[oldfd];
+    g_fd_pipe[newfd]  = g_fd_pipe[oldfd];
+    return newfd;
+}
+
+static int ksys_pipe(int *fds) {
+    if (!fds) return -1;
+    int rfd = fd_alloc(3);
+    if (rfd < 0) return -1;
+    g_fd_type[rfd] = FD_PIPE_R;
+    int wfd = fd_alloc(3);
+    if (wfd < 0) { g_fd_type[rfd] = FD_NONE; return -1; }
+    int pid = g_pipe_next & 1;
+    g_pipe_next++;
+    g_pipe_head[pid] = 0;
+    g_pipe_tail[pid] = 0;
+    g_fd_type[rfd] = FD_PIPE_R; g_fd_pipe[rfd] = pid; g_fd_ino[rfd] = 0; g_fd_pos[rfd] = 0;
+    g_fd_type[wfd] = FD_PIPE_W; g_fd_pipe[wfd] = pid; g_fd_ino[wfd] = 0; g_fd_pos[wfd] = 0;
+    fds[0] = rfd;
+    fds[1] = wfd;
+    return 0;
+}
+
+void ksys_reset_stdio(void) {
+    g_fd_type[STDIN_FILENO]  = FD_CONSOLE; g_fd_ino[STDIN_FILENO]  = 0; g_fd_pos[STDIN_FILENO]  = 0;
+    g_fd_type[STDOUT_FILENO] = FD_CONSOLE; g_fd_ino[STDOUT_FILENO] = 0; g_fd_pos[STDOUT_FILENO] = 0;
+    g_fd_type[STDERR_FILENO] = FD_CONSOLE; g_fd_ino[STDERR_FILENO] = 0; g_fd_pos[STDERR_FILENO] = 0;
+}
+
 static int ksys_open(const char *path, int flags) {
+    if (!path) return -1;
+    if (k_strcmp(path, "/dev/stdin") == 0)  return ksys_dup(STDIN_FILENO);
+    if (k_strcmp(path, "/dev/stdout") == 0) return ksys_dup(STDOUT_FILENO);
+    if (k_strcmp(path, "/dev/stderr") == 0) return ksys_dup(STDERR_FILENO);
+    if (k_strcmp(path, "/dev/null") == 0) {
+        int fd = fd_alloc(3);
+        if (fd < 0) return -1;
+        g_fd_type[fd] = FD_NULL; g_fd_ino[fd] = 0; g_fd_pos[fd] = 0; g_fd_flags[fd] = flags;
+        return fd;
+    }
+    if (k_strcmp(path, "/dev/console") == 0) {
+        int fd = fd_alloc(3);
+        if (fd < 0) return -1;
+        g_fd_type[fd] = FD_CONSOLE; g_fd_ino[fd] = 0; g_fd_pos[fd] = 0; g_fd_flags[fd] = flags;
+        return fd;
+    }
+    if (k_strcmp(path, "/dev/tty") == 0) {
+        int fd = fd_alloc(3);
+        if (fd < 0) return -1;
+        g_fd_type[fd] = FD_TTY; g_fd_ino[fd] = 0; g_fd_pos[fd] = 0; g_fd_flags[fd] = flags;
+        return fd;
+    }
+
     int ino = mfs_resolve(g_cwd, path);
     if (ino < 0 && (flags & O_CREAT)) {
         ino = mfs_create(g_cwd, path, FT_FILE);
@@ -32,50 +129,81 @@ static int ksys_open(const char *path, int flags) {
     if ((flags & O_TRUNC) && g_inodes[ino].entry_fn == 0) {
         mfs_truncate(ino);
     }
-    int fd;
-    for (fd = 3; fd < MAX_FDS; fd++) {
-        if (!g_fd_used[fd]) {
-            g_fd_used[fd]  = 1;
-            g_fd_ino[fd]   = ino;
-            g_fd_pos[fd]   = (flags & O_APPEND) ? g_inodes[ino].size : 0;
-            g_fd_flags[fd] = flags;
-            return fd;
-        }
-    }
-    return -1;
+    int fd = fd_alloc(3);
+    if (fd < 0) return -1;
+    g_fd_type[fd]  = FD_FILE;
+    g_fd_ino[fd]   = ino;
+    g_fd_pos[fd]   = (flags & O_APPEND) ? g_inodes[ino].size : 0;
+    g_fd_flags[fd] = flags;
+    return fd;
 }
 
-static int ksys_read_fd(int fd, char *buf, int len) {
-    if (fd == STDIN_FILENO) {
+int ksys_read_fd(int fd, char *buf, int len) {
+    if (fd < 0 || fd >= MAX_FDS || len <= 0) return -1;
+    int t = g_fd_type[fd];
+    if (t == FD_NONE) return -1;
+    if (t == FD_NULL || t == FD_TTY) return 0;
+    if (t == FD_CONSOLE) {
         int i;
         for (i = 0; i < len; i++) {
-            int c = k_getc_in();
+            int c = getc();
             if (c < 0) break;
             buf[i] = c;
         }
         return i;
     }
-    if (fd < 3 || fd >= MAX_FDS || !g_fd_used[fd]) return -1;
-    int ino = g_fd_ino[fd];
-    if (g_inodes[ino].type == FT_DEV || g_inodes[ino].entry_fn != 0) return 0;
-    int got = mfs_read_bytes(ino, g_fd_pos[fd], buf, len);
-    if (got > 0) g_fd_pos[fd] += got;
-    return got;
+    if (t == FD_PIPE_R) {
+        int pid = g_fd_pipe[fd];
+        int base = pid * KPIPE_CAP;
+        int got = 0;
+        while (got < len && g_pipe_head[pid] < g_pipe_tail[pid]) {
+            buf[got++] = g_pipe_buf[base + g_pipe_head[pid]++];
+        }
+        return got;
+    }
+    if (t == FD_FILE) {
+        int ino = g_fd_ino[fd];
+        if (g_inodes[ino].type == FT_DEV || g_inodes[ino].entry_fn != 0) return 0;
+        int got = mfs_read_bytes(ino, g_fd_pos[fd], buf, len);
+        if (got > 0) g_fd_pos[fd] += got;
+        return got;
+    }
+    return -1;
 }
 
-static int ksys_write_fd(int fd, const char *buf, int len) {
-    if (fd == STDOUT_FILENO || fd == STDERR_FILENO) {
+int ksys_write_fd(int fd, const char *buf, int len) {
+    if (fd < 0 || fd >= MAX_FDS || len <= 0) return -1;
+    int t = g_fd_type[fd];
+    if (t == FD_NONE) return -1;
+    if (t == FD_NULL) return len;
+    if (t == FD_CONSOLE) {
         int i;
-        for (i = 0; i < len; i++) k_putc(buf[i]);
+        for (i = 0; i < len; i++) putc(buf[i]);
         return len;
     }
-    if (fd < 3 || fd >= MAX_FDS || !g_fd_used[fd]) return -1;
-    int ino = g_fd_ino[fd];
-    if (g_inodes[ino].type == FT_DEV) return len;
-    if (g_inodes[ino].entry_fn != 0) return -1;
-    int put = mfs_write_bytes(ino, g_fd_pos[fd], buf, len);
-    if (put > 0) g_fd_pos[fd] += put;
-    return put;
+    if (t == FD_TTY) {
+        int i;
+        for (i = 0; i < len; i++) wm_term_putc(buf[i]);
+        return len;
+    }
+    if (t == FD_PIPE_W) {
+        int pid = g_fd_pipe[fd];
+        int base = pid * KPIPE_CAP;
+        int put = 0;
+        while (put < len && g_pipe_tail[pid] < KPIPE_CAP - 1) {
+            g_pipe_buf[base + g_pipe_tail[pid]++] = buf[put++];
+        }
+        return put;
+    }
+    if (t == FD_FILE) {
+        int ino = g_fd_ino[fd];
+        if (g_inodes[ino].type == FT_DEV) return len;
+        if (g_inodes[ino].entry_fn != 0) return -1;
+        int put = mfs_write_bytes(ino, g_fd_pos[fd], buf, len);
+        if (put > 0) g_fd_pos[fd] += put;
+        return put;
+    }
+    return -1;
 }
 
 static int ksys_stat(const char *path, mstat_t *st) {
@@ -120,7 +248,10 @@ int ksys_dispatch(int num, int a0, int a1, int a2) {
     if (num == SYS_PUTS)       { k_puts((char *)a0); return 0; }
     if (num == SYS_GETC)       { return k_getc_in(); }
     if (num == SYS_OPEN)       { return ksys_open((const char *)a0, a1); }
-    if (num == SYS_CLOSE)      { if (a0 >= 3 && a0 < MAX_FDS) g_fd_used[a0] = 0; return 0; }
+    if (num == SYS_CLOSE)      { if (a0 >= 0 && a0 < MAX_FDS) g_fd_type[a0] = FD_NONE; return 0; }
+    if (num == SYS_DUP)        { return ksys_dup(a0); }
+    if (num == SYS_DUP2)       { return ksys_dup2(a0, a1); }
+    if (num == SYS_PIPE)       { return ksys_pipe((int *)a0); }
     if (num == SYS_READ)       { return ksys_read_fd(a0, (char *)a1, a2); }
     if (num == SYS_WRITE)      { return ksys_write_fd(a0, (const char *)a1, a2); }
     if (num == SYS_UNLINK)     { return mfs_unlink(g_cwd, (const char *)a0); }
@@ -217,7 +348,7 @@ int ksys_dispatch(int num, int a0, int a1, int a2) {
     }
     if (num == SYS_LSEEK) {
         int fd = a0, off = a1, whence = a2;
-        if (fd < 3 || fd >= MAX_FDS || !g_fd_used[fd]) return -1;
+        if (fd < 0 || fd >= MAX_FDS || g_fd_type[fd] != FD_FILE) return -1;
         int ino = g_fd_ino[fd];
         int npos = g_fd_pos[fd];
         if (whence == SEEK_SET) npos = off;
@@ -234,7 +365,8 @@ int ksys_dispatch(int num, int a0, int a1, int a2) {
 
 void ksys_init(void) {
     int i;
-    for (i = 0; i < MAX_FDS; i++) g_fd_used[i] = 0;
+    for (i = 0; i < MAX_FDS; i++) g_fd_type[i] = FD_NONE;
+    ksys_reset_stdio();
     vmm_map_win(SHRAM_WIN, TILE_SHRAM, 0);
     poke(MAYNIX_ABI_MAGIC_ADDR, MAYNIX_ABI_MAGIC);
     poke(MAYNIX_ABI_SYS_ADDR, fn_addr(ksys_dispatch));

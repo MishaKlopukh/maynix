@@ -1,7 +1,7 @@
 #include "sh.h"
 #include "wm.h"
 #include "coreutils.h"
-#include "wm.h"
+#include "../include/libc/unistd.h"
 #include "../include/libc/string.h"
 #include "../kernel/fs.h"
 #include "../kernel/io.h"
@@ -18,7 +18,6 @@
 
 int g_last_rc;
 int g_sh_halt;
-int g_sh_in_term;
 
 #define SH_MAX_ARGS 12
 char g_argv_buf[384]; /* 12 * 32 */
@@ -165,7 +164,7 @@ static int sh_exec_single(int argc) {
     return 127;
 }
 
-static int sh_run_stage(const char *seg, int seg_len, int pipe_in, int pipe_out) {
+static int sh_run_stage(const char *seg, int seg_len, int in_fd, int out_fd) {
     int raw_argc = sh_tokenize(seg, seg_len);
     int argc = 0;
     int redir_out_mode = 0;
@@ -197,54 +196,46 @@ static int sh_run_stage(const char *seg, int seg_len, int pipe_in, int pipe_out)
         }
     }
 
+    int saved_in  = u_dup(STDIN_FILENO);
+    int saved_out = u_dup(STDOUT_FILENO);
+    int tmp_in = -1, tmp_out = -1;
+
     if (redir_in) {
-        int ino = mfs_resolve(g_cwd, redir_in_path);
-        if (ino < 0) { io_reset(); k_puts("sh: cannot open input\n"); return 1; }
-        g_in_mode = IO_FILE;
-        g_in_ino = ino;
-        g_in_pos = 0;
-    } else if (pipe_in) {
-        g_in_mode = IO_PIPE;
-        g_in_pos = 0;
-    } else {
-        g_in_mode = IO_CONSOLE;
+        tmp_in = u_open(redir_in_path, O_RDONLY);
+        if (tmp_in < 0) {
+            k_puts("sh: cannot open input\n");
+            u_close(saved_in); u_close(saved_out);
+            return 1;
+        }
+        u_dup2(tmp_in, STDIN_FILENO);
+    } else if (in_fd >= 0) {
+        u_dup2(in_fd, STDIN_FILENO);
     }
 
-    if (pipe_out) {
-        g_out_mode = IO_PIPE;
-        g_pipe_b_len = 0;
-        g_pipe_b[0] = 0;
+    if (out_fd >= 0) {
+        u_dup2(out_fd, STDOUT_FILENO);
     } else if (redir_out_mode) {
-        if (k_strcmp(redir_out_path, "/dev/null") == 0) {
-            g_out_mode = IO_NULL;
-        } else {
-            int ino = mfs_resolve(g_cwd, redir_out_path);
-            if (ino < 0 || redir_out_mode == 1) {
-                ino = mfs_create(g_cwd, redir_out_path, FT_FILE);
-            }
-            if (ino < 0) { io_reset(); k_puts("sh: cannot open output\n"); return 1; }
-            g_out_mode = IO_FILE;
-            g_out_ino = ino;
+        int fl = O_WRONLY | O_CREAT | ((redir_out_mode == 1) ? O_TRUNC : O_APPEND);
+        tmp_out = u_open(redir_out_path, fl);
+        if (tmp_out < 0) {
+            k_puts("sh: cannot open output\n");
+            if (tmp_in >= 0) u_close(tmp_in);
+            u_dup2(saved_in, STDIN_FILENO);
+            u_close(saved_in); u_close(saved_out);
+            return 1;
         }
-    } else {
-        g_out_mode = g_sh_in_term ? IO_TERM : IO_CONSOLE;
+        u_dup2(tmp_out, STDOUT_FILENO);
     }
 
     int rc = sh_exec_single(argc);
-    io_reset();
-    if (g_sh_in_term) g_out_mode = IO_TERM;
+
+    if (tmp_in >= 0)  u_close(tmp_in);
+    if (tmp_out >= 0) u_close(tmp_out);
+    u_dup2(saved_in, STDIN_FILENO);
+    u_dup2(saved_out, STDOUT_FILENO);
+    u_close(saved_in);
+    u_close(saved_out);
     return rc;
-}
-
-void sh_exec_line(const char *line);
-
-void sh_exec_line_in_term(const char *line) {
-    int prev = g_sh_in_term;
-    g_sh_in_term = 1;
-    g_out_mode = IO_TERM;
-    sh_exec_line(line);
-    g_sh_in_term = prev;
-    if (!g_sh_in_term) io_reset();
 }
 
 void sh_exec_line(const char *line) {
@@ -268,18 +259,21 @@ void sh_exec_line(const char *line) {
         }
     }
 
+    int prev_rfd = -1;
     int s;
     for (s = 0; s < nstages; s++) {
-        int has_in = (s > 0);
-        int has_out = (s + 1 < nstages);
-        g_last_rc = sh_run_stage(line + starts[s], ends[s] - starts[s], has_in, has_out);
-        if (has_out) {
-            int j;
-            for (j = 0; j < g_pipe_b_len; j++) g_pipe_a[j] = g_pipe_b[j];
-            g_pipe_a[g_pipe_b_len] = 0;
-            g_pipe_a_len = g_pipe_b_len;
+        int has_next = (s + 1 < nstages);
+        int pfd[2];
+        pfd[0] = -1; pfd[1] = -1;
+        if (has_next) {
+            if (u_pipe(pfd) < 0) break;
         }
+        g_last_rc = sh_run_stage(line + starts[s], ends[s] - starts[s], prev_rfd, pfd[1]);
+        if (prev_rfd >= 0) u_close(prev_rfd);
+        if (pfd[1] >= 0)   u_close(pfd[1]);
+        prev_rfd = pfd[0];
     }
+    if (prev_rfd >= 0) u_close(prev_rfd);
 }
 
 void sh_main(void) {

@@ -383,6 +383,10 @@ int main(int argc, char **argv) {
     h_mkdir_p("/dev");
     h_create_path("/dev/null", FT_DEV);
     h_create_path("/dev/console", FT_DEV);
+    h_create_path("/dev/tty", FT_DEV);
+    h_create_path("/dev/stdin", FT_DEV);
+    h_create_path("/dev/stdout", FT_DEV);
+    h_create_path("/dev/stderr", FT_DEV);
 
     h_write_text("/etc/hostname", "maynix\n");
     h_write_text("/etc/motd", "Welcome to MAYNIX 1.0 (SMP + MFS3 Block Disk OS for MAYN)\n");

@@ -652,6 +652,10 @@ void mfs_init_root(void) {
     mfs_mkdir(0, "/dev");
     mfs_create(0, "/dev/null", FT_DEV);
     mfs_create(0, "/dev/console", FT_DEV);
+    mfs_create(0, "/dev/tty", FT_DEV);
+    mfs_create(0, "/dev/stdin", FT_DEV);
+    mfs_create(0, "/dev/stdout", FT_DEV);
+    mfs_create(0, "/dev/stderr", FT_DEV);
 
     mfs_write_text(0, "/etc/hostname", "maynix\n");
     mfs_write_text(0, "/etc/motd", "Welcome to MAYNIX 1.0 (SMP + MFS3 Block Disk OS for MAYN)\n");

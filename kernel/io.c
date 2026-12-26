@@ -1,60 +1,20 @@
 #include "io.h"
+#include "syscall.h"
 #include "../user/wm.h"
 
-int  g_out_mode;
-int  g_out_ino;
-int  g_in_mode;
-int  g_in_ino;
-int  g_in_pos;
-
-char g_pipe_a[PIPE_CAP];
-int  g_pipe_a_len;
-char g_pipe_b[PIPE_CAP];
-int  g_pipe_b_len;
-
 void io_reset(void) {
-    g_out_mode = IO_CONSOLE;
-    g_out_ino  = -1;
-    g_in_mode  = IO_CONSOLE;
-    g_in_ino   = -1;
-    g_in_pos   = 0;
+    ksys_reset_stdio();
 }
 
 void k_putc(int ch) {
-    if (g_out_mode == IO_CONSOLE) {
-        putc(ch);
-    } else if (g_out_mode == IO_TERM) {
-        wm_term_putc(ch);
-    } else if (g_out_mode == IO_PIPE) {
-        if (g_pipe_b_len < PIPE_CAP - 1) {
-            g_pipe_b[g_pipe_b_len++] = ch;
-            g_pipe_b[g_pipe_b_len] = 0;
-        }
-    } else if (g_out_mode == IO_FILE) {
-        if (g_out_ino > 0) {
-            char c = ch;
-            mfs_write_bytes(g_out_ino, g_inodes[g_out_ino].size, &c, 1);
-        }
-    }
+    char c = ch;
+    ksys_write_fd(STDOUT_FILENO, &c, 1);
 }
 
 int k_getc_in(void) {
-    if (g_in_mode == IO_CONSOLE) return getc();
-    if (g_in_mode == IO_PIPE) {
-        if (g_in_pos < g_pipe_a_len) return g_pipe_a[g_in_pos++];
-        return -1;
-    }
-    if (g_in_mode == IO_FILE) {
-        if (g_in_ino > 0 && g_in_pos < g_inodes[g_in_ino].size) {
-            char c = 0;
-            if (mfs_read_bytes(g_in_ino, g_in_pos, &c, 1) == 1) {
-                g_in_pos++;
-                return c;
-            }
-        }
-        return -1;
-    }
-    return -1;
+    char c = 0;
+    if (ksys_read_fd(STDIN_FILENO, &c, 1) <= 0) return -1;
+    return c;
 }
 
 void k_puts(const char *s) {

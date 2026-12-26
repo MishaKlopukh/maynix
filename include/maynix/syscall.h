@@ -60,6 +60,9 @@
 #define SYS_LSEEK      33
 #define SYS_RES_REQ    34
 #define SYS_RES_REL    35
+#define SYS_DUP        36
+#define SYS_DUP2       37
+#define SYS_PIPE       38
 
 #define SEEK_SET       0
 #define SEEK_CUR       1

@@ -124,6 +124,9 @@ int u_min(int a, int b) { return (a < b) ? a : b; }
 int u_max(int a, int b) { return (a > b) ? a : b; }
 
 int u_lseek(int fd, int off, int whence) { return u_syscall(SYS_LSEEK, fd, off, whence); }
+int u_dup(int oldfd)                     { return u_syscall(SYS_DUP, oldfd, 0, 0); }
+int u_dup2(int oldfd, int newfd)         { return u_syscall(SYS_DUP2, oldfd, newfd, 0); }
+int u_pipe(int *fds)                     { return u_syscall(SYS_PIPE, (int)fds, 0, 0); }
 int u_hwinfo(hwinfo_t *info)             { return u_syscall(SYS_SYSINFO, (int)info, 0, 0); }
 int u_res_req(int kind)                  { return u_syscall(SYS_RES_REQ, kind, 0, 0); }
 void u_res_rel(int kind, int unit_idx)   { u_syscall(SYS_RES_REL, kind, unit_idx, 0); }
