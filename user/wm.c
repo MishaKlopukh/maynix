@@ -40,13 +40,17 @@ static char g_panel_title[16];
 static char g_panel_lbl[WM_MAX_PANEL * 16];
 static char g_panel_cmd[WM_MAX_PANEL * 48];
 
-/* Window Table (managed solely by the WM server) */
+/* Window Table & Z-Order Stack (managed solely by the WM server) */
 static int  g_win_used[WM_MAX_WINS];
 static int  g_win_x[WM_MAX_WINS];
 static int  g_win_y[WM_MAX_WINS];
 static int  g_win_w[WM_MAX_WINS];
 static int  g_win_h[WM_MAX_WINS];
 static char g_win_title[WM_MAX_WINS * 20];
+static int  g_zorder[WM_MAX_WINS];
+static int  g_zcount;
+static int  g_wm_cascade;
+static int  g_wm_dirty_bg;
 static int  g_drag_win;
 static int  g_drag_ox;
 static int  g_drag_oy;
@@ -97,9 +101,25 @@ static void wm_ensure_init(void) {
     g_wm_h = drv_fb_height();
     int i;
     for (i = 0; i < WM_MAX_WINS; i++) g_win_used[i] = 0;
+    g_zcount = 0;
+    g_wm_cascade = 0;
+    g_wm_dirty_bg = 1;
     g_drag_win = -1;
     g_resize_win = -1;
     g_wm_inited = 1;
+}
+
+static void wm_z_remove(int wid) {
+    int i, j = 0;
+    for (i = 0; i < g_zcount; i++) {
+        if (g_zorder[i] != wid) g_zorder[j++] = g_zorder[i];
+    }
+    g_zcount = j;
+}
+
+static void wm_z_push(int wid) {
+    wm_z_remove(wid);
+    if (g_zcount < WM_MAX_WINS) g_zorder[g_zcount++] = wid;
 }
 
 static int wm_panel_start_x(void) {
@@ -108,10 +128,7 @@ static int wm_panel_start_x(void) {
     return (tx < 56) ? 56 : tx;
 }
 
-static void wm_draw_desktop_bg(int active_wid) {
-    drv_fb_clear(g_wm_col_bg);
-
-    /* Top bar: renders dynamic panel registered by /bin/mde, or minimal WM strip */
+static void wm_draw_topbar(int active_wid) {
     drv_fb_rect(0, 0, g_wm_w, g_wm_bar_h, g_wm_col_bar);
     drv_fb_rect(0, g_wm_bar_h - 1, g_wm_w, 1, drv_rgb(64, 96, 148));
     const char *hdr = g_panel_title[0] ? g_panel_title : "MAYNIX WM";
@@ -126,11 +143,18 @@ static void wm_draw_desktop_bg(int active_wid) {
         bx += 48;
     }
 
-    if (active_wid >= 0 && active_wid < WM_MAX_WINS && g_win_used[active_wid]) {
-        if (bx + 120 < g_wm_w - 68) {
-            drv_fb_rect(bx + 4, 3, 120, 16, g_wm_col_acc);
-            drv_fb_text(bx + 8, 7, &g_win_title[active_wid * 20], drv_rgb(245, 250, 255), g_wm_col_acc);
-        }
+    /* Window tabs for ALL open windows in Z-order */
+    int tx = bx + 6;
+    for (i = 0; i < g_zcount; i++) {
+        int w = g_zorder[i];
+        if (!g_win_used[w]) continue;
+        if (tx + 68 >= g_wm_w - 68) break;
+        int tcol = (w == active_wid) ? g_wm_col_acc : drv_rgb(38, 56, 86);
+        drv_fb_rect(tx, 3, 64, 16, tcol);
+        char short_t[8];
+        strncpy(short_t, &g_win_title[w * 20], 8);
+        drv_fb_text(tx + 4, 7, short_t, drv_rgb(245, 250, 255), tcol);
+        tx += 68;
     }
 
     gui_draw_num(g_wm_w - 60, 7, g_wm_w, drv_rgb(160, 190, 225), g_wm_col_bar);
@@ -138,15 +162,34 @@ static void wm_draw_desktop_bg(int active_wid) {
     gui_draw_num(g_wm_w - 28, 7, g_wm_h, drv_rgb(160, 190, 225), g_wm_col_bar);
 }
 
-static void wm_draw_chrome(int wid) {
+static void wm_draw_titlebar(int wid, int active) {
+    int x = g_win_x[wid], y = g_win_y[wid], w = g_win_w[wid], h = g_win_h[wid];
+    int tcol = active ? g_wm_col_acc : drv_rgb(42, 62, 92);
+    int bcol = active ? drv_rgb(100, 165, 250) : drv_rgb(64, 88, 124);
+    drv_fb_rect(x + 1, y + 1, w - 2, TITLE_H - 1, tcol);
+    drv_fb_text(x + 6, y + 5, &g_win_title[wid * 20], drv_rgb(250, 252, 255), tcol);
+    drv_fb_rect(x + w - 16, y + 3, 13, 13, drv_rgb(172, 52, 62));
+    drv_fb_char(x + w - 13, y + 6, 'X', drv_rgb(255, 255, 255), drv_rgb(172, 52, 62));
+    drv_fb_box(x, y, w, h, bcol);
+}
+
+static void wm_draw_chrome(int wid, int active) {
     int x = g_win_x[wid], y = g_win_y[wid], w = g_win_w[wid], h = g_win_h[wid];
     drv_fb_rect(x + 3, y + 3, w, h, drv_rgb(8, 12, 20));
     drv_fb_rect(x, y, w, h, drv_rgb(20, 28, 44));
-    drv_fb_rect(x + 1, y + 1, w - 2, TITLE_H - 1, g_wm_col_acc);
-    drv_fb_text(x + 6, y + 5, &g_win_title[wid * 20], drv_rgb(250, 252, 255), g_wm_col_acc);
-    drv_fb_rect(x + w - 16, y + 3, 13, 13, drv_rgb(172, 52, 62));
-    drv_fb_char(x + w - 13, y + 6, 'X', drv_rgb(255, 255, 255), drv_rgb(172, 52, 62));
-    drv_fb_box(x, y, w, h, drv_rgb(100, 165, 250));
+    wm_draw_titlebar(wid, active);
+}
+
+static void wm_draw_desktop_bg(int active_wid) {
+    drv_fb_clear(g_wm_col_bg);
+    int i;
+    for (i = 0; i < g_zcount; i++) {
+        int w = g_zorder[i];
+        if (w != active_wid && g_win_used[w]) {
+            wm_draw_chrome(w, 0);
+        }
+    }
+    wm_draw_topbar(active_wid);
 }
 
 static void wm_draw_grip(int wid) {
@@ -208,6 +251,7 @@ static int wm_filter_client_event(int wid, int ev) {
             if (nx + w > g_wm_w) nx = g_wm_w - w;
             if (ny + h > g_wm_h) ny = g_wm_h - h;
             g_win_x[wid] = nx; g_win_y[wid] = ny;
+            g_wm_dirty_bg = 1;
             return (8 << 24); /* WM_EV_REDRAW */
         }
         if (g_resize_win == wid) {
@@ -218,6 +262,7 @@ static int wm_filter_client_event(int wid, int ev) {
             if (x + nw > g_wm_w) nw = g_wm_w - x;
             if (y + nh > g_wm_h) nh = g_wm_h - y;
             g_win_w[wid] = nw; g_win_h[wid] = nh;
+            g_wm_dirty_bg = 1;
             return (8 << 24); /* WM_EV_REDRAW */
         }
         if (mx >= cx && mx < cx + cw && my >= cy && my < cy + ch) {
@@ -242,19 +287,41 @@ int wm_server_call(int op, int a1, int a2) {
         if (req_h < 120) req_h = 120;
         if (req_w > g_wm_w - 16) req_w = g_wm_w - 16;
         if (req_h > g_wm_h - g_wm_bar_h - 24) req_h = g_wm_h - g_wm_bar_h - 24;
+
+        /* Dim previous top window's titlebar while keeping its live pixels intact! */
+        if (g_zcount > 0) {
+            int prev = g_zorder[g_zcount - 1];
+            if (g_win_used[prev]) wm_draw_titlebar(prev, 0);
+        }
+
+        int cx = 24 + (g_wm_cascade & 3) * 38;
+        int cy = g_wm_bar_h + 14 + (g_wm_cascade & 3) * 26;
+        g_wm_cascade++;
+        if (cx + req_w > g_wm_w - 8) cx = g_wm_w - req_w - 8;
+        if (cy + req_h > g_wm_h - 8) cy = g_wm_h - req_h - 8;
+        if (cx < 4) cx = 4;
+        if (cy < g_wm_bar_h + 2) cy = g_wm_bar_h + 2;
+
         g_win_used[wid] = 1;
         g_win_w[wid] = req_w;
         g_win_h[wid] = req_h;
-        g_win_x[wid] = (g_wm_w - req_w) / 2;
-        g_win_y[wid] = g_wm_bar_h + ((g_wm_h - g_wm_bar_h - req_h) / 2);
+        g_win_x[wid] = cx;
+        g_win_y[wid] = cy;
         strncpy(&g_win_title[wid * 20], a1 ? (const char *)a1 : "App", 20);
+        wm_z_push(wid);
+        /* Only wipe backdrop when first window opens; keep existing windows visible! */
+        if (g_zcount == 1) g_wm_dirty_bg = 1;
+        else g_wm_dirty_bg = 0;
         g_drag_win = -1; g_resize_win = -1;
         return wid;
     }
     if (op == 1) { /* WM_OP_DESTROY */
         if (a1 >= 0 && a1 < WM_MAX_WINS) g_win_used[a1] = 0;
+        wm_z_remove(a1);
         g_drag_win = -1; g_resize_win = -1;
-        wm_draw_desktop_bg(-1);
+        g_wm_dirty_bg = 1;
+        int top = (g_zcount > 0) ? g_zorder[g_zcount - 1] : -1;
+        wm_draw_desktop_bg(top);
         drv_fb_present();
         return 0;
     }
@@ -281,8 +348,13 @@ int wm_server_call(int op, int a1, int a2) {
         return ((cw & 0xFFFF) << 16) | (ch & 0xFFFF);
     }
     if (op == 4) { /* WM_OP_BEGIN_DRAW */
-        wm_draw_desktop_bg(a1);
-        wm_draw_chrome(a1);
+        if (g_wm_dirty_bg) {
+            wm_draw_desktop_bg(a1);
+            g_wm_dirty_bg = 0;
+        } else {
+            wm_draw_topbar(a1);
+        }
+        wm_draw_chrome(a1, 1);
         return 0;
     }
     if (op == 5) { /* WM_OP_END_DRAW */
