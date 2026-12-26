@@ -1930,6 +1930,12 @@ static void emit_mexe_sys(int sys_num, const expr_t *e, const char *dst) {
 static void gen_call(const expr_t *e, const char *dst) {
     const char *name = e->name;
     if (mexe_mode) {
+        if (strcmp(name, "read") == 0)       { emit_mexe_sys(2, e, dst); return; }
+        if (strcmp(name, "write") == 0)      { emit_mexe_sys(3, e, dst); return; }
+        if (strcmp(name, "open") == 0)       { emit_mexe_sys(4, e, dst); return; }
+        if (strcmp(name, "close") == 0)      { emit_mexe_sys(5, e, dst); return; }
+        if (strcmp(name, "unlink") == 0)     { emit_mexe_sys(6, e, dst); return; }
+        if (strcmp(name, "mkdir") == 0)      { emit_mexe_sys(7, e, dst); return; }
         if (strcmp(name, "putc") == 0)       { emit_mexe_sys(13, e, dst); return; }
         if (strcmp(name, "putint") == 0)     { emit_mexe_sys(11, e, dst); return; }
         if (strcmp(name, "puts") == 0)       { emit_mexe_sys(12, e, dst); return; }

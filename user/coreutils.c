@@ -65,10 +65,16 @@ int cmd_preempt(void) {
 
 int cmd_cat(const char *path) {
     int ino = mfs_resolve(g_cwd, path);
-    if (ino < 0 || g_inodes[ino].slot < 0) return 1;
-    int *data = mfs_slot_ptr(g_inodes[ino].slot);
-    int i;
-    for (i = 0; i < g_inodes[ino].size; i++) k_putc(data[i]);
+    if (ino < 0 || g_inodes[ino].type == FT_DIR) return 1;
+    int off = 0, sz = g_inodes[ino].size;
+    char buf[64];
+    while (off < sz) {
+        int got = mfs_read_bytes(ino, off, buf, 64);
+        if (got <= 0) break;
+        int i;
+        for (i = 0; i < got; i++) k_putc(buf[i]);
+        off += got;
+    }
     return 0;
 }
 
@@ -107,12 +113,12 @@ int cmd_ps(void) {
 }
 
 int cmd_df(void) {
-    int inos = 0, slots = 0, i;
+    int inos = 0, i;
     for (i = 0; i < MFS_MAX_INODES; i++) if (g_inodes[i].used) inos++;
-    for (i = 0; i < MFS_MAX_SLOTS; i++)  if (g_slot_used[i]) slots++;
-    k_puts("MFS2 (SHRAM banks 2..7): inodes="); k_putint(inos); k_putc('/'); k_putint(MFS_MAX_INODES);
-    k_puts(" slots="); k_putint(slots); k_putc('/'); k_putint(MFS_MAX_SLOTS);
-    k_puts(" lba="); k_putint(g_boot_mfs_lba); k_putc('\n');
+    k_puts(g_mfs_disk_mode ? "MFS3 (Block Disk + 96b LRU cache): " : "MFS3 (96b SHRAM ramdisk): ");
+    k_puts("inodes="); k_putint(inos); k_putc('/'); k_putint(MFS_MAX_INODES);
+    k_puts(" blocks="); k_putint(g_mfs_used_blks); k_putc('/'); k_putint(g_mfs_total_blks);
+    k_puts(" ("); k_putint(g_mfs_total_blks * 256 / 1024); k_puts("Kw)\n");
     return 0;
 }
 

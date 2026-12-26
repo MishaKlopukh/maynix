@@ -28,9 +28,9 @@
 #include "../drivers/fb.h"
 #include "../drivers/math_hw.h"
 
-#define WM_MAX_WINS   12
-#define WM_MAX_TERMS  3
-#define WM_MAX_EDITS  3
+#define WM_MAX_WINS   10
+#define WM_MAX_TERMS  2
+#define WM_MAX_EDITS  2
 #define WM_MAX_FILES  2
 #define WM_MAX_CALCS  2
 

@@ -7,7 +7,7 @@
 #include "../drivers/math_hw.h"
 #include "../toolchain/cc_api.h"
 
-int g_exec_buf[MFS_DATA_CAP];
+int g_exec_buf[1024];
 
 #define MAX_FDS 16
 static int g_fd_used[MAX_FDS];
@@ -25,8 +25,8 @@ static int ksys_open(const char *path, int flags) {
         ino = mfs_create(g_cwd, path, FT_FILE);
     }
     if (ino < 0 || g_inodes[ino].type == FT_DIR) return -1;
-    if ((flags & O_TRUNC) && g_inodes[ino].slot >= 0) {
-        g_inodes[ino].size = 0;
+    if ((flags & O_TRUNC) && g_inodes[ino].entry_fn == 0) {
+        mfs_truncate(ino);
     }
     int fd;
     for (fd = 3; fd < MAX_FDS; fd++) {
@@ -53,16 +53,10 @@ static int ksys_read_fd(int fd, char *buf, int len) {
     }
     if (fd < 3 || fd >= MAX_FDS || !g_fd_used[fd]) return -1;
     int ino = g_fd_ino[fd];
-    if (g_inodes[ino].type == FT_DEV || g_inodes[ino].slot < 0) return 0;
-    int *data = mfs_slot_ptr(g_inodes[ino].slot);
-    int pos = g_fd_pos[fd];
-    int sz  = g_inodes[ino].size;
-    int i = 0;
-    while (i < len && pos < sz) {
-        buf[i++] = data[pos++];
-    }
-    g_fd_pos[fd] = pos;
-    return i;
+    if (g_inodes[ino].type == FT_DEV || g_inodes[ino].entry_fn != 0) return 0;
+    int got = mfs_read_bytes(ino, g_fd_pos[fd], buf, len);
+    if (got > 0) g_fd_pos[fd] += got;
+    return got;
 }
 
 static int ksys_write_fd(int fd, const char *buf, int len) {
@@ -74,16 +68,10 @@ static int ksys_write_fd(int fd, const char *buf, int len) {
     if (fd < 3 || fd >= MAX_FDS || !g_fd_used[fd]) return -1;
     int ino = g_fd_ino[fd];
     if (g_inodes[ino].type == FT_DEV) return len;
-    if (g_inodes[ino].slot < 0) return -1;
-    int *data = mfs_slot_ptr(g_inodes[ino].slot);
-    int pos = g_fd_pos[fd];
-    int i = 0;
-    while (i < len && pos < MFS_DATA_CAP) {
-        data[pos++] = buf[i++];
-    }
-    g_fd_pos[fd] = pos;
-    if (pos > g_inodes[ino].size) g_inodes[ino].size = pos;
-    return i;
+    if (g_inodes[ino].entry_fn != 0) return -1;
+    int put = mfs_write_bytes(ino, g_fd_pos[fd], buf, len);
+    if (put > 0) g_fd_pos[fd] += put;
+    return put;
 }
 
 static int ksys_stat(const char *path, mstat_t *st) {
@@ -113,14 +101,13 @@ static int ksys_readdir(const char *dir_path, int idx, char *name_out) {
 
 static int ksys_read_src_cstr(const char *path) {
     int ino = mfs_resolve(g_cwd, path);
-    if (ino < 0 || g_inodes[ino].type != FT_FILE || g_inodes[ino].slot < 0) return -1;
-    int *data = mfs_slot_ptr(g_inodes[ino].slot);
+    if (ino < 0 || g_inodes[ino].type != FT_FILE) return -1;
     int n = g_inodes[ino].size;
     if (n >= MFS_DATA_CAP) n = MFS_DATA_CAP - 1;
-    int i;
-    for (i = 0; i < n; i++) g_sys_src[i] = data[i];
-    g_sys_src[n] = 0;
-    return n;
+    int got = mfs_read_bytes(ino, 0, g_sys_src, n);
+    if (got < 0) return -1;
+    g_sys_src[got] = 0;
+    return got;
 }
 
 int ksys_dispatch(int num, int a0, int a1, int a2) {
@@ -216,43 +203,42 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
     g_cur_argv = argv;
 
     int rc = 0;
-    if (g_inodes[ino].slot == -2 && g_inodes[ino].entry_fn != 0) {
-        /* System /bin/* MEXT executable installed on MFS2 */
+    if (g_inodes[ino].entry_fn != 0) {
+        /* Resident MEXT system binary */
         rc = call_addr(g_inodes[ino].entry_fn);
         g_cur_argc = prev_argc;
         g_cur_argv = prev_argv;
         if (out_rc) *out_rc = rc;
         return 0;
     }
-    if (g_inodes[ino].slot < 0) {
-        g_cur_argc = prev_argc;
-        g_cur_argv = prev_argv;
-        return -1;
-    }
-    int *img = mfs_slot_ptr(g_inodes[ino].slot);
-    if (g_inodes[ino].size < MEXE_HDR_WORDS || img[0] != MEXE_MAGIC) {
+    int hdr[MEXE_HDR_WORDS];
+    if (g_inodes[ino].size < MEXE_HDR_WORDS || mfs_read_at(ino, 0, hdr, MEXE_HDR_WORDS) != MEXE_HDR_WORDS || hdr[0] != MEXE_MAGIC) {
         k_puts("exec: bad MEXE magic\n");
         g_cur_argc = prev_argc;
         g_cur_argv = prev_argv;
         return -1;
     }
     int want_arch = hw_is_64bit() ? 64 : 32;
-    if (img[1] != want_arch) {
+    if (hdr[1] != want_arch) {
         k_puts("exec: wrong architecture\n");
         g_cur_argc = prev_argc;
         g_cur_argv = prev_argv;
         return -1;
     }
-    int entry_off = img[2];
-    int nwords    = img[3];
+    int entry_off = hdr[2];
+    int nwords    = hdr[3];
     if (nwords <= 0 || nwords > MEXE_MAX_WORDS) {
         k_puts("exec: bad MEXE size\n");
         g_cur_argc = prev_argc;
         g_cur_argv = prev_argv;
         return -1;
     }
-    int i;
-    for (i = 0; i < nwords; i++) g_exec_buf[i] = img[MEXE_HDR_WORDS + i];
+    if (mfs_read_at(ino, MEXE_HDR_WORDS, g_exec_buf, nwords) != nwords) {
+        k_puts("exec: read error\n");
+        g_cur_argc = prev_argc;
+        g_cur_argv = prev_argv;
+        return -1;
+    }
     int entry_addr = (int)(g_exec_buf + entry_off);
     rc = call_addr(entry_addr);
     g_cur_argc = prev_argc;

@@ -102,12 +102,18 @@ static int tc_stage_c_source(const char *src) {
                 while (src[i] && src[i] != '\n') i++;
                 if (src[i] == '\n') i++;
                 int ino = mfs_resolve(g_cwd, path);
-                if (ino >= 0 && g_inodes[ino].type == FT_FILE && g_inodes[ino].slot >= 0) {
-                    int *idata = mfs_slot_ptr(g_inodes[ino].slot);
+                if (ino >= 0 && g_inodes[ino].type == FT_FILE) {
                     int isz = g_inodes[ino].size;
-                    int m;
-                    for (m = 0; m < isz && pos < TC_SRC_CAP - 1; m++) {
-                        poke(TC_SRC_BASE + pos++, idata[m]);
+                    int off = 0;
+                    char chunk[64];
+                    while (off < isz && pos < TC_SRC_CAP - 1) {
+                        int got = mfs_read_bytes(ino, off, chunk, 64);
+                        if (got <= 0) break;
+                        int m;
+                        for (m = 0; m < got && pos < TC_SRC_CAP - 1; m++) {
+                            poke(TC_SRC_BASE + pos++, chunk[m]);
+                        }
+                        off += got;
                     }
                     if (pos < TC_SRC_CAP - 1) poke(TC_SRC_BASE + pos++, '\n');
                 }
@@ -141,22 +147,27 @@ static int tc_run_as_to_mexe(int src_len, int opt_lvl, int out_ino) {
     poke(TC_IPC_BASE + 7, org); /* strip leading .org zeros */
     poke(TC_IPC_BASE + 0, TC_IPC_MAGIC_AS);
 
-    while (peek(TC_IPC_BASE + 1) == -1) {}
+    while (peek(TC_IPC_BASE + 1) == -1) { int s; for (s = 0; s < 32; s++) {} }
     if (peek(TC_IPC_BASE + 1) != 0) { g_tc_loaded_tool = 0; return -1; }
 
     int nwords = peek(TC_IPC_BASE + 4);
     if (nwords <= 0 || nwords > MEXE_MAX_WORDS) return -1;
 
-    int slot = g_inodes[out_ino].slot;
-    if (slot < 0) return -1;
-    int *dst = mfs_slot_ptr(slot);
-    dst[0] = MEXE_MAGIC;
-    dst[1] = bits;
-    dst[2] = 0; /* entry_off = 0 (_mexe_entry / start of .org) */
-    dst[3] = nwords;
-    int i;
-    for (i = 0; i < nwords; i++) dst[MEXE_HDR_WORDS + i] = peek(TC_OUT_BASE + i);
-    g_inodes[out_ino].size = MEXE_HDR_WORDS + nwords;
+    int hdr[4];
+    hdr[0] = MEXE_MAGIC;
+    hdr[1] = bits;
+    hdr[2] = 0;
+    hdr[3] = nwords;
+    mfs_truncate(out_ino);
+    mfs_write_at(out_ino, 0, hdr, 4);
+    int off = 0, buf[64];
+    while (off < nwords) {
+        int chunk = (nwords - off < 64) ? (nwords - off) : 64;
+        int i;
+        for (i = 0; i < chunk; i++) buf[i] = peek(TC_OUT_BASE + off + i);
+        mfs_write_at(out_ino, 4 + off, buf, chunk);
+        off += chunk;
+    }
     return nwords;
 }
 
@@ -176,7 +187,7 @@ int maynix_cc_compile_obj(const char *src_text, int out_ino, int opt_lvl) {
     poke(TC_IPC_BASE + 7, org); /* --org g_exec_buf */
     poke(TC_IPC_BASE + 0, TC_IPC_MAGIC_CC);
 
-    while (peek(TC_IPC_BASE + 1) == -1) {}
+    while (peek(TC_IPC_BASE + 1) == -1) { int s; for (s = 0; s < 32; s++) {} }
     if (peek(TC_IPC_BASE + 1) != 0) { g_tc_loaded_tool = 0; return -1; }
 
     int mlen = peek(TC_IPC_BASE + 4);
@@ -211,16 +222,19 @@ static int tc_run_as_to_mobj(int src_len, int opt_lvl, int out_ino) {
     poke(TC_IPC_BASE + 6, 1); /* MOBJ v2 relocatable object */
     poke(TC_IPC_BASE + 7, 0);
     poke(TC_IPC_BASE + 0, TC_IPC_MAGIC_AS);
-    while (peek(TC_IPC_BASE + 1) == -1) {}
+    while (peek(TC_IPC_BASE + 1) == -1) { int s; for (s = 0; s < 32; s++) {} }
     if (peek(TC_IPC_BASE + 1) != 0) { g_tc_loaded_tool = 0; return -1; }
     int nwords = peek(TC_IPC_BASE + 4);
-    if (nwords <= 0 || nwords > MFS_DATA_CAP) return -1;
-    int slot = g_inodes[out_ino].slot;
-    if (slot < 0) return -1;
-    int *dst = mfs_slot_ptr(slot);
-    int i;
-    for (i = 0; i < nwords; i++) dst[i] = peek(TC_OUT_BASE + i);
-    g_inodes[out_ino].size = nwords;
+    if (nwords <= 0 || nwords > MEXE_MAX_WORDS) return -1;
+    mfs_truncate(out_ino);
+    int off = 0, buf[64];
+    while (off < nwords) {
+        int chunk = (nwords - off < 64) ? (nwords - off) : 64;
+        int i;
+        for (i = 0; i < chunk; i++) buf[i] = peek(TC_OUT_BASE + off + i);
+        mfs_write_at(out_ino, off, buf, chunk);
+        off += chunk;
+    }
     return nwords;
 }
 
@@ -236,7 +250,7 @@ int maynix_cc_compile_mobj(const char *src_text, int out_ino, int opt_lvl) {
     poke(TC_IPC_BASE + 6, 1); /* --mexe syscalls */
     poke(TC_IPC_BASE + 7, 0);
     poke(TC_IPC_BASE + 0, TC_IPC_MAGIC_CC);
-    while (peek(TC_IPC_BASE + 1) == -1) {}
+    while (peek(TC_IPC_BASE + 1) == -1) { int s; for (s = 0; s < 32; s++) {} }
     if (peek(TC_IPC_BASE + 1) != 0) { g_tc_loaded_tool = 0; return -1; }
     int mlen = peek(TC_IPC_BASE + 4);
     if (mlen <= 0 || mlen >= TC_SRC_CAP) return -1;
@@ -261,11 +275,16 @@ int maynix_ld_link_mexe(int *in_inos, int n_in, int out_ino) {
     int pos = 0, f;
     for (f = 0; f < n_in; f++) {
         int ino = in_inos[f];
-        if (ino < 0 || !g_inodes[ino].used || g_inodes[ino].slot < 0) return -1;
+        if (ino < 0 || !g_inodes[ino].used) return -1;
         int sz = g_inodes[ino].size;
-        int *data = mfs_slot_ptr(g_inodes[ino].slot);
-        int i;
-        for (i = 0; i < sz && pos < TC_SRC_CAP; i++) poke(TC_SRC_BASE + pos++, data[i]);
+        int off = 0, buf[64];
+        while (off < sz && pos < TC_SRC_CAP) {
+            int got = mfs_read_at(ino, off, buf, 64);
+            if (got <= 0) break;
+            int i;
+            for (i = 0; i < got && pos < TC_SRC_CAP; i++) poke(TC_SRC_BASE + pos++, buf[i]);
+            off += got;
+        }
     }
     tc_ensure_core(3, g_boot_ld_lba, g_boot_ld_secs);
     int bits = hw_is_64bit() ? 64 : 32;
@@ -276,15 +295,18 @@ int maynix_ld_link_mexe(int *in_inos, int n_in, int out_ino) {
     poke(TC_IPC_BASE + 5, 1); /* MEXE output */
     poke(TC_IPC_BASE + 6, (int)g_exec_buf);
     poke(TC_IPC_BASE + 0, TC_IPC_MAGIC_LD);
-    while (peek(TC_IPC_BASE + 1) == -1) {}
+    while (peek(TC_IPC_BASE + 1) == -1) { int s; for (s = 0; s < 32; s++) {} }
     if (peek(TC_IPC_BASE + 1) != 0) { g_tc_loaded_tool = 0; return -1; }
     int nwords = peek(TC_IPC_BASE + 4);
-    if (nwords <= MEXE_HDR_WORDS || nwords > MFS_DATA_CAP) return -1;
-    int slot = g_inodes[out_ino].slot;
-    if (slot < 0) return -1;
-    int *dst = mfs_slot_ptr(slot);
-    int i;
-    for (i = 0; i < nwords; i++) dst[i] = peek(TC_OUT_BASE + i);
-    g_inodes[out_ino].size = nwords;
+    if (nwords <= MEXE_HDR_WORDS || nwords > MEXE_MAX_WORDS + MEXE_HDR_WORDS) return -1;
+    mfs_truncate(out_ino);
+    int off = 0, buf[64];
+    while (off < nwords) {
+        int chunk = (nwords - off < 64) ? (nwords - off) : 64;
+        int i;
+        for (i = 0; i < chunk; i++) buf[i] = peek(TC_OUT_BASE + off + i);
+        mfs_write_at(out_ino, off, buf, chunk);
+        off += chunk;
+    }
     return nwords - MEXE_HDR_WORDS;
 }

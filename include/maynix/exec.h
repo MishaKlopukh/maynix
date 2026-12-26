@@ -20,6 +20,6 @@
 #define MEXE_MAGIC      0x4D455845
 #define MEXT_MAGIC      0x4D455854
 #define MEXE_HDR_WORDS  4
-#define MEXE_MAX_WORDS  508
+#define MEXE_MAX_WORDS  1020
 
 #endif

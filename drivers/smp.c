@@ -141,7 +141,11 @@ void smp_ap_main(void) {
         }
         res_unlock();
 
-        if (claimed < 0) continue;
+        if (claimed < 0) {
+            int w;
+            for (w = 0; w < 64; w++) {}
+            continue;
+        }
 
         int base   = SMP_RQ_BASE + claimed * 16;
         int pid    = peek(base + 1);
@@ -161,19 +165,18 @@ void smp_ap_main(void) {
             g_ap_arg1 = arg1;
             rc = call_addr(target);
         } else if (kind == SMP_KIND_MEXE) {
-            int slot = arg0;
-            int sz   = arg1;
-            if (slot >= 0 && sz >= MEXE_HDR_WORDS) {
-                int *img = (int *)(MFS_WIN_BASE + slot * MFS_DATA_CAP);
+            int stage_addr = arg0;
+            int sz         = arg1;
+            if (stage_addr > 0 && sz >= MEXE_HDR_WORDS) {
                 int want_arch = hw_is_64bit() ? 64 : 32;
-                if (img[0] == MEXE_MAGIC && img[1] == want_arch) {
-                    int entry_off = img[2];
-                    int nwords    = img[3];
-                    if (nwords > 0 && nwords <= MEXE_MAX_WORDS) {
-                        int k;
-                        for (k = 0; k < nwords; k++) g_exec_buf[k] = img[MEXE_HDR_WORDS + k];
-                        rc = call_addr((int)(g_exec_buf + entry_off));
-                    }
+                int magic     = peek(stage_addr + 0);
+                int arch      = peek(stage_addr + 1);
+                int entry_off = peek(stage_addr + 2);
+                int nwords    = peek(stage_addr + 3);
+                if (magic == MEXE_MAGIC && arch == want_arch && nwords > 0 && nwords <= MEXE_MAX_WORDS) {
+                    int k;
+                    for (k = 0; k < nwords; k++) g_exec_buf[k] = peek(stage_addr + MEXE_HDR_WORDS + k);
+                    rc = call_addr((int)(g_exec_buf + entry_off));
                 }
             }
         }
@@ -236,8 +239,24 @@ int smp_spawn_fn(int fn_entry, int arg0, int arg1, const char *name) {
     return smp_enqueue(SMP_KIND_FN, fn_entry, arg0, arg1, name);
 }
 
-int smp_spawn_mexe(int mfs_slot, int mfs_size, const char *name) {
-    return smp_enqueue(SMP_KIND_MEXE, 0, mfs_slot, mfs_size, name);
+static int g_smp_stage_next;
+
+int smp_spawn_mexe(int ino, int mfs_size, const char *name) {
+    if (ino <= 0 || mfs_size < MEXE_HDR_WORDS || mfs_size > 512) return -1;
+    /* Stage MEXE image in SHRAM Bank 0 [0x10400..0x10FFF] (6 * 512w slots) so APs run lock-free */
+    int sidx = g_smp_stage_next & 3;
+    g_smp_stage_next++;
+    int stage_addr = SHRAM_BASE + 0x0400 + sidx * 512;
+    int off = 0, buf[64];
+    vmm_map_win(SHRAM_WIN, TILE_SHRAM, 0);
+    while (off < mfs_size) {
+        int got = mfs_read_at(ino, off, buf, 64);
+        if (got <= 0) break;
+        int i;
+        for (i = 0; i < got; i++) poke(stage_addr + off + i, buf[i]);
+        off += got;
+    }
+    return smp_enqueue(SMP_KIND_MEXE, 0, stage_addr, mfs_size, name);
 }
 
 int smp_wait_slot(int slot, int *out_rc, int *out_cid) {

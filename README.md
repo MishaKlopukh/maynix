@@ -8,6 +8,11 @@ It runs identically on **MAYN64** and **MAYN32** C emulators, **4-core Verilator
 - **True Self-Hosting Optimizing Toolchain (`toolchain/maynix_cc.c`, `toolchain/maynix_as.c`, `tools/maynix_ld.c`)**:
   - The **exact same** optimizing C compiler (`-O0`/`-O1`/`-O2`, `-c`, `--mexe`, structs, pointers, `sizeof`, variadics, `static`/`extern`), 2-pass optimizing macro assembler (`-O`, `-c` MOBJ v2, relaxation, peephole, IP-rel SWI), and multi-object linker (`maynix_ld`) run **both on host AND natively on MAYN64 / MAYN32** (`cc_native`, `as_native`, `ld_native` packed on disk and dispatched on-chip via `/bin/cc`, `/bin/as`, `/bin/ld`).
   - Supports full separate compilation & linking on-chip (`cc -c a.c -o a.mo` → `ld a.mo -o prog`).
+- **MFS3 Block-Allocated Disk Filesystem & SHRAM LRU Cache (`kernel/fs.h`, `kernel/fs.c`)**:
+  - Real block-allocated on-disk filesystem on Block Disk (`Tile 0x400`, 1,280 blocks = 320 Kw): Superblock (`MFS3`), allocation bitmap, 96-inode table (6 direct + 1 indirect block pointer → up to **67,072 words/file**), and 256-word data blocks.
+  - Backed by a **96-block (24 Kw) write-back LRU block cache** in SHRAM Banks 2–7 (`0x50000`), with automatic cold-boot auto-mount and transparent RAM-disk fallback on diskless Verilator RTL.
+- **True Single-Image SMP (`drivers/smp.c`, `kernel/proc.c`)**:
+  - Core 0 (BSP) copies its live kernel into Cores `1..N-1` via `Tile 0x380+cid` (`smp_boot_aps`); AP cores run `smp_ap_main()` pulling `READY` tasks and standalone MEXE binaries from a spinlock-protected SHRAM run queue (`&` / `wait` in `sh`, live multi-core `ps` and `cores`).
 - **2-Stage Disk Bootloader (`boot/stage1.masm`, `boot/stage2.c`, `tools/mkdisk.c`)**:
   - Stage-1 ROM reads `MXBT` Sector 0 and loads Stage-2 at `0xF000`; Stage-2 probes arch/SMP/tiles, populates `MXBI` in `SHRAM[0..13]` (including disk LBAs for `cc_native`, `as_native`, `ld_native`), loads the linked kernel into `0x0040..`, and boots it.
 - **Userspace `libc`, POSIX-like Syscall ABI & Real `/bin/*` Executables (`include/libc/`, `libc/syscalls.c`, `user/bins.c`, `user/vi.c`, `user/sh.c`)**:

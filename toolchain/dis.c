@@ -23,12 +23,13 @@ static void dis_puthex(int v) {
 
 int cmd_dis(const char *path) {
     int ino = mfs_resolve(g_cwd, path);
-    if (ino <= 0 || g_inodes[ino].type != FT_BIN || g_inodes[ino].slot < 0) {
+    if (ino <= 0 || g_inodes[ino].type != FT_BIN || g_inodes[ino].entry_fn != 0) {
         k_puts("dis: not a MEXE binary\n");
         return 1;
     }
-    int *img = mfs_slot_ptr(g_inodes[ino].slot);
-    if (img[0] != MEXE_MAGIC) { k_puts("dis: bad magic\n"); return 1; }
+    int img[28];
+    int rd = mfs_read_at(ino, 0, img, 28);
+    if (rd < MEXE_HDR_WORDS || img[0] != MEXE_MAGIC) { k_puts("dis: bad magic\n"); return 1; }
     int arch = img[1];
     int entry = img[2];
     int nwords = img[3];

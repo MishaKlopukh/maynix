@@ -13,10 +13,12 @@
 
 #define SECTOR_WORDS   256
 #define MXBT_MAGIC     0x4D584254ULL
+#define MFS3_MAGIC     0x4D465333ULL
 #define STAGE2_ORG     0xF000
 #define MFS_LBA_START  256
-#define TC_LBA_START   512
-#define TOTAL_SECTORS  1024
+#define MFS_NUM_BLKS   1280
+#define TC_LBA_START   1536
+#define TOTAL_SECTORS  2048
 
 static uint64_t read_be_word(FILE *f, int is64) {
     uint8_t b[8] = {0};

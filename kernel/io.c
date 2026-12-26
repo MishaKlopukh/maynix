@@ -31,14 +31,9 @@ void k_putc(int ch) {
             g_pipe_b[g_pipe_b_len] = 0;
         }
     } else if (g_out_mode == IO_FILE) {
-        if (g_out_ino > 0 && g_inodes[g_out_ino].slot >= 0) {
-            int sz = g_inodes[g_out_ino].size;
-            if (sz < MFS_DATA_CAP - 1) {
-                int *buf = mfs_slot_ptr(g_inodes[g_out_ino].slot);
-                buf[sz] = ch;
-                buf[sz + 1] = 0;
-                g_inodes[g_out_ino].size = sz + 1;
-            }
+        if (g_out_ino > 0) {
+            char c = ch;
+            mfs_write_bytes(g_out_ino, g_inodes[g_out_ino].size, &c, 1);
         }
     }
 }
@@ -50,10 +45,11 @@ int k_getc_in(void) {
         return -1;
     }
     if (g_in_mode == IO_FILE) {
-        if (g_in_ino > 0 && g_inodes[g_in_ino].slot >= 0) {
-            if (g_in_pos < g_inodes[g_in_ino].size) {
-                int *buf = mfs_slot_ptr(g_inodes[g_in_ino].slot);
-                return buf[g_in_pos++];
+        if (g_in_ino > 0 && g_in_pos < g_inodes[g_in_ino].size) {
+            char c = 0;
+            if (mfs_read_bytes(g_in_ino, g_in_pos, &c, 1) == 1) {
+                g_in_pos++;
+                return c;
             }
         }
         return -1;

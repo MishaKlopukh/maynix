@@ -13,8 +13,8 @@
 #include "../include/libc/string.h"
 #include "../include/libc/ctype.h"
 
-#define VI_MAX_LINES 32
-#define VI_LINE_CAP  64
+#define VI_MAX_LINES 24
+#define VI_LINE_CAP  48
 
 static char g_vi_lines[VI_MAX_LINES * VI_LINE_CAP];
 static int  g_vi_nlines;

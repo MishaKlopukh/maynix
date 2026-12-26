@@ -139,8 +139,8 @@ static int sh_exec_single(int argc) {
         ino = mfs_resolve(0, binpath);
     }
     if (ino > 0 && g_inodes[ino].type == FT_BIN) {
-        if (bg && g_inodes[ino].slot >= 0) {
-            int slot = smp_spawn_mexe(g_inodes[ino].slot, g_inodes[ino].size, cmd);
+        if (bg && g_inodes[ino].entry_fn == 0) {
+            int slot = smp_spawn_mexe(ino, g_inodes[ino].size, cmd);
             if (slot >= 0) {
                 k_puts("[smp bg pid="); k_putint(peek(SMP_RQ_BASE + slot * 16 + 1)); k_puts("]\n");
                 return 0;
