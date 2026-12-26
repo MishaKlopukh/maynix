@@ -662,6 +662,9 @@ void mfs_init_root(void) {
     mfs_write_text(0, "/etc/defs.h", "#define BASE 10\n");
     int wmc = mfs_write_text(0, "/etc/wm.conf", "width=640\nheight=480\ntaskbar=22\n");
     mfs_append_text(wmc, "bg=0x101828\nbar=0x1b2a44\naccent=0x3874cb\n");
+    int mdec = mfs_write_text(0, "/etc/mde.conf", "title=MAYNIX\nautodiscover=1\n");
+    mfs_append_text(mdec, "panel=TERM:/bin/term\npanel=EDIT:/bin/edit /etc/mde.conf\n");
+    mfs_append_text(mdec, "panel=FILE:/bin/files /\npanel=CALC:/bin/calc\npanel=SYS:/bin/sysmon\n");
 
     mfs_write_text(0, "/src/hello.c", "int main(){puts(\"Hello from MAYNIX!\\n\");return 0;}\n");
     int f_ino = mfs_write_text(0, "/src/fib.c", "int fib(int n){if(n<2)return n;return fib(n-1)+fib(n-2);}\n");

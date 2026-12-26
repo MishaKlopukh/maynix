@@ -4,35 +4,65 @@
 #include "../maynix/syscall.h"
 #include "../maynix/hwinfo.h"
 
-int   u_syscall(int num, int a0, int a1, int a2);
-int   u_open(const char *path, int flags);
-int   u_close(int fd);
-int   u_read(int fd, char *buf, int len);
-int   u_write(int fd, const char *buf, int len);
-int   u_lseek(int fd, int off, int whence);
-int   u_dup(int oldfd);
-int   u_dup2(int oldfd, int newfd);
-int   u_pipe(int *fds);
-int   u_unlink(const char *path);
-int   u_mkdir(const char *path);
-int   u_chdir(const char *path);
-int   u_rename(const char *oldp, const char *newp);
-int   u_stat(const char *path, mstat_t *st);
-int   u_readdir(const char *dir, int idx, char *name_out, mstat_t *st_out);
-int   u_getcwd(char *buf, int cap);
-int   u_getpid(void);
+/* Standard POSIX system call wrappers */
+int   syscall(int num, int a0, int a1, int a2);
+int   open(const char *path, int flags);
+int   close(int fd);
+int   read(int fd, char *buf, int len);
+int   write(int fd, const char *buf, int len);
+int   lseek(int fd, int off, int whence);
+int   dup(int oldfd);
+int   dup2(int oldfd, int newfd);
+int   pipe(int *fds);
+int   unlink(const char *path);
+int   mkdir(const char *path);
+int   chdir(const char *path);
+int   rename(const char *oldp, const char *newp);
+int   stat(const char *path, mstat_t *st);
+int   readdir_at(const char *dir, int idx, char *name_out, mstat_t *st_out);
+int   getcwd(char *buf, int cap);
+int   getpid(void);
+int   usleep(int cycles);
+int   sync(void);
+
+/* MAYN hardware provisioning & query extensions */
+int   hwinfo(hwinfo_t *info);
+int   bank_alloc(void);
+int   bank_free(int b);
+int   bank_map(int slot, int b);
+int   res_req(int kind);
+void  res_rel(int kind, int unit_idx);
 int   u_ticks(void);
-void  u_sleep_cyc(int cycles);
-int   u_sync(void);
-int   u_bank_alloc(void);
-int   u_bank_free(int b);
-int   u_bank_map(int slot, int b);
 int   u_sdiv(int a, int b);
 int   u_smod(int a, int b);
-int   u_hwinfo(hwinfo_t *info);
-int   u_res_req(int kind);
-void  u_res_rel(int kind, int unit_idx);
 int   u_argc(void);
 char *u_argv(int i);
+
+/* Legacy aliases */
+#define u_syscall    syscall
+#define u_open       open
+#define u_close      close
+#define u_read       read
+#define u_write      write
+#define u_lseek      lseek
+#define u_dup        dup
+#define u_dup2       dup2
+#define u_pipe       pipe
+#define u_unlink     unlink
+#define u_mkdir      mkdir
+#define u_chdir      chdir
+#define u_rename     rename
+#define u_stat       stat
+#define u_readdir    readdir_at
+#define u_getcwd     getcwd
+#define u_getpid     getpid
+#define u_sleep_cyc  usleep
+#define u_sync       sync
+#define u_hwinfo     hwinfo
+#define u_bank_alloc bank_alloc
+#define u_bank_free  bank_free
+#define u_bank_map   bank_map
+#define u_res_req    res_req
+#define u_res_rel    res_rel
 
 #endif

@@ -50,7 +50,7 @@ static void tc_ensure_core(int tool_id, int lba, int secs) {
         poke(BLK_LBA, lba + sec);
         poke(BLK_CMD, 1);
         for (w = 0; w < 256; w++) {
-            if (dst < 0x8600) {
+            if (dst < 0x9000) {
                 poke(SCRATCH_BASE + CCTRL_LOAD_DATA, peek(BLK_BUF + w));
             }
             dst++;

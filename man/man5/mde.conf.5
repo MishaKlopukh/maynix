@@ -1,0 +1,37 @@
+MDE.CONF(5)               MAYNIX File Formats               MDE.CONF(5)
+
+NAME
+    mde.conf - MAYNIX Desktop Environment configuration file
+
+DESCRIPTION
+    /etc/mde.conf configures the title, top panel launchers, APPS dropdown
+    entries, and automatic /bin discovery behavior of mde(1). Lines
+    starting with '#' are comments.
+
+KEYS
+    title=STRING
+        Brand label drawn on the left side of the top panel (default: MDE).
+
+    autodiscover=0|1
+        When set to 1 (default), mde(1) scans /bin and appends any
+        executables not already listed in panel= or menu= entries into the
+        APPS dropdown menu.
+
+    panel=LABEL:COMMAND
+        Adds a quick-launch button with LABEL to the top panel that runs
+        COMMAND when clicked (up to 8 panel buttons).
+
+    menu=LABEL:COMMAND
+        Adds an entry with LABEL to the APPS dropdown menu that runs
+        COMMAND when clicked (up to 16 menu entries including discovered
+        apps).
+
+EXAMPLE
+    title=MAYNIX
+    autodiscover=1
+    panel=TERM:/bin/term
+    panel=EDIT:/bin/edit /etc/mde.conf
+    menu=Spider 4-S:/bin/spider
+
+SEE ALSO
+    mde(1), wm(1), wm.conf(5)

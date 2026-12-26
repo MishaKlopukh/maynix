@@ -1,31 +1,26 @@
-WM(1)                      MAYNIX General Commands                      WM(1)
+WM(1)                      MAYNIX User Commands                      WM(1)
 
 NAME
-    wm, gui - MAYNIX configurable multi-instance graphical Window Manager
+    wm - MAYNIX pure graphical Window Manager server
 
 SYNOPSIS
     wm [-i]
 
 DESCRIPTION
-    wm launches the 24-bit graphical desktop on Display Tile 0x800 (default
-    640x480, configurable up to 1280x720 via /etc/wm.conf). Without -i, wm
-    renders one desktop frame and exits; with -i, it runs interactively with
-    PS/2 mouse and keyboard input.
+    wm manages the MAYNIX framebuffer display (default 640x480, configurable
+    via /etc/wm.conf) and serves window creation, chrome, titlebar dragging,
+    corner resizing, and event routing for standalone <libc/wm.h> clients
+    over SYS_WM (syscall #39).
 
-TASKBAR LAUNCHERS
-    +TRM    Open an interactive Terminal Emulator window.
-    +EDT    Open a Graphical Text Editor window (Save / Ctrl+S).
-    +FLS    Open a File Browser window (click files to edit, bins to run).
-    +CLC    Open a Hardware-Divider Calculator window.
-    +SYS    Open a System Monitor (SMP cores, SHRAM 16x4Kw banks, tiles).
-    GMS     Games dropdown: Flappy Bird, Snake, Minesweeper, Solitaire, Spider.
-    QUIT    Exit Window Manager and return to sh.
+    wm contains no hardcoded applications or launchers. Desktop panels and
+    application menus are provided by the separate, config-driven MAYNIX
+    Desktop Environment mde(1) configured via /etc/mde.conf.
 
-WINDOW CONTROLS
-    - Drag titlebar to move window; click anywhere to bring to front.
-    - Drag bottom-right corner grip to resize window dynamically.
-    - Click [X] in top-right of titlebar to close window.
-    - Press ESC to exit wm.
+OPTIONS
+    -i  Initialize the WM server and launch /bin/mde interactively.
+
+FILES
+    /etc/wm.conf
 
 SEE ALSO
-    wm.conf(5), flappy(6), snake(6), mines(6), solitaire(6), spider(6), gfx(2)
+    mde(1), mde.conf(5), wm.conf(5), wm(3), gfx(2)

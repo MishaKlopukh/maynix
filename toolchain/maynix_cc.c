@@ -1936,10 +1936,11 @@ static void gen_call(const expr_t *e, const char *dst) {
         if (strcmp(name, "close") == 0)      { emit_mexe_sys(5, e, dst); return; }
         if (strcmp(name, "unlink") == 0)     { emit_mexe_sys(6, e, dst); return; }
         if (strcmp(name, "mkdir") == 0)      { emit_mexe_sys(7, e, dst); return; }
-        if (strcmp(name, "putc") == 0)       { emit_mexe_sys(13, e, dst); return; }
+        if (strcmp(name, "chdir") == 0)      { emit_mexe_sys(8, e, dst); return; }
+        if (strcmp(name, "putchar") == 0 || strcmp(name, "putc") == 0) { emit_mexe_sys(13, e, dst); return; }
         if (strcmp(name, "putint") == 0)     { emit_mexe_sys(11, e, dst); return; }
         if (strcmp(name, "puts") == 0)       { emit_mexe_sys(12, e, dst); return; }
-        if (strcmp(name, "getc") == 0)       { emit_mexe_sys(14, e, dst); return; }
+        if (strcmp(name, "getchar") == 0 || strcmp(name, "getc") == 0) { emit_mexe_sys(14, e, dst); return; }
         if (strcmp(name, "getpid") == 0)     { emit_mexe_sys(9, e, dst); return; }
         if (strcmp(name, "ticks") == 0)      { emit_mexe_sys(10, e, dst); return; }
         if (strcmp(name, "sync") == 0)       { emit_mexe_sys(15, e, dst); return; }
@@ -1948,11 +1949,13 @@ static void gen_call(const expr_t *e, const char *dst) {
         if (strcmp(name, "bank_map") == 0)   { emit_mexe_sys(18, e, dst); return; }
         if (strcmp(name, "sdiv") == 0)       { emit_mexe_sys(19, e, dst); return; }
         if (strcmp(name, "smod") == 0)       { emit_mexe_sys(20, e, dst); return; }
-        if (strcmp(name, "sys_stat") == 0)   { emit_mexe_sys(21, e, dst); return; }
-        if (strcmp(name, "sys_readdir") == 0){ emit_mexe_sys(22, e, dst); return; }
+        if (strcmp(name, "stat") == 0 || strcmp(name, "sys_stat") == 0) { emit_mexe_sys(21, e, dst); return; }
+        if (strcmp(name, "readdir_at") == 0 || strcmp(name, "sys_readdir") == 0) { emit_mexe_sys(22, e, dst); return; }
+        if (strcmp(name, "getcwd") == 0)     { emit_mexe_sys(23, e, dst); return; }
         if (strcmp(name, "sys_argc") == 0)   { emit_mexe_sys(24, e, dst); return; }
         if (strcmp(name, "sys_argv") == 0)   { emit_mexe_sys(25, e, dst); return; }
         if (strcmp(name, "hwinfo") == 0)     { emit_mexe_sys(29, e, dst); return; }
+        if (strcmp(name, "rename") == 0)     { emit_mexe_sys(30, e, dst); return; }
         if (strcmp(name, "gfx_sys") == 0)    { emit_mexe_sys(32, e, dst); return; }
         if (strcmp(name, "lseek") == 0)      { emit_mexe_sys(33, e, dst); return; }
         if (strcmp(name, "res_req") == 0)    { emit_mexe_sys(34, e, dst); return; }
@@ -1961,7 +1964,7 @@ static void gen_call(const expr_t *e, const char *dst) {
         if (strcmp(name, "dup2") == 0)       { emit_mexe_sys(37, e, dst); return; }
         if (strcmp(name, "pipe") == 0)       { emit_mexe_sys(38, e, dst); return; }
         if (strcmp(name, "wm_sys") == 0)     { emit_mexe_sys(39, e, dst); return; }
-        if (strcmp(name, "sh_exec") == 0)    { emit_mexe_sys(40, e, dst); return; }
+        if (strcmp(name, "system") == 0 || strcmp(name, "sh_exec") == 0) { emit_mexe_sys(40, e, dst); return; }
     }
     if (strcmp(name, "putc") == 0) {
         char s[64];

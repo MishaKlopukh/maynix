@@ -1,14 +1,14 @@
 /* ============================================================================
  * MAYNIX Pure Graphical Window Manager Server (`user/wm.c`)
  *
- *   Zero embedded apps! Every GUI app — including `/bin/term` (Terminal),
- *   `/bin/edit`, `/bin/files`, `/bin/calc`, `/bin/sysmon`, and all 5 games —
- *   is a standalone on-disk MEX2 binary that talks to the WM via `<libc/wm.h>`
- *   (`SYS_WM = 39`):
- *     - Window creation/destruction (`wm_create`, `wm_destroy`)
- *     - Desktop & taskbar compositing + window chrome (`wm_begin_draw`, `wm_end_draw`)
- *     - Transparent titlebar dragging, corner resizing, [X] close, and
- *       client-relative event translation (`wm_wait_event`, `wm_poll_event`)
+ *   Zero hardcoded apps, zero hardcoded taskbar launchers!
+ *   - Configured solely by `/etc/wm.conf` (resolution + visual theme)
+ *   - Serves standalone `<libc/wm.h>` client windows via `SYS_WM = 39`:
+ *       * Window creation/destruction (`wm_create`, `wm_destroy`)
+ *       * Desktop backdrop + window chrome (`wm_begin_draw`, `wm_end_draw`)
+ *       * Titlebar dragging, corner resizing, [X] close, and client-relative
+ *         event routing (`wm_wait_event`, `wm_poll_event`)
+ *   - Interactive desktop shell & launcher lives in `/bin/mde` (`/etc/mde.conf`)
  * ============================================================================ */
 
 #include "wm.h"
@@ -32,8 +32,6 @@ static int  g_wm_bar_h;
 static int  g_wm_col_bg;
 static int  g_wm_col_bar;
 static int  g_wm_col_acc;
-static int  g_games_menu;
-static int  g_wm_cascade;
 
 /* Window Table (managed solely by the WM server) */
 static int  g_win_used[WM_MAX_WINS];
@@ -52,7 +50,6 @@ static int  g_resize_ow;
 static int  g_resize_oh;
 
 void wm_term_putc(int ch) {
-    /* Fallback if /dev/tty is written when no standalone term is active */
     putc(ch);
 }
 
@@ -73,12 +70,12 @@ static void wm_load_config(void) {
         while (i < n && tmp[i] != '\n' && k < 47) ln[k++] = tmp[i++];
         if (i < n && tmp[i] == '\n') i++;
         ln[k] = 0;
-        if (k_strncmp(ln, "width=", 6) == 0)        g_wm_w = u_strtol(&ln[6], 0);
-        else if (k_strncmp(ln, "height=", 7) == 0)  g_wm_h = u_strtol(&ln[7], 0);
-        else if (k_strncmp(ln, "taskbar=", 8) == 0) g_wm_bar_h = u_strtol(&ln[8], 0);
-        else if (k_strncmp(ln, "bg=", 3) == 0)      g_wm_col_bg = u_strtol(&ln[3], 0);
-        else if (k_strncmp(ln, "bar=", 4) == 0)     g_wm_col_bar = u_strtol(&ln[4], 0);
-        else if (k_strncmp(ln, "accent=", 7) == 0)  g_wm_col_acc = u_strtol(&ln[7], 0);
+        if (strncmp(ln, "width=", 6) == 0)        g_wm_w = strtol(&ln[6], 0);
+        else if (strncmp(ln, "height=", 7) == 0)  g_wm_h = strtol(&ln[7], 0);
+        else if (strncmp(ln, "taskbar=", 8) == 0) g_wm_bar_h = strtol(&ln[8], 0);
+        else if (strncmp(ln, "bg=", 3) == 0)      g_wm_col_bg = strtol(&ln[3], 0);
+        else if (strncmp(ln, "bar=", 4) == 0)     g_wm_col_bar = strtol(&ln[4], 0);
+        else if (strncmp(ln, "accent=", 7) == 0)  g_wm_col_acc = strtol(&ln[7], 0);
     }
     if (g_wm_w < 256) g_wm_w = 256;
     if (g_wm_h < 192) g_wm_h = 192;
@@ -95,56 +92,25 @@ static void wm_ensure_init(void) {
     for (i = 0; i < WM_MAX_WINS; i++) g_win_used[i] = 0;
     g_drag_win = -1;
     g_resize_win = -1;
-    g_games_menu = 0;
-    g_wm_cascade = 0;
     g_wm_inited = 1;
 }
 
 static void wm_draw_desktop_bg(int active_wid) {
     drv_fb_clear(g_wm_col_bg);
 
-    /* Top Taskbar & Standalone App Launcher */
+    /* Minimal pure WM status strip (no hardcoded apps — launchers belong in /bin/mde) */
     drv_fb_rect(0, 0, g_wm_w, g_wm_bar_h, g_wm_col_bar);
     drv_fb_rect(0, g_wm_bar_h - 1, g_wm_w, 1, drv_rgb(64, 96, 148));
-    drv_fb_text(6, 7, "MAYNIX", drv_rgb(110, 210, 255), g_wm_col_bar);
+    drv_fb_text(8, 7, "MAYNIX WM", drv_rgb(110, 210, 255), g_wm_col_bar);
 
-    const char *btns[7];
-    btns[0] = "TERM"; btns[1] = "EDIT"; btns[2] = "FILE";
-    btns[3] = "CALC"; btns[4] = "SYS";  btns[5] = "GMS"; btns[6] = "QUIT";
-    int b;
-    for (b = 0; b < 7; b++) {
-        int bx = 64 + b * 44;
-        int bcol = (b == 6) ? drv_rgb(142, 46, 56)
-                 : (b == 5) ? drv_rgb(42, 124, 68)
-                 : drv_rgb(44, 72, 114);
-        drv_fb_rect(bx, 3, 40, 16, bcol);
-        drv_fb_text(bx + 4, 7, btns[b], drv_rgb(245, 250, 255), bcol);
-    }
-
-    /* Active window tab */
     if (active_wid >= 0 && active_wid < WM_MAX_WINS && g_win_used[active_wid]) {
-        drv_fb_rect(376, 3, 96, 16, g_wm_col_acc);
-        drv_fb_text(380, 7, &g_win_title[active_wid * 20], drv_rgb(245, 250, 255), g_wm_col_acc);
+        drv_fb_rect(96, 3, 144, 16, g_wm_col_acc);
+        drv_fb_text(102, 7, &g_win_title[active_wid * 20], drv_rgb(245, 250, 255), g_wm_col_acc);
     }
 
     gui_draw_num(g_wm_w - 60, 7, g_wm_w, drv_rgb(160, 190, 225), g_wm_col_bar);
     drv_fb_char(g_wm_w - 36, 7, 'x', drv_rgb(130, 160, 195), g_wm_col_bar);
     gui_draw_num(g_wm_w - 28, 7, g_wm_h, drv_rgb(160, 190, 225), g_wm_col_bar);
-
-    drv_fb_text(14, g_wm_h - 18, "MAYNIX WM Server — All apps (/bin/term, edit, files, calc, sysmon, games) use <libc/wm.h>",
-                drv_rgb(112, 144, 184), g_wm_col_bg);
-
-    if (g_games_menu) {
-        int gx = 64 + 5 * 44, gy = g_wm_bar_h + 2;
-        int gbg = drv_rgb(24, 42, 64);
-        drv_fb_rect(gx, gy, 116, 104, gbg);
-        drv_fb_box(gx, gy, 116, 104, drv_rgb(90, 210, 120));
-        drv_fb_text(gx + 8, gy + 7,  "Flappy Bird", drv_rgb(255, 224, 96), gbg);
-        drv_fb_text(gx + 8, gy + 27, "Snake",       drv_rgb(110, 245, 130), gbg);
-        drv_fb_text(gx + 8, gy + 47, "Minesweeper", drv_rgb(255, 140, 140), gbg);
-        drv_fb_text(gx + 8, gy + 67, "Solitaire",   drv_rgb(140, 210, 255), gbg);
-        drv_fb_text(gx + 8, gy + 87, "Spider 4-S",  drv_rgb(235, 175, 255), gbg);
-    }
 }
 
 static void wm_draw_chrome(int wid) {
@@ -167,7 +133,7 @@ static void wm_draw_grip(int wid) {
     drv_fb_rect(gx + 3, gy + 3, 2, 2, gc);
 }
 
-/* Filter raw PS/2 event for a client window: handles drag/resize/[X] transparently! */
+/* Filter raw PS/2 event for a client window: handles drag/resize/[X] transparently */
 static int wm_filter_client_event(int wid, int ev) {
     int et = (ev >> 24) & 255;
     if (et == 6) return (6 << 24); /* WM_EV_CLOSE */
@@ -178,9 +144,6 @@ static int wm_filter_client_event(int wid, int ev) {
 
     if (et == 3 || et == 7) { /* MOUSE_DOWN / RCLICK */
         int mx = ev & 4095, my = (ev >> 12) & 4095;
-        if (et == 3 && my < g_wm_bar_h && mx >= 64 + 6 * 44 && mx < 64 + 7 * 44) {
-            return (6 << 24); /* QUIT clicked on taskbar */
-        }
         if (et == 3 && mx >= x && mx < x + w && my >= y && my < y + TITLE_H) {
             if (mx >= x + w - 18) return (6 << 24); /* [X] close clicked */
             g_drag_win = wid; g_drag_ox = mx - x; g_drag_oy = my - y;
@@ -249,7 +212,7 @@ int wm_server_call(int op, int a1, int a2) {
         g_win_h[wid] = req_h;
         g_win_x[wid] = (g_wm_w - req_w) / 2;
         g_win_y[wid] = g_wm_bar_h + ((g_wm_h - g_wm_bar_h - req_h) / 2);
-        k_strncpy(&g_win_title[wid * 20], a1 ? (const char *)a1 : "App", 20);
+        strncpy(&g_win_title[wid * 20], a1 ? (const char *)a1 : "App", 20);
         g_drag_win = -1; g_resize_win = -1;
         return wid;
     }
@@ -295,47 +258,6 @@ int wm_server_call(int op, int a1, int a2) {
     return -1;
 }
 
-static int wm_handle_desktop_event(int ev) {
-    int et = (ev >> 24) & 255;
-    if (et == 6) return 1;
-    if (et == 1) {
-        int key = ev & 0xFFFF;
-        if (key == 27) return 1;
-        return 0;
-    }
-    if (et == 3) {
-        int mx = ev & 4095, my = (ev >> 12) & 4095;
-        if (g_games_menu) {
-            int gx = 64 + 5 * 44, gy = g_wm_bar_h + 2;
-            g_games_menu = 0;
-            if (mx >= gx && mx < gx + 116 && my >= gy && my < gy + 104) {
-                int gi = (my - gy) / 20;
-                if (gi == 0) sh_exec_line("/bin/flappy");
-                else if (gi == 1) sh_exec_line("/bin/snake");
-                else if (gi == 2) sh_exec_line("/bin/mines");
-                else if (gi == 3) sh_exec_line("/bin/solitaire");
-                else if (gi == 4) sh_exec_line("/bin/spider");
-                wm_draw_desktop_bg(-1);
-                drv_fb_present();
-                return 0;
-            }
-        }
-        if (my < g_wm_bar_h && mx >= 64 && mx < 64 + 7 * 44) {
-            int b = (mx - 64) / 44;
-            if (b == 0) sh_exec_line("/bin/term");
-            else if (b == 1) sh_exec_line("/bin/edit /etc/wm.conf");
-            else if (b == 2) sh_exec_line("/bin/files /");
-            else if (b == 3) sh_exec_line("/bin/calc");
-            else if (b == 4) sh_exec_line("/bin/sysmon");
-            else if (b == 5) g_games_menu = 1;
-            else if (b == 6) return 1;
-            wm_draw_desktop_bg(-1);
-            drv_fb_present();
-        }
-    }
-    return 0;
-}
-
 int wm_is_running(void) { return g_wm_bg_running; }
 
 int wm_start_bg(void) {
@@ -343,14 +265,16 @@ int wm_start_bg(void) {
     wm_draw_desktop_bg(-1);
     drv_fb_present();
     g_wm_bg_running = 1;
-    u_puts("[wm server running on core 0 alongside UART console]\n");
+    puts("[wm server running on core 0 alongside UART console]\n");
     return 0;
 }
 
 void wm_poll(void) {
     if (!g_wm_bg_running) return;
     while (drv_ps2_count() > 0) {
-        if (wm_handle_desktop_event(drv_ps2_pop())) {
+        int ev = drv_ps2_pop();
+        int et = (ev >> 24) & 255;
+        if (et == 6 || (et == 1 && (ev & 0xFFFF) == 27)) {
             g_wm_bg_running = 0;
             return;
         }
@@ -362,13 +286,10 @@ int cmd_wm(int interactive) {
     wm_draw_desktop_bg(-1);
     drv_fb_present();
     if (!interactive) {
-        u_printf("wm: %dx%d WM server (all apps external via <libc/wm.h>)\n", g_wm_w, g_wm_h);
+        printf("wm: %dx%d pure WM server (run 'mde' for desktop environment)\n", g_wm_w, g_wm_h);
         return 0;
     }
-    g_wm_bg_running = 1;
-    while (g_wm_bg_running) {
-        if (wm_handle_desktop_event(drv_ps2_wait())) break;
-    }
-    g_wm_bg_running = 0;
+    /* Launch the standalone, config-driven MAYNIX Desktop Environment */
+    sh_exec_line("/bin/mde");
     return 0;
 }

@@ -1,29 +1,28 @@
 STDLIB(3)                  MAYNIX Library Calls                  STDLIB(3)
 
 NAME
-    stdlib.h - numeric conversion, hardware math, and process helpers
+    stdlib.h - numeric conversion, PRNG, and SHRAM-banked heap allocator
 
 SYNOPSIS
     #include <libc/stdlib.h>
-    int   u_atoi(const char *s);
-    int   u_strtol(const char *s, int base);
-    void  u_itoa(int val, char *buf, int base);
-    int   u_abs(int x);
-    int   u_min(int a, int b);
-    int   u_max(int a, int b);
-    void  u_srand(int seed);
-    int   u_rand(void);
-    void *u_malloc(int words);
-    void *u_calloc(int count, int words);
-    void  u_free(void *ptr);
+    int   atoi(const char *s);
+    int   strtol(const char *s, int base);
+    void  itoa(int val, char *buf, int base);
+    int   abs(int x);
+    void  srand(int seed);
+    int   rand(void);
+    void *malloc(int words);
+    void *calloc(int count, int words);
+    void  free(void *ptr);
 
 DESCRIPTION
-    Provides numeric conversion, PRNG, and a coalescing first-fit userspace
-    heap (u_malloc / u_calloc / u_free) backed by a dedicated SHRAM bank
-    allocated via u_bank_alloc().
+    Provides standard C89 numeric conversion, PRNG, and a coalescing
+    first-fit userspace heap (malloc / calloc / free) backed by a dedicated
+    SHRAM bank allocated via bank_alloc().
 
 FILES
     /include/libc/stdlib.h
+    /src/libc/syscalls.c
 
 SEE ALSO
-    syscalls(2), stdio(3), string(3)
+    syscalls(2), stdio(3), string(3), unistd(3)

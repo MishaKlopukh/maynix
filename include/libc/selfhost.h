@@ -32,7 +32,7 @@ typedef int uint32_t;
 #define CC_SRC_BASE  0x18010
 #define CC_OUT_BASE  0x1A000
 #ifndef CC_HEAP_BASE
-#define CC_HEAP_BASE 0x8600
+#define CC_HEAP_BASE 0x9000
 #endif
 #define CC_HEAP_END  0xE600
 

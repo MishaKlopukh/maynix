@@ -16,19 +16,19 @@ int k_isalnum(int c) {
     return k_isalpha(c) || k_isdigit(c);
 }
 
-int k_strlen(const char *s) {
+int strlen(const char *s) {
     int n = 0;
     while (s[n]) n++;
     return n;
 }
 
-int k_strcmp(const char *a, const char *b) {
+int strcmp(const char *a, const char *b) {
     int i = 0;
     while (a[i] && b[i] && a[i] == b[i]) i++;
     return a[i] - b[i];
 }
 
-int k_strncmp(const char *a, const char *b, int n) {
+int strncmp(const char *a, const char *b, int n) {
     int i;
     for (i = 0; i < n; i++) {
         if (a[i] != b[i] || a[i] == 0) return a[i] - b[i];
@@ -36,7 +36,7 @@ int k_strncmp(const char *a, const char *b, int n) {
     return 0;
 }
 
-void k_strncpy(char *dst, const char *src, int maxn) {
+void strncpy(char *dst, const char *src, int maxn) {
     int i = 0;
     while (i < maxn - 1 && src[i]) {
         dst[i] = src[i];
@@ -45,7 +45,7 @@ void k_strncpy(char *dst, const char *src, int maxn) {
     dst[i] = 0;
 }
 
-void k_strcpy(char *dst, const char *src) {
+void strcpy(char *dst, const char *src) {
     int i = 0;
     while (src[i]) {
         dst[i] = src[i];
@@ -54,38 +54,38 @@ void k_strcpy(char *dst, const char *src) {
     dst[i] = 0;
 }
 
-void k_strcat(char *dst, const char *src) {
-    int d = k_strlen(dst), i = 0;
+void strcat(char *dst, const char *src) {
+    int d = strlen(dst), i = 0;
     while (src[i]) { dst[d++] = src[i++]; }
     dst[d] = 0;
 }
 
-void k_strncat(char *dst, const char *src, int maxn) {
-    int d = k_strlen(dst), i = 0;
+void strncat(char *dst, const char *src, int maxn) {
+    int d = strlen(dst), i = 0;
     while (src[i] && d < maxn - 1) { dst[d++] = src[i++]; }
     dst[d] = 0;
 }
 
-int k_strchr(const char *s, int ch) {
+int strchr(const char *s, int ch) {
     int i = 0;
     while (s[i]) { if (s[i] == ch) return i; i++; }
     return (ch == 0) ? i : -1;
 }
 
-int k_strrchr(const char *s, int ch) {
+int strrchr(const char *s, int ch) {
     int i = 0, last = -1;
     while (s[i]) { if (s[i] == ch) last = i; i++; }
     return (ch == 0) ? i : last;
 }
 
-void k_memcpy(void *dst, const void *src, int n) {
+void memcpy(void *dst, const void *src, int n) {
     int *d = (int *)dst;
     const int *s = (const int *)src;
     int i;
     for (i = 0; i < n; i++) d[i] = s[i];
 }
 
-void k_memmove(void *dst, const void *src, int n) {
+void memmove(void *dst, const void *src, int n) {
     int *d = (int *)dst;
     const int *s = (const int *)src;
     int i;
@@ -96,13 +96,13 @@ void k_memmove(void *dst, const void *src, int n) {
     }
 }
 
-void k_memset(void *dst, int val, int n) {
+void memset(void *dst, int val, int n) {
     int *d = (int *)dst;
     int i;
     for (i = 0; i < n; i++) d[i] = val;
 }
 
-int k_memcmp(const void *a, const void *b, int n) {
+int memcmp(const void *a, const void *b, int n) {
     const int *pa = (const int *)a;
     const int *pb = (const int *)b;
     int i;
@@ -112,9 +112,9 @@ int k_memcmp(const void *a, const void *b, int n) {
     return 0;
 }
 
-int k_strstr(const char *hay, const char *needle) {
-    int hlen = k_strlen(hay);
-    int nlen = k_strlen(needle);
+int strstr(const char *hay, const char *needle) {
+    int hlen = strlen(hay);
+    int nlen = strlen(needle);
     int i, j;
     if (nlen == 0) return 0;
     for (i = 0; i <= hlen - nlen; i++) {

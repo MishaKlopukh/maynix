@@ -139,8 +139,8 @@ $(BUILD)/maynix64.bin: $(OBJS64) $(LD_MAYN)
 $(BUILD)/maynix32.bin: $(OBJS32) $(LD_MAYN)
 	$(LD_MAYN) -32 --org 0x40 --entry _start -s $(BUILD)/maynix32.sym -o $@ $(OBJS32)
 
-# Standalone MEX2 Graphical Apps & Games (linked at 0x60000 SHRAM, packed into /bin/*)
-GAMES := flappy snake mines solitaire spider term calc edit files sysmon
+# Standalone MEX2 Graphical Apps, Desktop Environment & Games (linked at 0x60000 SHRAM, packed into /bin/*)
+GAMES := flappy snake mines solitaire spider term calc edit files sysmon mde
 GAMES64 := $(patsubst %,$(BUILD)/game_%64.mexe,$(GAMES))
 GAMES32 := $(patsubst %,$(BUILD)/game_%32.mexe,$(GAMES))
 
@@ -199,7 +199,7 @@ test-emu: all
 	@echo "=== MAYNIX 1.0 (64b, 22 linked .mo + Self-Hosted CC/AS/LD + /bin Tools + vi + 640x480 WM) ==="
 	@printf 'uname\ndmesg\ndf\ncores\nls /bin\nstat /etc/wm.conf\nhexdump /etc/hostname\nvi /tmp/note.txt\niMAYNIX vi works!\033:wq\ncat /tmp/note.txt\ncd /src\ncc hello.c -o /bin/hello\ncc fib.c -o /bin/fib\ncc -O0 opt.c -o /bin/opt0\ncc -O2 opt.c -o /bin/opt2\ncc bank.c -o /bin/bank\ncc full_c.c -o /bin/full_c\ncc bigfs.c -o /bin/bigfs\ncc -c hello.c -o /tmp/h.mo\nld /tmp/h.mo -o /bin/hld\nas add.s -o /bin/add\ndis /bin/add\nhello | wc\nfib &\nopt2 &\nwait\nopt0\nbank\nfull_c\nbigfs\nstat /tmp/big.dat\nhld\nadd\necho $$?\nsmpbench\ncores\nhwbench\nwm\npreempt\nps\ndf\nsync\nhalt\n' | $(EMU64) -n 4 -B $(BUILD)/test64.img --fb-out $(BUILD)/maynix_wm64.ppm -c 0:$(BUILD)/stage1_64.bin
 	@echo "=== MAYNIX 1.0 (64b) 2-Stage Reboot Persistence (Auto-Mounted MFS3!) ==="
-	@printf 'lshw\nschedtest\nwm &\nwait\nps\ndf\nman -l\nman ls\nman 3 gfx\nman 3 wm\nman -k undo\nls /include/libc\nls /src/kernel\nstat /src/toolchain/maynix_cc.c\nhead /src/apps/spider.c\ncat /tmp/note.txt\nstat /tmp/big.dat\nhello\nfib\nopt2\nbank\nfull_c\nbigfs\nflappy -d\nsnake -d\nmines -d\nsolitaire -d\nspider -d\nterm -d\ncalc -d\nedit -d\nfiles -d\nsysmon -d\nhalt\n' | $(EMU64) -n 4 -B $(BUILD)/test64.img -c 0:$(BUILD)/stage1_64.bin
+	@printf 'lshw\nschedtest\nwm &\nwait\nps\ndf\nman -l\nman ls\nman mde\nman 5 mde.conf\nman 3 stdlib\nman 3 wm\nman -k undo\nls /include/libc\nls /src/kernel\nstat /src/toolchain/maynix_cc.c\nhead /src/apps/spider.c\ncat /tmp/note.txt\nstat /tmp/big.dat\nhello\nfib\nopt2\nbank\nfull_c\nbigfs\nflappy -d\nsnake -d\nmines -d\nsolitaire -d\nspider -d\nterm -d\ncalc -d\nedit -d\nfiles -d\nsysmon -d\nmde -d\nhalt\n' | $(EMU64) -n 4 -B $(BUILD)/test64.img --fb-out $(BUILD)/maynix_mde64.ppm -c 0:$(BUILD)/stage1_64.bin
 	@echo "=== MAYNIX 1.0 (32b, 22 linked .mo + Self-Hosted CC/AS/LD) 2-Stage Boot ==="
 	@printf 'uname\ndmesg\ncc /src/fib.c -o /bin/fib\ncc -O0 /src/opt.c -o /bin/opt0\ncc -O2 /src/opt.c -o /bin/opt2\ncc /src/bank.c -o /bin/bank\ncc /src/full_c.c -o /bin/full_c\nas /src/add.s -o /bin/add\nfib\nopt2\nbank\nfull_c\nadd\necho $$?\nsmpbench\nhwbench\npreempt\nhalt\n' | $(EMU32) -n 4 -B $(BUILD)/test32.img -c 0:$(BUILD)/stage1_32.bin
 

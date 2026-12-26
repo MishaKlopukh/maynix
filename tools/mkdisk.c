@@ -393,6 +393,20 @@ int main(int argc, char **argv) {
     h_write_text("/etc/defs.h", "#define BASE 10\n");
     h_write_text("/etc/wm.conf",
         "width=640\nheight=480\ntaskbar=22\nbg=0x101828\nbar=0x1b2a44\naccent=0x3874cb\n");
+    h_write_text("/etc/mde.conf",
+        "# MAYNIX Desktop Environment Configuration\n"
+        "title=MAYNIX\n"
+        "autodiscover=1\n"
+        "panel=TERM:/bin/term\n"
+        "panel=EDIT:/bin/edit /etc/mde.conf\n"
+        "panel=FILE:/bin/files /\n"
+        "panel=CALC:/bin/calc\n"
+        "panel=SYS:/bin/sysmon\n"
+        "menu=Flappy Bird:/bin/flappy\n"
+        "menu=Snake:/bin/snake\n"
+        "menu=Minesweeper:/bin/mines\n"
+        "menu=Solitaire:/bin/solitaire\n"
+        "menu=Spider 4-S:/bin/spider\n");
 
     /* Quick-compile on-chip sample programs in /src/ */
     h_write_text("/src/hello.c", "int main(){puts(\"Hello from MAYNIX!\\n\");return 0;}\n");
