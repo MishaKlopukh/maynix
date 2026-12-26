@@ -29,8 +29,8 @@
 #include "../drivers/math_hw.h"
 
 #define WM_MAX_WINS   12
-#define WM_MAX_TERMS  4
-#define WM_MAX_EDITS  4
+#define WM_MAX_TERMS  3
+#define WM_MAX_EDITS  3
 #define WM_MAX_FILES  2
 #define WM_MAX_CALCS  2
 
@@ -41,13 +41,13 @@
 #define W_CALC  4
 #define W_SYS   5
 
-#define TERM_COLS  36
-#define TERM_ROWS  18
-#define TERM_CELLS 648 /* 36 * 18 */
+#define TERM_COLS  44
+#define TERM_ROWS  20
+#define TERM_CELLS 880 /* 44 * 20 */
 
-#define EDIT_COLS  34
-#define EDIT_ROWS  16
-#define EDIT_CELLS 544 /* 34 * 16 */
+#define EDIT_COLS  40
+#define EDIT_ROWS  18
+#define EDIT_CELLS 720 /* 40 * 18 */
 
 /* Configurable WM parameters (loaded from /etc/wm.conf) */
 static int g_wm_w;
@@ -72,6 +72,11 @@ static int  g_focus_win;
 static int  g_drag_win;
 static int  g_drag_ox;
 static int  g_drag_oy;
+static int  g_resize_win;
+static int  g_resize_mx;
+static int  g_resize_my;
+static int  g_resize_ow;
+static int  g_resize_oh;
 
 /* Multi-instance Terminal state (4 instances) */
 static int  g_term_used[WM_MAX_TERMS];
@@ -411,7 +416,7 @@ static void wm_draw_term(int wid, int x, int y, int w, int h) {
     for (r = 0; r < vis_rows; r++) {
         int sr = start_r + r;
         if (sr >= TERM_ROWS) break;
-        char ln[40];
+        char ln[48];
         for (c = 0; c < vis_cols; c++) ln[c] = g_term_buf[t * TERM_CELLS + sr * TERM_COLS + c];
         ln[vis_cols] = 0;
         drv_fb_text(x + 6, y + 22 + r * 10, ln, fg, bg);
@@ -604,6 +609,13 @@ static void wm_render(void) {
         else if (kind == W_FILES) wm_draw_files(wid, x, y, w, h);
         else if (kind == W_CALC)  wm_draw_calc(wid, x, y, w, h);
         else if (kind == W_SYS)   wm_draw_sys(x, y, w, h);
+
+        /* Bottom-right corner resize handle grip */
+        int gx = x + w - 10, gy = y + h - 10;
+        int gc = focused ? drv_rgb(125, 185, 255) : drv_rgb(95, 115, 145);
+        drv_fb_rect(gx + 6, gy + 2, 2, 6, gc);
+        drv_fb_rect(gx + 2, gy + 6, 6, 2, gc);
+        drv_fb_rect(gx + 3, gy + 3, 2, 2, gc);
     }
 
     drv_fb_present();
@@ -713,6 +725,7 @@ int cmd_wm(int interactive) {
     g_zcount = 0;
     g_focus_win = -1;
     g_drag_win = -1;
+    g_resize_win = -1;
 
     /* Default spacious multi-window layout adapted to current resolution */
     int top_y = g_wm_bar_h + 6;
@@ -806,23 +819,42 @@ int cmd_wm(int interactive) {
                         g_drag_ox = mx - g_win_x[hit];
                         g_drag_oy = my - g_win_y[hit];
                     }
+                } else if (mx >= g_win_x[hit] + g_win_w[hit] - 14 &&
+                           my >= g_win_y[hit] + g_win_h[hit] - 14) {
+                    g_resize_win = hit;
+                    g_resize_mx  = mx;
+                    g_resize_my  = my;
+                    g_resize_ow  = g_win_w[hit];
+                    g_resize_oh  = g_win_h[hit];
                 } else {
                     wm_handle_click(hit, mx, my);
                 }
                 wm_render();
             }
-        } else if (et == 5 && g_drag_win >= 0) { /* EV_MOUSE_MOVE */
+        } else if (et == 5 && (g_drag_win >= 0 || g_resize_win >= 0)) { /* EV_MOUSE_MOVE */
             int mx = ev & 4095;
             int my = (ev >> 12) & 4095;
-            int nx = mx - g_drag_ox;
-            int ny = my - g_drag_oy;
-            if (nx < 0) nx = 0;
-            if (ny < g_wm_bar_h) ny = g_wm_bar_h;
-            g_win_x[g_drag_win] = nx;
-            g_win_y[g_drag_win] = ny;
+            if (g_drag_win >= 0) {
+                int nx = mx - g_drag_ox;
+                int ny = my - g_drag_oy;
+                if (nx < 0) nx = 0;
+                if (ny < g_wm_bar_h) ny = g_wm_bar_h;
+                g_win_x[g_drag_win] = nx;
+                g_win_y[g_drag_win] = ny;
+            } else if (g_resize_win >= 0) {
+                int nw = g_resize_ow + (mx - g_resize_mx);
+                int nh = g_resize_oh + (my - g_resize_my);
+                if (nw < 140) nw = 140;
+                if (nh < 120) nh = 120;
+                if (g_win_x[g_resize_win] + nw > g_wm_w) nw = g_wm_w - g_win_x[g_resize_win];
+                if (g_win_y[g_resize_win] + nh > g_wm_h) nh = g_wm_h - g_win_y[g_resize_win];
+                g_win_w[g_resize_win] = nw;
+                g_win_h[g_resize_win] = nh;
+            }
             wm_render();
         } else if (et == 4) { /* EV_MOUSE_UP */
             g_drag_win = -1;
+            g_resize_win = -1;
         }
     }
     return 0;

@@ -10,8 +10,6 @@
 #define IO_TERM    4
 
 #define PIPE_CAP   512
-#define TERM_COLS  26
-#define TERM_ROWS  11
 
 extern int  g_out_mode;
 extern int  g_out_ino;
@@ -22,13 +20,7 @@ extern char g_pipe_a[PIPE_CAP];
 extern int  g_pipe_a_len;
 extern char g_pipe_b[PIPE_CAP];
 extern int  g_pipe_b_len;
-extern char g_term_buf[286];
-extern int  g_term_cx;
-extern int  g_term_cy;
 
-void term_scroll(void);
-void term_clear(void);
-void term_putc(int ch);
 void io_reset(void);
 void k_putc(int ch);
 int  k_getc_in(void);
