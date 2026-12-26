@@ -27,8 +27,10 @@
 #define WM_OP_GET_SIZE   3 /* a1=wid -> (cw<<16)|ch */
 #define WM_OP_BEGIN_DRAW 4 /* a1=wid -> composites desktop + window chrome */
 #define WM_OP_END_DRAW   5 /* a1=wid -> draws resize grip & presents */
-#define WM_OP_WAIT_EV    6 /* a1=wid -> blocks until app-relevant event */
-#define WM_OP_POLL_EV    7 /* a1=wid -> non-blocking poll */
+#define WM_OP_WAIT_EV      6 /* a1=wid -> blocks until app-relevant event */
+#define WM_OP_POLL_EV      7 /* a1=wid -> non-blocking poll */
+#define WM_OP_PANEL_RESET  8 /* a1=title_ptr (0 to clear) */
+#define WM_OP_PANEL_ADD    9 /* a1=label_ptr, a2=cmd_ptr */
 
 static int g_wmc_x;
 static int g_wmc_y;
@@ -66,6 +68,14 @@ static void wm_end_draw(int wid) {
 
 static int wm_wait_event(int wid) { return wm_sys(WM_OP_WAIT_EV, wid, 0); }
 static int wm_poll_event(int wid) { return wm_sys(WM_OP_POLL_EV, wid, 0); }
+
+static void wm_panel_reset(const char *title) {
+    wm_sys(WM_OP_PANEL_RESET, (int)title, 0);
+}
+
+static void wm_panel_add(const char *label, const char *cmd) {
+    wm_sys(WM_OP_PANEL_ADD, (int)label, (int)cmd);
+}
 
 /* Window-relative clipped drawing primitives */
 static void wm_clear(int col) {

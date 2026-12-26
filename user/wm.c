@@ -21,8 +21,9 @@
 #include "../include/libc/string.h"
 #include "../drivers/fb.h"
 
-#define WM_MAX_WINS  8
-#define TITLE_H      18
+#define WM_MAX_WINS   8
+#define WM_MAX_PANEL  8
+#define TITLE_H       18
 
 static int  g_wm_inited;
 static int  g_wm_bg_running;
@@ -32,6 +33,12 @@ static int  g_wm_bar_h;
 static int  g_wm_col_bg;
 static int  g_wm_col_bar;
 static int  g_wm_col_acc;
+
+/* Dynamic desktop panel registered by /bin/mde (zero hardcoded apps!) */
+static int  g_panel_count;
+static char g_panel_title[16];
+static char g_panel_lbl[WM_MAX_PANEL * 16];
+static char g_panel_cmd[WM_MAX_PANEL * 48];
 
 /* Window Table (managed solely by the WM server) */
 static int  g_win_used[WM_MAX_WINS];
@@ -95,17 +102,35 @@ static void wm_ensure_init(void) {
     g_wm_inited = 1;
 }
 
+static int wm_panel_start_x(void) {
+    int n = strlen(g_panel_title[0] ? g_panel_title : "MAYNIX WM");
+    int tx = 12 + n * 8 + 8;
+    return (tx < 56) ? 56 : tx;
+}
+
 static void wm_draw_desktop_bg(int active_wid) {
     drv_fb_clear(g_wm_col_bg);
 
-    /* Minimal pure WM status strip (no hardcoded apps — launchers belong in /bin/mde) */
+    /* Top bar: renders dynamic panel registered by /bin/mde, or minimal WM strip */
     drv_fb_rect(0, 0, g_wm_w, g_wm_bar_h, g_wm_col_bar);
     drv_fb_rect(0, g_wm_bar_h - 1, g_wm_w, 1, drv_rgb(64, 96, 148));
-    drv_fb_text(8, 7, "MAYNIX WM", drv_rgb(110, 210, 255), g_wm_col_bar);
+    const char *hdr = g_panel_title[0] ? g_panel_title : "MAYNIX WM";
+    drv_fb_text(8, 7, hdr, drv_rgb(110, 210, 255), g_wm_col_bar);
+
+    int bx = wm_panel_start_x();
+    int i;
+    for (i = 0; i < g_panel_count; i++) {
+        int col = drv_rgb(44, 72, 114);
+        drv_fb_rect(bx, 3, 44, 16, col);
+        drv_fb_text(bx + 4, 7, &g_panel_lbl[i * 16], drv_rgb(245, 250, 255), col);
+        bx += 48;
+    }
 
     if (active_wid >= 0 && active_wid < WM_MAX_WINS && g_win_used[active_wid]) {
-        drv_fb_rect(96, 3, 144, 16, g_wm_col_acc);
-        drv_fb_text(102, 7, &g_win_title[active_wid * 20], drv_rgb(245, 250, 255), g_wm_col_acc);
+        if (bx + 120 < g_wm_w - 68) {
+            drv_fb_rect(bx + 4, 3, 120, 16, g_wm_col_acc);
+            drv_fb_text(bx + 8, 7, &g_win_title[active_wid * 20], drv_rgb(245, 250, 255), g_wm_col_acc);
+        }
     }
 
     gui_draw_num(g_wm_w - 60, 7, g_wm_w, drv_rgb(160, 190, 225), g_wm_col_bar);
@@ -144,6 +169,16 @@ static int wm_filter_client_event(int wid, int ev) {
 
     if (et == 3 || et == 7) { /* MOUSE_DOWN / RCLICK */
         int mx = ev & 4095, my = (ev >> 12) & 4095;
+        if (et == 3 && my < g_wm_bar_h && g_panel_count > 0) {
+            int pstart = wm_panel_start_x();
+            if (mx >= pstart && mx < pstart + g_panel_count * 48) {
+                int bi = (mx - pstart) / 48;
+                if (bi >= 0 && bi < g_panel_count) {
+                    sh_exec_line(&g_panel_cmd[bi * 48]);
+                    return (8 << 24); /* WM_EV_REDRAW */
+                }
+            }
+        }
         if (et == 3 && mx >= x && mx < x + w && my >= y && my < y + TITLE_H) {
             if (mx >= x + w - 18) return (6 << 24); /* [X] close clicked */
             g_drag_win = wid; g_drag_ox = mx - x; g_drag_oy = my - y;
@@ -222,6 +257,19 @@ int wm_server_call(int op, int a1, int a2) {
         wm_draw_desktop_bg(-1);
         drv_fb_present();
         return 0;
+    }
+    if (op == 8) { /* WM_OP_PANEL_RESET */
+        g_panel_count = 0;
+        if (a1) strncpy(g_panel_title, (const char *)a1, 16);
+        else g_panel_title[0] = 0;
+        return 0;
+    }
+    if (op == 9) { /* WM_OP_PANEL_ADD */
+        if (g_panel_count >= WM_MAX_PANEL || !a1 || !a2) return -1;
+        strncpy(&g_panel_lbl[g_panel_count * 16], (const char *)a1, 16);
+        strncpy(&g_panel_cmd[g_panel_count * 48], (const char *)a2, 48);
+        g_panel_count++;
+        return g_panel_count;
     }
     if (a1 < 0 || a1 >= WM_MAX_WINS || !g_win_used[a1]) return -1;
     if (op == 2) { /* WM_OP_GET_POS */

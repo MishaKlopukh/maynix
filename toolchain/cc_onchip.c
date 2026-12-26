@@ -83,7 +83,30 @@ static int tc_append_uint(int pos, int v) {
     return pos;
 }
 
-/* Copy C source into SHRAM TC_SRC_BASE, expanding `#include "path"` from MFS2 */
+static int tc_resolve_include(const char *path, int is_angle) {
+    if (!is_angle) {
+        int ino = mfs_resolve(g_cwd, path);
+        if (ino >= 0 && g_inodes[ino].type == FT_FILE) return ino;
+    }
+    const char *dirs = kenv_get("INCLUDE_DIRS");
+    if (!dirs || !dirs[0]) dirs = "/include:/etc";
+    int di = 0;
+    while (dirs[di]) {
+        char cand[80];
+        int cl = 0;
+        while (dirs[di] && dirs[di] != ':' && cl < 48) cand[cl++] = dirs[di++];
+        if (dirs[di] == ':') di++;
+        if (cl > 0 && cand[cl - 1] != '/' && cl < 78) cand[cl++] = '/';
+        int k = 0;
+        while (path[k] && cl < 79) cand[cl++] = path[k++];
+        cand[cl] = 0;
+        int ino = mfs_resolve(0, cand);
+        if (ino >= 0 && g_inodes[ino].type == FT_FILE) return ino;
+    }
+    return mfs_resolve(g_cwd, path);
+}
+
+/* Copy C source into SHRAM TC_SRC_BASE, expanding #include via cwd + INCLUDE_DIRS */
 static int tc_stage_c_source(const char *src) {
     int pos = 0, i = 0;
     while (src[i] && pos < TC_SRC_CAP - 1) {
@@ -93,7 +116,8 @@ static int tc_stage_c_source(const char *src) {
             int j = i + 8;
             while (src[j] == ' ' || src[j] == '\t') j++;
             if (src[j] == '"' || src[j] == '<') {
-                char endc = (src[j] == '"') ? '"' : '>';
+                int is_angle = (src[j] == '<');
+                char endc = is_angle ? '>' : '"';
                 j++;
                 char path[64];
                 int k = 0;
@@ -101,7 +125,7 @@ static int tc_stage_c_source(const char *src) {
                 path[k] = 0;
                 while (src[i] && src[i] != '\n') i++;
                 if (src[i] == '\n') i++;
-                int ino = mfs_resolve(g_cwd, path);
+                int ino = tc_resolve_include(path, is_angle);
                 if (ino >= 0 && g_inodes[ino].type == FT_FILE) {
                     int isz = g_inodes[ino].size;
                     int off = 0;

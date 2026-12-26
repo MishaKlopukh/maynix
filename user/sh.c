@@ -73,11 +73,51 @@ static int sh_exec_single(int argc) {
         return 0;
     }
     if (k_strcmp(cmd, "help") == 0) {
-        k_puts("MAYNIX 1.0 sh (builtins: cd pwd sync mount uptime help exit/halt)\n");
+        k_puts("MAYNIX 1.0 sh (builtins: cd pwd env export unset sync mount uptime help exit/halt)\n");
         k_puts("  /bin tools: ls cat wc grep head tail cp mv rm mkdir touch stat hexdump diff sort uniq echo vi\n");
         k_puts("  /bin toolchain: cc [-c] [-O0|-O2], as [-c], ld, dis\n");
-        k_puts("  /bin system: uname dmesg free df lsmem lstiles ps preempt cores smpbench hwbench wm gui\n");
+        k_puts("  /bin system: uname dmesg free df lsmem lstiles ps preempt cores smpbench hwbench wm mde\n");
         return 0;
+    }
+    if (k_strcmp(cmd, "env") == 0) {
+        char line[96];
+        int ei = 0;
+        while (kenv_at(ei, line, 96) == 0) {
+            k_puts(line); k_putc('\n');
+            ei++;
+        }
+        return 0;
+    }
+    if (k_strcmp(cmd, "export") == 0) {
+        if (argc < 2) {
+            char line[96]; int ei = 0;
+            while (kenv_at(ei, line, 96) == 0) { k_puts("export "); k_puts(line); k_putc('\n'); ei++; }
+            return 0;
+        }
+        const char *spec = sh_arg(1);
+        int eq = k_strchr(spec, '=');
+        if (eq <= 0) { k_puts("usage: export KEY=VALUE\n"); return 1; }
+        char key[24];
+        int k = 0;
+        while (k < eq && k < 23) { key[k] = spec[k]; k++; }
+        key[k] = 0;
+        if (kenv_set(key, spec + eq + 1, 1) < 0) { k_puts("export: env full\n"); return 1; }
+        return 0;
+    }
+    if (k_strcmp(cmd, "unset") == 0) {
+        if (argc < 2) { k_puts("usage: unset KEY\n"); return 1; }
+        kenv_unset(sh_arg(1));
+        return 0;
+    }
+    if (argc == 1) {
+        int eq = k_strchr(cmd, '=');
+        if (eq > 0 && cmd[0] != '/') {
+            char key[24]; int k = 0;
+            while (k < eq && k < 23) { key[k] = cmd[k]; k++; }
+            key[k] = 0;
+            kenv_set(key, cmd + eq + 1, 1);
+            return 0;
+        }
     }
     if (k_strcmp(cmd, "uptime") == 0) { k_puts("cycles="); k_putint(hw_cycles()); k_putc('\n'); return 0; }
     if (k_strcmp(cmd, "pwd") == 0) {
@@ -118,25 +158,58 @@ static int sh_exec_single(int argc) {
         argc--;
     }
 
-    /* Expand $? in arguments before exec */
+    /* Expand $? and $VAR environment variables in arguments before exec */
     char *argv_ptrs[SH_MAX_ARGS];
+    static char exp_buf[SH_MAX_ARGS * 64];
     char rc_str[16];
     sh_int_to_str(g_last_rc, rc_str);
     int i;
     for (i = 0; i < argc; i++) {
-        if (k_strcmp(sh_arg(i), "$?") == 0) argv_ptrs[i] = rc_str;
-        else argv_ptrs[i] = sh_arg(i);
+        const char *src = sh_arg(i);
+        char *dst = &exp_buf[i * 64];
+        int si = 0, di = 0;
+        while (src[si] && di < 63) {
+            if (src[si] == '$' && src[si + 1] == '?') {
+                int k = 0;
+                while (rc_str[k] && di < 63) dst[di++] = rc_str[k++];
+                si += 2;
+            } else if (src[si] == '$' && (k_isalpha(src[si + 1]) || src[si + 1] == '_')) {
+                si++;
+                char vname[24]; int vk = 0;
+                while ((k_isalnum(src[si]) || src[si] == '_') && vk < 23) vname[vk++] = src[si++];
+                vname[vk] = 0;
+                const char *val = kenv_get(vname);
+                if (val) {
+                    int k = 0;
+                    while (val[k] && di < 63) dst[di++] = val[k++];
+                }
+            } else {
+                dst[di++] = src[si++];
+            }
+        }
+        dst[di] = 0;
+        argv_ptrs[i] = dst;
     }
+    cmd = argv_ptrs[0];
 
-    /* Resolve direct path or /bin/<cmd> executable on MFS2 */
+    /* Resolve direct path or search colon-separated PATH environment variable */
     int ino = mfs_resolve(g_cwd, cmd);
     if (ino < 0 || g_inodes[ino].type != FT_BIN) {
-        char binpath[48];
-        k_strcpy(binpath, "/bin/");
-        int blen = 5, k = 0;
-        while (cmd[k] && blen < 47) binpath[blen++] = cmd[k++];
-        binpath[blen] = 0;
-        ino = mfs_resolve(0, binpath);
+        const char *path_env = kenv_get("PATH");
+        if (!path_env || !path_env[0]) path_env = "/bin";
+        int pi = 0;
+        while (path_env[pi]) {
+            char cand[64];
+            int cl = 0;
+            while (path_env[pi] && path_env[pi] != ':' && cl < 40) cand[cl++] = path_env[pi++];
+            if (path_env[pi] == ':') pi++;
+            if (cl > 0 && cand[cl - 1] != '/' && cl < 62) cand[cl++] = '/';
+            int k = 0;
+            while (cmd[k] && cl < 63) cand[cl++] = cmd[k++];
+            cand[cl] = 0;
+            int t = mfs_resolve(0, cand);
+            if (t > 0 && g_inodes[t].type == FT_BIN) { ino = t; break; }
+        }
     }
     if (ino > 0 && g_inodes[ino].type == FT_BIN) {
         if (bg) {

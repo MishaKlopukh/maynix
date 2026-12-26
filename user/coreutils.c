@@ -86,6 +86,14 @@ int cmd_ps(void) {
     if (wm_is_running()) {
         k_puts("  2     0    1    0  RUN     0     "); k_putint(hw_cycles() >> 10); k_puts("      wm\n");
     }
+    for (i = 0; i < g_mex2_depth; i++) {
+        if (g_mex2_pid[i] > 0) {
+            k_puts(" "); k_putint(g_mex2_pid[i]); k_puts("     0    1    0  ");
+            k_puts((i == g_mex2_depth - 1) ? "RUN     " : "SLEEP   ");
+            k_puts("0     "); k_putint(hw_cycles() >> 10); k_puts("      ");
+            k_puts(&g_mex2_name[i * 16]); k_putc('\n');
+        }
+    }
     for (i = 1; i < MAX_PROCS; i++) {
         if (g_proc_name[i * 16] != 0) {
             k_puts("  "); k_putint(i + 1); k_puts("     0    ");

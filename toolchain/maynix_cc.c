@@ -261,6 +261,27 @@ static void preprocess_file(sbuf_t *out, const char *path, int inc_depth) {
                         if (tf) { fclose(tf); preprocess_file(out, try_path, inc_depth + 1); found = 1; }
                     }
                     if (!found) {
+                        const char *inc_env = getenv("INCLUDE_DIRS");
+                        if (inc_env && inc_env[0]) {
+                            const char *ep = inc_env;
+                            while (*ep && !found) {
+                                const char *col = strchr(ep, ':');
+                                size_t dlen = col ? (size_t)(col - ep) : strlen(ep);
+                                if (dlen > 0 && dlen < 120) {
+                                    snprintf(try_path, sizeof(try_path), "%.*s/%s", (int)dlen, ep, inc);
+                                    FILE *tf = fopen(try_path, "rb");
+                                    if (tf) { fclose(tf); preprocess_file(out, try_path, inc_depth + 1); found = 1; }
+                                }
+                                ep = col ? (col + 1) : (ep + dlen);
+                            }
+                        }
+                    }
+                    if (!found) {
+                        snprintf(try_path, sizeof(try_path), "include/%s", inc);
+                        FILE *tf = fopen(try_path, "rb");
+                        if (tf) { fclose(tf); preprocess_file(out, try_path, inc_depth + 1); found = 1; }
+                    }
+                    if (!found) {
                         snprintf(try_path, sizeof(try_path), "std/%s", inc);
                         FILE *tf = fopen(try_path, "rb");
                         if (tf) { fclose(tf); preprocess_file(out, try_path, inc_depth + 1); found = 1; }
@@ -1965,6 +1986,10 @@ static void gen_call(const expr_t *e, const char *dst) {
         if (strcmp(name, "pipe") == 0)       { emit_mexe_sys(38, e, dst); return; }
         if (strcmp(name, "wm_sys") == 0)     { emit_mexe_sys(39, e, dst); return; }
         if (strcmp(name, "system") == 0 || strcmp(name, "sh_exec") == 0) { emit_mexe_sys(40, e, dst); return; }
+        if (strcmp(name, "getenv") == 0)     { emit_mexe_sys(41, e, dst); return; }
+        if (strcmp(name, "setenv") == 0)     { emit_mexe_sys(42, e, dst); return; }
+        if (strcmp(name, "unsetenv") == 0)   { emit_mexe_sys(43, e, dst); return; }
+        if (strcmp(name, "env_at") == 0)     { emit_mexe_sys(44, e, dst); return; }
     }
     if (strcmp(name, "putc") == 0) {
         char s[64];

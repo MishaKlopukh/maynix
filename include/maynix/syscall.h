@@ -65,6 +65,10 @@
 #define SYS_PIPE       38
 #define SYS_WM         39
 #define SYS_SH_EXEC    40
+#define SYS_GETENV     41
+#define SYS_SETENV     42
+#define SYS_UNSETENV   43
+#define SYS_ENV_AT     44
 
 #define SEEK_SET       0
 #define SEEK_CUR       1

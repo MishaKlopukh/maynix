@@ -10,7 +10,7 @@
  *   - Launches apps via POSIX `system(cmd)` (SYS_SH_EXEC = 40)
  * ============================================================================ */
 
-#include "../include/libc/gfx.h"
+#include "../include/libc/wm.h"
 
 #define MAX_PANEL  8
 #define MAX_MENU   16
@@ -293,6 +293,11 @@ int main(void) {
     }
 
     g_menu_open = 0;
+    wm_panel_reset(g_title);
+    int pi;
+    for (pi = 0; pi < g_npanel; pi++) {
+        wm_panel_add(&g_panel_lbl[pi * LBL_STRIDE], &g_panel_cmd[pi * CMD_STRIDE]);
+    }
     m_draw();
 
     while (1) {
@@ -348,5 +353,6 @@ int main(void) {
             }
         }
     }
+    wm_panel_reset((const char *)0);
     return 0;
 }

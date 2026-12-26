@@ -14,11 +14,15 @@ SYNOPSIS
     void *malloc(int words);
     void *calloc(int count, int words);
     void  free(void *ptr);
+    char *getenv(const char *name);
+    int   setenv(const char *name, const char *val, int overwrite);
+    int   unsetenv(const char *name);
 
 DESCRIPTION
-    Provides standard C89 numeric conversion, PRNG, and a coalescing
-    first-fit userspace heap (malloc / calloc / free) backed by a dedicated
-    SHRAM bank allocated via bank_alloc().
+    Provides standard C89 numeric conversion, PRNG, environment variable
+    access (getenv / setenv / unsetenv over SYS_GETENV..SYS_ENV_AT), and
+    a coalescing first-fit userspace heap (malloc / calloc / free) backed
+    by a dedicated SHRAM bank allocated via bank_alloc().
 
 FILES
     /include/libc/stdlib.h

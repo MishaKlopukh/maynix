@@ -363,14 +363,109 @@ int ksys_dispatch(int num, int a0, int a1, int a2) {
     if (num == SYS_RES_REL) { res_release_unit(a0, a1, g_cur_pid + 1); return 0; }
     if (num == SYS_WM)      { return wm_server_call(a0, a1, a2); }
     if (num == SYS_SH_EXEC) { sh_exec_line((const char *)a0); return 0; }
+    if (num == SYS_GETENV)  { return (int)kenv_get((const char *)a0); }
+    if (num == SYS_SETENV)  { return kenv_set((const char *)a0, (const char *)a1, a2); }
+    if (num == SYS_UNSETENV){ return kenv_unset((const char *)a0); }
+    if (num == SYS_ENV_AT)  { return kenv_at(a0, (char *)a1, a2); }
     return -1;
 }
+
+/* ============================================================================
+ * Kernel Environment Variable Store (SHRAM Bank 0: 0x10B00..0x10FFF, 0 LRAM!)
+ *   16 slots * 80 words = 1280 words (key[20] + val[60])
+ * ============================================================================ */
+#define ENV_MAX_SLOTS  16
+#define ENV_SLOT_WORDS 80
+#define ENV_KEY_CAP    20
+#define ENV_VAL_CAP    60
+#define ENV_SHRAM_BASE (SHRAM_BASE + 0x0B00)
+
+static char *kenv_key_ptr(int s) { return (char *)(ENV_SHRAM_BASE + s * ENV_SLOT_WORDS); }
+static char *kenv_val_ptr(int s) { return (char *)(ENV_SHRAM_BASE + s * ENV_SLOT_WORDS + ENV_KEY_CAP); }
+
+char *kenv_get(const char *name) {
+    if (!name || !name[0]) return (char *)0;
+    int s;
+    for (s = 0; s < ENV_MAX_SLOTS; s++) {
+        char *kp = kenv_key_ptr(s);
+        if (kp[0] && k_strcmp(kp, name) == 0) return kenv_val_ptr(s);
+    }
+    return (char *)0;
+}
+
+int kenv_set(const char *name, const char *val, int overwrite) {
+    if (!name || !name[0] || !val) return -1;
+    int s, free_s = -1;
+    for (s = 0; s < ENV_MAX_SLOTS; s++) {
+        char *kp = kenv_key_ptr(s);
+        if (kp[0] == 0) { if (free_s < 0) free_s = s; }
+        else if (k_strcmp(kp, name) == 0) {
+            if (!overwrite) return 0;
+            k_strncpy(kenv_val_ptr(s), val, ENV_VAL_CAP);
+            return 0;
+        }
+    }
+    if (free_s < 0) return -1;
+    k_strncpy(kenv_key_ptr(free_s), name, ENV_KEY_CAP);
+    k_strncpy(kenv_val_ptr(free_s), val, ENV_VAL_CAP);
+    return 0;
+}
+
+int kenv_unset(const char *name) {
+    if (!name || !name[0]) return -1;
+    int s;
+    for (s = 0; s < ENV_MAX_SLOTS; s++) {
+        char *kp = kenv_key_ptr(s);
+        if (kp[0] && k_strcmp(kp, name) == 0) { kp[0] = 0; return 0; }
+    }
+    return -1;
+}
+
+int kenv_at(int idx, char *buf, int cap) {
+    if (!buf || cap <= 1 || idx < 0) return -1;
+    int s, seen = 0;
+    for (s = 0; s < ENV_MAX_SLOTS; s++) {
+        char *kp = kenv_key_ptr(s);
+        if (kp[0] == 0) continue;
+        if (seen == idx) {
+            char *vp = kenv_val_ptr(s);
+            int p = 0, i = 0;
+            while (kp[i] && p < cap - 2) buf[p++] = kp[i++];
+            if (p < cap - 1) buf[p++] = '=';
+            i = 0;
+            while (vp[i] && p < cap - 1) buf[p++] = vp[i++];
+            buf[p] = 0;
+            return 0;
+        }
+        seen++;
+    }
+    return -1;
+}
+
+static void kenv_init(void) {
+    int s;
+    for (s = 0; s < ENV_MAX_SLOTS; s++) kenv_key_ptr(s)[0] = 0;
+    kenv_set("PATH", "/bin", 1);
+    kenv_set("INCLUDE_DIRS", "/include:/etc", 1);
+    kenv_set("HOME", "/", 1);
+    kenv_set("SHELL", "/bin/sh", 1);
+    kenv_set("USER", "root", 1);
+    kenv_set("TERM", "maynix", 1);
+}
+
+int  g_mex2_depth;
+int  g_mex2_pid[MEX2_MAX_SLOTS];
+char g_mex2_name[64];
+static int g_next_mex2_pid = 10;
 
 void ksys_init(void) {
     int i;
     for (i = 0; i < MAX_FDS; i++) g_fd_type[i] = FD_NONE;
+    for (i = 0; i < MEX2_MAX_SLOTS; i++) { g_mex2_pid[i] = 0; g_mex2_name[i * 16] = 0; }
+    g_mex2_depth = 0;
     ksys_reset_stdio();
     vmm_map_win(SHRAM_WIN, TILE_SHRAM, 0);
+    kenv_init();
     poke(MAYNIX_ABI_MAGIC_ADDR, MAYNIX_ABI_MAGIC);
     poke(MAYNIX_ABI_SYS_ADDR, fn_addr(ksys_dispatch));
     poke(MAYNIX_ABI_ARCH_ADDR, hw_is_64bit() ? 64 : 32);
@@ -417,12 +512,37 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
             g_cur_argv = prev_argv;
             return -1;
         }
-        vmm_map_win(USER_WIN_A, TILE_SHRAM, 0x8000);
+        if (g_mex2_depth >= MEX2_MAX_SLOTS) {
+            k_puts("exec: max nested MEX2 processes reached\n");
+            g_cur_argc = prev_argc;
+            g_cur_argv = prev_argv;
+            return -1;
+        }
+        int prev_tile = g_win_tile[USER_WIN_A];
+        int prev_off  = g_win_off[USER_WIN_A];
+        int slot = g_mex2_depth;
+        int big_shram = (g_hw.shram_words >= 0x30000);
+        int slot_cap  = big_shram ? 0x8000 : 0x2000;
+        int sh_off    = big_shram ? (0x10000 + slot * 0x8000) : (0x8000 + slot * 0x2000);
+        if (nwords > slot_cap) {
+            k_puts("exec: MEX2 exceeds SHRAM slot\n");
+            g_cur_argc = prev_argc;
+            g_cur_argv = prev_argv;
+            return -1;
+        }
+        g_mex2_depth++;
+        g_mex2_pid[slot] = g_next_mex2_pid++;
+        mfs_ino_get_name(ino, &g_mex2_name[slot * 16]);
+        vmm_map_win(USER_WIN_A, TILE_SHRAM, sh_off);
         int off = 0, tmp[64];
         while (off < nwords) {
             int chunk = (nwords - off < 64) ? (nwords - off) : 64;
             if (mfs_read_at(ino, MEXE_HDR_WORDS + off, tmp, chunk) != chunk) {
                 k_puts("exec: read error\n");
+                g_mex2_pid[slot] = 0;
+                g_mex2_name[slot * 16] = 0;
+                g_mex2_depth--;
+                vmm_map_win(USER_WIN_A, prev_tile, prev_off);
                 g_cur_argc = prev_argc;
                 g_cur_argv = prev_argv;
                 return -1;
@@ -431,7 +551,15 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
             for (k = 0; k < chunk; k++) poke(MEXE_SHRAM_BASE + off + k, tmp[k]);
             off += chunk;
         }
-        entry_addr = MEXE_SHRAM_BASE + entry_off;
+        rc = call_addr(MEXE_SHRAM_BASE + entry_off);
+        g_mex2_pid[slot] = 0;
+        g_mex2_name[slot * 16] = 0;
+        g_mex2_depth--;
+        vmm_map_win(USER_WIN_A, prev_tile, prev_off);
+        g_cur_argc = prev_argc;
+        g_cur_argv = prev_argv;
+        if (out_rc) *out_rc = rc;
+        return 0;
     } else {
         if (nwords <= 0 || nwords > MEXE_MAX_WORDS) {
             k_puts("exec: bad MEXE size\n");

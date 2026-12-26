@@ -11,6 +11,10 @@ int   rand(void);
 void *malloc(int words);
 void *calloc(int count, int words);
 void  free(void *ptr);
+char *getenv(const char *name);
+int   setenv(const char *name, const char *val, int overwrite);
+int   unsetenv(const char *name);
+int   env_at(int idx, char *buf, int cap);
 
 /* Legacy aliases */
 #define u_atoi   atoi

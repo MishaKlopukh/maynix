@@ -59,6 +59,10 @@ int bank_free(int b)                            { return syscall(SYS_BANK_FREE, 
 int bank_map(int slot, int b)                   { return syscall(SYS_BANK_MAP, slot, b, 0); }
 int res_req(int kind)                           { return syscall(SYS_RES_REQ, kind, 0, 0); }
 void res_rel(int kind, int unit_idx)            { syscall(SYS_RES_REL, kind, unit_idx, 0); }
+char *getenv(const char *name)                  { return (char *)syscall(SYS_GETENV, (int)name, 0, 0); }
+int setenv(const char *n, const char *v, int o) { return syscall(SYS_SETENV, (int)n, (int)v, o); }
+int unsetenv(const char *name)                  { return syscall(SYS_UNSETENV, (int)name, 0, 0); }
+int env_at(int idx, char *buf, int cap)         { return syscall(SYS_ENV_AT, idx, (int)buf, cap); }
 
 int u_ticks(void)                               { return syscall(SYS_TICKS, 0, 0, 0); }
 int u_sdiv(int a, int b)                        { return syscall(SYS_SDIV, a, b, 0); }

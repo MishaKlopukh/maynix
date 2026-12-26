@@ -425,7 +425,7 @@ int main(int argc, char **argv) {
         "bank_free(b);putint(s);putc(10);return s;}\n");
     h_write_text("/src/add.s", ".const A 19\nmain:\n    A ~> RA\n    ADD #RA, 23, RA\n    RET\n");
     h_write_text("/src/full_c.c",
-        "#include \"/etc/defs.h\"\ntypedef struct{int x;int y;}pt;\nenum{K=5};\nint g[]={1,2,3};\n"
+        "#include \"defs.h\"\ntypedef struct{int x;int y;}pt;\nenum{K=5};\nint g[]={1,2,3};\n"
         "int main(){pt p;pt *q=&p;p.x=BASE;q->y=K+sizeof(pt);\n"
         "int r=0;int i=0;do{r+=g[i++];}while(i<3);\n"
         "switch(r){case 6:r+=q->x+q->y;break;default:r=0;}\n"
