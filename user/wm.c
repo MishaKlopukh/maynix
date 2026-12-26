@@ -25,7 +25,11 @@
 #include "../kernel/vmm.h"
 #include "../drivers/fb.h"
 
-#define WM_MAX_WINS   8
+#ifdef __MAYN64__
+#define WM_MAX_WINS   64
+#else
+#define WM_MAX_WINS   4
+#endif
 #define WM_MAX_PANEL  8
 #define TITLE_H       18
 
@@ -68,11 +72,12 @@ static int  g_resize_my;
 static int  g_resize_ow;
 static int  g_resize_oh;
 
-/* Per-PID launch metadata for preemptive MEX2 GUI processes (PIDs 1..3) */
-static int   g_task_entry[MAX_PROCS];
-static int   g_task_argc[MAX_PROCS];
-static char *g_task_argv[MAX_PROCS * 4];
-static char  g_task_argbuf[MAX_PROCS * 32];
+/* Per-slot launch metadata for preemptive MEX2 GUI processes (up to WM_MAX_WINS) */
+static int   g_task_pid[WM_MAX_WINS];
+static int   g_task_entry[WM_MAX_WINS];
+static int   g_task_argc[WM_MAX_WINS];
+static char *g_task_argv[WM_MAX_WINS * 4];
+static char  g_task_argbuf[WM_MAX_WINS * 32];
 #define g_wm_cfg_tmp ((char *)(SHRAM_BASE + 0x0400))
 static char  g_wm_cfg_ln[48];
 static char  g_wm_binp[48];
@@ -117,7 +122,7 @@ static void wm_ensure_init(void) {
     g_wm_w = drv_fb_width();
     g_wm_h = drv_fb_height();
     int i;
-    for (i = 0; i < WM_MAX_WINS; i++) { g_win_used[i] = 0; g_win_pending_ev[i] = 0; }
+    for (i = 0; i < WM_MAX_WINS; i++) { g_win_used[i] = 0; g_win_pending_ev[i] = 0; g_task_pid[i] = 0; }
     g_zcount = 0;
     g_wm_focus_wid = -1;
     g_wm_cascade = 0;
@@ -220,11 +225,7 @@ static void wm_draw_grip(int wid) {
 }
 
 static int wm_any_gui_proc(void) {
-    int p;
-    for (p = 1; p < MAX_PROCS; p++) {
-        if (g_proc_state[p] == 1) return 1;
-    }
-    return 0;
+    return proc_count_active() > 0;
 }
 
 static void wm_trigger_full_repaint(void) {
@@ -248,8 +249,9 @@ void wm_on_pid_exit(int pid) {
             g_win_pending_ev[i] = 0;
             wm_z_remove(i);
         }
+        if (g_task_pid[i] == pid) g_task_pid[i] = 0;
     }
-    g_proc_sh_off[pid] = 0;
+    proc_set_sh_off(pid, 0);
     mexe_free_slot(pid);
     if (g_zcount > 0) {
         g_wm_focus_wid = g_zorder[g_zcount - 1];
@@ -261,8 +263,12 @@ void wm_on_pid_exit(int pid) {
 
 static void wm_proc_trampoline(void) {
     int pid = g_cur_pid;
-    ksys_set_argv(g_task_argc[pid], &g_task_argv[pid * 4]);
-    call_addr(g_task_entry[pid]);
+    int ts = -1, i;
+    for (i = 0; i < WM_MAX_WINS; i++) if (g_task_pid[i] == pid) { ts = i; break; }
+    if (ts >= 0) {
+        ksys_set_argv(g_task_argc[ts], &g_task_argv[ts * 4]);
+        call_addr(g_task_entry[ts]);
+    }
 
     proc_irq_mask();
     wm_on_pid_exit(pid);
@@ -280,45 +286,51 @@ static int wm_spawn_cmd(const char *cmd) {
     if (!cmd || !cmd[0]) return -1;
     proc_irq_mask();
 
-    int max_p = (g_hw.shram_words >= 0x40000) ? MAX_PROCS : 4;
-    int slot = -1, p;
-    for (p = 1; p < max_p; p++) {
-        if (g_proc_state[p] == 0) { slot = p; break; }
+    int ts = -1, i;
+    for (i = 0; i < WM_MAX_WINS; i++) {
+        if (g_task_pid[i] == 0) { ts = i; break; }
     }
-    if (slot < 0) { proc_irq_unmask(); return -1; }
+    if (ts < 0) { proc_irq_unmask(); return -1; }
 
-    char *abuf = &g_task_argbuf[slot * 32];
+    char *abuf = &g_task_argbuf[ts * 32];
     int argc = 0, pi = 0, ap = 0;
     while (cmd[pi] && argc < 4 && ap < 30) {
         while (cmd[pi] == ' ' || cmd[pi] == '\t') pi++;
         if (!cmd[pi]) break;
-        g_task_argv[slot * 4 + argc] = &abuf[ap];
+        g_task_argv[ts * 4 + argc] = &abuf[ap];
         while (cmd[pi] && cmd[pi] != ' ' && cmd[pi] != '\t' && ap < 30) abuf[ap++] = cmd[pi++];
         abuf[ap++] = 0;
         argc++;
     }
     if (argc == 0) { proc_irq_unmask(); return -1; }
 
-    const char *prog = g_task_argv[slot * 4 + 0];
+    const char *prog = g_task_argv[ts * 4 + 0];
     int ino = mfs_resolve(g_cwd, prog);
     if (ino < 0 || g_inodes[ino].type != FT_BIN) {
         strcpy(g_wm_binp, "/bin/");
         strncat(g_wm_binp, prog, 47);
         ino = mfs_resolve(0, g_wm_binp);
     }
+
+    /* Spawn preemptive PID first so slot = pid matches the PCB */
+    mfs_ino_get_name(ino, g_wm_pname);
+    int pid = proc_spawn_ex(g_wm_pname, fn_addr(wm_proc_trampoline), PRIO_NORMAL, 0);
+    if (pid <= 0) { proc_irq_unmask(); return -1; }
+
     int entry = 0;
-    if (ino <= 0 || mexe_load_slot(ino, slot, &entry) < 0) {
+    if (ino <= 0 || mexe_load_slot(ino, pid, &entry) < 0) {
+        proc_set_state(pid, 0);
         proc_irq_unmask();
         sh_exec_line(cmd);
         return 0;
     }
 
-    int sh_off = mexe_slot_sh_off(slot);
-    g_proc_sh_off[0] = mexe_slot_sh_off(0);
-    g_task_entry[slot] = entry;
-    g_task_argc[slot] = argc;
-    mfs_ino_get_name(ino, g_wm_pname);
-    proc_spawn_ex(g_wm_pname, fn_addr(wm_proc_trampoline), PRIO_NORMAL, sh_off);
+    int sh_off = mexe_slot_sh_off(pid);
+    proc_set_sh_off(0, mexe_slot_sh_off(0));
+    proc_set_sh_off(pid, sh_off);
+    g_task_pid[ts] = pid;
+    g_task_entry[ts] = entry;
+    g_task_argc[ts] = argc;
 
     int caller_is_mde = (g_cur_pid == 0 && !g_preempt_active);
     if (!g_preempt_active) {
@@ -331,7 +343,7 @@ static int wm_spawn_cmd(const char *cmd) {
     if (caller_is_mde) {
         while (wm_any_gui_proc()) {}
         proc_preempt_stop();
-        g_proc_sh_off[0] = 0;
+        proc_set_sh_off(0, 0);
         vmm_map_win(USER_WIN_A, TILE_SHRAM, mexe_slot_sh_off(0));
     }
     return 0;
@@ -442,6 +454,7 @@ static int wm_filter_client_event(int wid, int ev) {
     return 0;
 }
 
+#ifdef __MAYN64__
 static int wm_is_occluded(int wid) {
     int i, above = 0;
     int x1 = g_win_x[wid], y1 = g_win_y[wid], r1 = x1 + g_win_w[wid], b1 = y1 + g_win_h[wid];
@@ -454,6 +467,9 @@ static int wm_is_occluded(int wid) {
     }
     return 0;
 }
+#else
+static int wm_is_occluded(int wid) { (void)wid; return 1; }
+#endif
 
 /* Kernel SYS_WM (39) server dispatcher for standalone <libc/wm.h> apps */
 int wm_server_call(int op, int a1, int a2) {

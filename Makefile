@@ -122,14 +122,18 @@ $(OBJ)/crt0.32.mo: kernel/crt0.masm $(AS_MAYN) | $(OBJ)
 
 HDRS := $(wildcard include/maynix/*.h include/libc/*.h kernel/*.h drivers/*.h toolchain/*.h user/*.h)
 
-$(OBJ)/%.masm: %.c $(HDRS) $(CC_MAYN) | $(OBJ)
+$(OBJ)/%.64.masm: %.c $(HDRS) $(CC_MAYN) | $(OBJ)
 	@mkdir -p $(dir $@)
-	$(CC_MAYN) -c -O2 --soc $(CURDIR)/include/maynix/soc.masm -o $@ $<
+	$(CC_MAYN) -c -O2 -D__MAYN64__=1 --soc $(CURDIR)/include/maynix/soc.masm -o $@ $<
 
-$(OBJ)/%.64.mo: $(OBJ)/%.masm $(AS_MAYN)
+$(OBJ)/%.32.masm: %.c $(HDRS) $(CC_MAYN) | $(OBJ)
+	@mkdir -p $(dir $@)
+	$(CC_MAYN) -c -O2 -D__MAYN32__=1 --soc $(CURDIR)/include/maynix/soc.masm -o $@ $<
+
+$(OBJ)/%.64.mo: $(OBJ)/%.64.masm $(AS_MAYN)
 	$(AS_MAYN) -c -O2 -o $@ $<
 
-$(OBJ)/%.32.mo: $(OBJ)/%.masm $(AS_MAYN)
+$(OBJ)/%.32.mo: $(OBJ)/%.32.masm $(AS_MAYN)
 	$(AS_MAYN) -32 -c -O2 -o $@ $<
 
 # Link all 22 relocatable MOBJ objects with maynix_ld!
@@ -173,13 +177,13 @@ $(BUILD)/maynix32.img: $(BUILD)/mkdisk $(BUILD)/stage2_32.bin $(BUILD)/maynix32.
 		$(MKDISK_SRCS) -o $@
 
 run: all
-	$(EMU64) -n 4 -s 262144 -B $(BUILD)/maynix64.img -c 0:$(BUILD)/stage1_64.bin
+	$(EMU64) -n 4 -s 4194304 -B $(BUILD)/maynix64.img -c 0:$(BUILD)/stage1_64.bin
 
 run32: all
 	$(EMU32) -n 4 -s 262144 -B $(BUILD)/maynix32.img -c 0:$(BUILD)/stage1_32.bin
 
 run-gui: all
-	printf 'wm -i\nhalt\n' | $(EMU64) -n 4 -s 262144 -G -B $(BUILD)/maynix64.img -c 0:$(BUILD)/stage1_64.bin
+	printf 'wm -i\nhalt\n' | $(EMU64) -n 4 -s 4194304 -G -B $(BUILD)/maynix64.img -c 0:$(BUILD)/stage1_64.bin
 
 run-wm: run-gui
 

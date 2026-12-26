@@ -5,24 +5,33 @@
 #include "../include/libc/string.h"
 #include "io.h"
 
-#define MAX_PROCS     8
-#define PROC_STK_SIZE 256
+#ifdef __MAYN64__
+#define MAX_PROCS     1024
+#else
+#define MAX_PROCS     32
+#endif
 
 #define PRIO_HIGH     0
 #define PRIO_NORMAL   1
 #define PRIO_LOW      2
 
-extern int  g_proc_state[MAX_PROCS];
-extern char g_proc_name[128]; /* MAX_PROCS * 16 */
-extern int  g_proc_ticks[MAX_PROCS];
-extern int  g_proc_prio[MAX_PROCS];
-extern int  g_proc_sh_off[MAX_PROCS];
 extern int  g_cur_pid;
+extern int  g_proc_high_pid;
 extern int  g_sched_irqs;
 extern int  g_sched_switches;
 extern int  g_preempt_active;
 
 void proc_init(void);
+int  proc_max(void);
+int  proc_get_state(int pid);
+void proc_set_state(int pid, int st);
+int  proc_get_prio(int pid);
+int  proc_get_ticks(int pid);
+int  proc_get_sh_off(int pid);
+void proc_set_sh_off(int pid, int off);
+void proc_get_name(int pid, char *out);
+int  proc_count_active(void);
+
 int  proc_spawn(const char *name, int entry_addr);
 int  proc_spawn_prio(const char *name, int entry_addr, int prio);
 int  proc_spawn_ex(const char *name, int entry_addr, int prio, int sh_off);

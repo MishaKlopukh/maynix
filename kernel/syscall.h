@@ -6,12 +6,18 @@
 #include "../include/maynix/exec.h"
 #include "fs.h"
 
+#ifdef __MAYN64__
+#define MEX2_MAX_SLOTS 64
+#define KEXEC_BUF_WORDS 512
+#else
 #define MEX2_MAX_SLOTS 8
+#define KEXEC_BUF_WORDS 384
+#endif
 
-extern int  g_exec_buf[512];
+extern int  g_exec_buf[KEXEC_BUF_WORDS];
 extern int  g_mex2_depth;
 extern int  g_mex2_pid[MEX2_MAX_SLOTS];
-extern char g_mex2_name[128];
+extern char g_mex2_name[MEX2_MAX_SLOTS * 16];
 
 void  ksys_init(void);
 void  ksys_reset_stdio(void);

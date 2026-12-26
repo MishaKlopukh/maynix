@@ -2684,6 +2684,10 @@ int main(int argc, char **argv) {
     org_addr     = mexe_mode ? (uint64_t)peek(CC_IPC_BASE + 7) : 0x40;
     in_path      = "<shram>";
 #else
+#ifndef __MAYN__
+    const char *cli_defs[16];
+    int n_cli_defs = 0;
+#endif
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) out_path = argv[++i];
         else if (strcmp(argv[i], "-c") == 0) compile_only = 1;
@@ -2691,6 +2695,9 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--org") == 0 && i + 1 < argc) org_addr = strtoull(argv[++i], NULL, 0);
         else if (strcmp(argv[i], "--sp") == 0 && i + 1 < argc) sp_addr = strtoull(argv[++i], NULL, 0);
         else if (strcmp(argv[i], "--soc") == 0 && i + 1 < argc) soc_path = argv[++i];
+        else if (argv[i][0] == '-' && argv[i][1] == 'D' && argv[i][2] != '\0') {
+            if (n_cli_defs < 16) cli_defs[n_cli_defs++] = argv[i] + 2;
+        }
         else if (strcmp(argv[i], "-O0") == 0) opt_level = 0;
         else if (strcmp(argv[i], "-O1") == 0) opt_level = 1;
         else if (strcmp(argv[i], "-O2") == 0) opt_level = 2;
@@ -2709,6 +2716,21 @@ int main(int argc, char **argv) {
 
     pp_macros   = calloc(MAX_MACROS,   sizeof(macro_t));
     structs     = calloc(MAX_STRUCTS,  sizeof(struct_def_t));
+#ifndef __MAYN__
+    for (int i = 0; i < n_cli_defs; i++) {
+        char dname[64];
+        const char *eq = strchr(cli_defs[i], '=');
+        if (eq) {
+            size_t kl = (size_t)(eq - cli_defs[i]);
+            if (kl > 63) kl = 63;
+            memcpy(dname, cli_defs[i], kl); dname[kl] = '\0';
+            pp_define(dname, eq + 1);
+        } else {
+            strncpy(dname, cli_defs[i], 63); dname[63] = '\0';
+            pp_define(dname, "1");
+        }
+    }
+#endif
     typedefs    = calloc(MAX_TYPEDEFS, sizeof(typedef_t));
     enum_consts = calloc(MAX_ENUMS,    sizeof(enum_const_t));
     globals     = calloc(MAX_GLOBALS,  sizeof(global_t));

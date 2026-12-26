@@ -10,7 +10,7 @@
 #include "../user/wm.h"
 #include "../user/sh.h"
 
-int g_exec_buf[512];
+int g_exec_buf[KEXEC_BUF_WORDS];
 static int g_gfx_x;
 static int g_gfx_y;
 static int g_gfx_bg;
@@ -24,8 +24,13 @@ static int g_gfx_bg;
 #define FD_PIPE_W  5
 #define FD_TTY     6
 
+#ifdef __MAYN64__
 #define MAX_PIPES  2
-#define KPIPE_CAP  256
+#define KPIPE_CAP  512
+#else
+#define MAX_PIPES  2
+#define KPIPE_CAP  192
+#endif
 
 static int  g_fd_type[MAX_FDS];
 static int  g_fd_ino[MAX_FDS];
@@ -455,7 +460,7 @@ static void kenv_init(void) {
 
 int  g_mex2_depth;
 int  g_mex2_pid[MEX2_MAX_SLOTS];
-char g_mex2_name[128];
+char g_mex2_name[MEX2_MAX_SLOTS * 16];
 static int g_next_mex2_pid = 10;
 
 void ksys_init(void) {
@@ -525,7 +530,7 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
         int slot = g_mex2_depth;
         int sh_off   = mexe_slot_sh_off(slot);
         int slot_cap = (g_hw.shram_words >= 0x40000) ? 0x4000 : 0x2000;
-        int max_s    = (g_hw.shram_words >= 0x40000) ? MEX2_MAX_SLOTS : 4;
+        int max_s    = mexe_max_slots();
         if (slot >= max_s || nwords > slot_cap) {
             k_puts("exec: MEX2 exceeds SHRAM slot\n");
             g_cur_argc = prev_argc;
@@ -585,10 +590,23 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
 }
 
 int mexe_slot_sh_off(int slot) {
-    /* On >=256Kw SHRAM: 8 * 16Kw slots at 0x10000..0x2FFFF (stacks at 0x30000)
-     * On 64Kw SHRAM:    4 * 8Kw  slots at 0x8000..0xFFFF */
-    if (g_hw.shram_words >= 0x40000) return 0x10000 + slot * 0x4000;
+    /* >=1.25Mw SHRAM: 16Kw slots starting at 0x120000 (PCBs at 0x10000, 1024*1Kw stacks at 0x20000)
+     * 256Kw SHRAM:    16Kw slots starting at 0x14000  (PCBs at 0x10000, 16*512w stacks at 0x12000)
+     * 64Kw SHRAM:      8Kw slots starting at 0x8000 */
+    if (g_hw.shram_words >= 0x140000) return 0x120000 + slot * 0x4000;
+    if (g_hw.shram_words >= 0x40000)  return 0x14000  + slot * 0x4000;
     return 0x8000 + slot * 0x2000;
+}
+
+static int mexe_max_slots(void) {
+    if (g_hw.shram_words >= 0x140000) {
+        int m = (g_hw.shram_words - 0x120000) >> 14;
+        return (m < MEX2_MAX_SLOTS) ? m : MEX2_MAX_SLOTS;
+    }
+    if (g_hw.shram_words >= 0x40000) {
+        return (11 < MEX2_MAX_SLOTS) ? 11 : MEX2_MAX_SLOTS;
+    }
+    return 4;
 }
 
 void ksys_set_argv(int argc, char **argv) {
@@ -608,7 +626,7 @@ int mexe_load_slot(int ino, int slot, int *out_entry) {
     int entry_off = hdr[2];
     int nwords    = hdr[3];
     int slot_cap  = (g_hw.shram_words >= 0x40000) ? 0x4000 : 0x2000;
-    int max_s     = (g_hw.shram_words >= 0x40000) ? MEX2_MAX_SLOTS : 4;
+    int max_s     = mexe_max_slots();
     if (slot >= max_s || nwords <= 0 || nwords > slot_cap) return -1;
 
     int prev_tile = g_win_tile[USER_WIN_A];

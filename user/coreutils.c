@@ -81,7 +81,7 @@ int cmd_cat(const char *path) {
 int cmd_ps(void) {
     int i;
     k_puts("PID  CORE  PRI  RES  STATE   RC    TICKS   NAME\n");
-    k_puts("  0     0    2    0  RUN     0     "); k_putint(g_proc_ticks[0]); k_puts("      init\n");
+    k_puts("  0     0    2    0  RUN     0     "); k_putint(proc_get_ticks(0)); k_puts("      init\n");
     k_puts("  1     0    1    0  RUN     0     "); k_putint(hw_cycles() >> 10); k_puts("      sh\n");
     if (wm_is_running()) {
         k_puts("  2     0    1    0  RUN     0     "); k_putint(hw_cycles() >> 10); k_puts("      wm\n");
@@ -94,14 +94,18 @@ int cmd_ps(void) {
             k_puts(&g_mex2_name[i * 16]); k_putc('\n');
         }
     }
-    for (i = 1; i < MAX_PROCS; i++) {
-        if (g_proc_name[i * 16] != 0) {
+    int max_p = (g_proc_high_pid > 0) ? g_proc_high_pid : 3;
+    if (max_p >= proc_max()) max_p = proc_max() - 1;
+    for (i = 1; i <= max_p; i++) {
+        char pname[16];
+        proc_get_name(i, pname);
+        if (pname[0] != 0) {
             k_puts("  "); k_putint(i + 1); k_puts("     0    ");
-            k_putint(g_proc_prio[i]); k_puts("    0  ");
-            k_puts(g_proc_state[i] ? "READY   " : "DONE    ");
+            k_putint(proc_get_prio(i)); k_puts("    0  ");
+            k_puts(proc_get_state(i) ? "READY   " : "DONE    ");
             k_puts("0     ");
-            k_putint(g_proc_ticks[i]); k_puts("      ");
-            k_puts(&g_proc_name[i * 16]); k_putc('\n');
+            k_putint(proc_get_ticks(i)); k_puts("      ");
+            k_puts(pname); k_putc('\n');
         }
     }
     for (i = 0; i < SMP_RQ_SLOTS; i++) {

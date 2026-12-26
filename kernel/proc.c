@@ -1,30 +1,51 @@
+/* ============================================================================
+ * MAYNIX Preemptive Priority Process Scheduler (`kernel/proc.c`)
+ *
+ *   Architecture-scaled PCB & Stack Architecture:
+ *     - MAYN64 (`-D__MAYN64__`): up to 1,024 concurrent processes!
+ *     - MAYN32 (`-D__MAYN32__`): up to 32 concurrent processes!
+ *     - On >=256Kw SHRAM: PCBs live in SHRAM (0x10000, 32w/PCB, 0 LRAM!) and
+ *       every process gets its own private SHRAM stack mapped into USER_WIN_B
+ *       (0x70000) alongside its private MEX2 code/data bank in USER_WIN_A
+ *       (0x60000), both swapped atomically on every timer-IRQ context switch!
+ *     - On 64Kw SHRAM (RTL / minimal emu): compact 4-slot LRAM fallback.
+ * ============================================================================ */
+
 #include "proc.h"
 #include "vmm.h"
 #include "res.h"
 #include "../user/wm.h"
 
-int  g_proc_state[MAX_PROCS];
-char g_proc_name[128]; /* MAX_PROCS * 16 */
-int  g_proc_ip[MAX_PROCS];
-int  g_proc_rp[MAX_PROCS];
-int  g_proc_sp[MAX_PROCS];
-int  g_proc_fp[MAX_PROCS];
-int  g_proc_ra[MAX_PROCS];
-int  g_proc_rb[MAX_PROCS];
-int  g_proc_rc[MAX_PROCS];
-int  g_proc_alua[MAX_PROCS];
-int  g_proc_alub[MAX_PROCS];
-int  g_proc_ticks[MAX_PROCS];
-int  g_proc_prio[MAX_PROCS];
-int  g_proc_slice[MAX_PROCS];
-int  g_proc_wait[MAX_PROCS];
-int  g_proc_sh_off[MAX_PROCS];
-int  g_proc_stacks[600]; /* 3 * 200w LRAM fallback on 64Kw SHRAM; >=256Kw SHRAM uses 7 * 512w in USER_WIN_B! */
+#define PCB_WORDS      32
+#define PCB_STATE      0
+#define PCB_IP         1
+#define PCB_RP         2
+#define PCB_SP         3
+#define PCB_FP         4
+#define PCB_RA         5
+#define PCB_RB         6
+#define PCB_RC         7
+#define PCB_ALUA       8
+#define PCB_ALUB       9
+#define PCB_TICKS      10
+#define PCB_PRIO       11
+#define PCB_SLICE      12
+#define PCB_WAIT       13
+#define PCB_SH_OFF     14
+#define PCB_STK_OFF    15
+#define PCB_NAME0      16 /* 4 words = 16 chars */
 
-int  g_cur_pid;
-int  g_sched_irqs;
-int  g_sched_switches;
-int  g_preempt_active;
+#define PCB_SHRAM_BASE 0x10000
+
+/* Compact LRAM fallback when SHRAM < 256Kw (e.g. 64Kw RTL) */
+static int g_lram_pcb[4 * PCB_WORDS];
+static int g_lram_stacks[480]; /* 3 * 160w for PIDs 1..3 */
+
+int g_cur_pid;
+int g_proc_high_pid;
+int g_sched_irqs;
+int g_sched_switches;
+int g_preempt_active;
 
 int g_isr_ra;
 int g_isr_rb;
@@ -37,21 +58,172 @@ int g_isr_alub;
 int g_isr_ip;
 int g_isr_stack[64];
 
-void proc_init(void) {
-    int i;
-    for (i = 0; i < MAX_PROCS; i++) {
-        g_proc_state[i] = 0;
-        g_proc_ticks[i] = 0;
-        g_proc_prio[i]  = PRIO_NORMAL;
-        g_proc_slice[i] = 2;
-        g_proc_wait[i]  = 0;
-        g_proc_sh_off[i] = 0;
-        g_proc_name[i * 16] = 0;
+static int proc_use_shram(void) {
+    return (g_hw.shram_words >= 0x40000);
+}
+
+int proc_max(void) {
+    if (!proc_use_shram()) return 4;
+    if (g_hw.shram_words >= 0x140000) return MAX_PROCS; /* >=1.25Mw -> full 1024 (64b) / 32 (32b) */
+    int m = 16;
+    return (m < MAX_PROCS) ? m : MAX_PROCS;
+}
+
+static int proc_stk_sh_off(int pid) {
+    if (g_hw.shram_words >= 0x140000) return 0x20000 + pid * 0x400; /* 1024w stack per proc */
+    return 0x12000 + pid * 0x200; /* 512w stack on 256Kw SHRAM */
+}
+
+static int proc_stk_top_vaddr(void) {
+    if (g_hw.shram_words >= 0x140000) return USER_WIN_B_BASE + 1020;
+    return USER_WIN_B_BASE + 508;
+}
+
+/* Direct PCB access (caller must have SCRATCH_WIN mapped to PCB_SHRAM_BASE when proc_use_shram()) */
+static int pcb_rd_raw(int pid, int fld) {
+    if (proc_use_shram()) return peek(SCRATCH_BASE + pid * PCB_WORDS + fld);
+    return g_lram_pcb[pid * PCB_WORDS + fld];
+}
+
+static void pcb_wr_raw(int pid, int fld, int val) {
+    if (proc_use_shram()) poke(SCRATCH_BASE + pid * PCB_WORDS + fld, val);
+    else g_lram_pcb[pid * PCB_WORDS + fld] = val;
+}
+
+static int pcb_rd(int pid, int fld) {
+    if (!proc_use_shram()) return g_lram_pcb[pid * PCB_WORDS + fld];
+    int en = peek(MMIO_INT_ENABLE);
+    if (en) poke(MMIO_INT_ENABLE, 0);
+    int sm = peek(0x0008), st = g_win_tile[SCRATCH_WIN], so = g_win_off[SCRATCH_WIN];
+    vmm_map_win(SCRATCH_WIN, TILE_SHRAM, PCB_SHRAM_BASE);
+    int v = peek(SCRATCH_BASE + pid * PCB_WORDS + fld);
+    vmm_map_win(SCRATCH_WIN, st, so);
+    poke(0x0008, sm);
+    if (en) poke(MMIO_INT_ENABLE, 1);
+    return v;
+}
+
+static void pcb_wr(int pid, int fld, int val) {
+    if (!proc_use_shram()) { g_lram_pcb[pid * PCB_WORDS + fld] = val; return; }
+    int en = peek(MMIO_INT_ENABLE);
+    if (en) poke(MMIO_INT_ENABLE, 0);
+    int sm = peek(0x0008), st = g_win_tile[SCRATCH_WIN], so = g_win_off[SCRATCH_WIN];
+    vmm_map_win(SCRATCH_WIN, TILE_SHRAM, PCB_SHRAM_BASE);
+    poke(SCRATCH_BASE + pid * PCB_WORDS + fld, val);
+    vmm_map_win(SCRATCH_WIN, st, so);
+    poke(0x0008, sm);
+    if (en) poke(MMIO_INT_ENABLE, 1);
+}
+
+static void pcb_set_name_raw(int pid, const char *name) {
+    char tmp[16];
+    int k;
+    for (k = 0; k < 16; k++) tmp[k] = 0;
+    if (name) strncpy(tmp, name, 16);
+    for (k = 0; k < 4; k++) {
+        int w = ((tmp[k * 4 + 0] & 255) << 24) | ((tmp[k * 4 + 1] & 255) << 16) |
+                ((tmp[k * 4 + 2] & 255) << 8)  | (tmp[k * 4 + 3] & 255);
+        pcb_wr_raw(pid, PCB_NAME0 + k, w);
     }
-    g_proc_state[0] = 1;
-    g_proc_prio[0]  = PRIO_LOW;
-    k_strncpy(&g_proc_name[0], "init", 16);
+}
+
+void proc_get_name(int pid, char *out) {
+    int k;
+    for (k = 0; k < 4; k++) {
+        int w = pcb_rd(pid, PCB_NAME0 + k);
+        out[k * 4 + 0] = (w >> 24) & 255;
+        out[k * 4 + 1] = (w >> 16) & 255;
+        out[k * 4 + 2] = (w >> 8)  & 255;
+        out[k * 4 + 3] = w & 255;
+    }
+    out[15] = 0;
+}
+
+int  proc_get_state(int pid)           { return pcb_rd(pid, PCB_STATE); }
+void proc_set_state(int pid, int st)   { pcb_wr(pid, PCB_STATE, st); }
+int  proc_get_prio(int pid)            { return pcb_rd(pid, PCB_PRIO); }
+int  proc_get_ticks(int pid)           { return pcb_rd(pid, PCB_TICKS); }
+int  proc_get_sh_off(int pid)          { return pcb_rd(pid, PCB_SH_OFF); }
+void proc_set_sh_off(int pid, int off) { pcb_wr(pid, PCB_SH_OFF, off); }
+
+int proc_count_active(void) {
+    int en = peek(MMIO_INT_ENABLE);
+    if (en) poke(MMIO_INT_ENABLE, 0);
+    int sm = peek(0x0008), st = g_win_tile[SCRATCH_WIN], so = g_win_off[SCRATCH_WIN];
+    if (proc_use_shram()) vmm_map_win(SCRATCH_WIN, TILE_SHRAM, PCB_SHRAM_BASE);
+    int cnt = 0, i;
+    for (i = 1; i <= g_proc_high_pid; i++) {
+        if (pcb_rd_raw(i, PCB_STATE) == 1) cnt++;
+    }
+    if (proc_use_shram()) { vmm_map_win(SCRATCH_WIN, st, so); poke(0x0008, sm); }
+    if (en) poke(MMIO_INT_ENABLE, 1);
+    return cnt;
+}
+
+static void proc_exit_current(void) {
+    pcb_wr(g_cur_pid, PCB_STATE, 0);
+    if (g_preempt_active) poke(MMIO_INT_ENABLE, 1);
+    while (1) {}
+}
+
+static void fault_puts(const char *s) {
+    int i = 0;
+    while (s[i]) { putc(s[i]); i++; }
+}
+
+void sched_tick(void);
+
+void proc_handle_fault(void) {
+    int bad = peek(MMIO_FAULT_VEC);
+    int pid = g_cur_pid;
+    char pname[16];
+    proc_get_name(pid, pname);
+    fault_puts("\n[fault] pid=");
+    if (pid >= 10) putc('0' + (pid / 10) % 10);
+    putc('0' + (pid % 10));
+    fault_puts(" ("); fault_puts(pname);
+    fault_puts(") killed: bad addr=0x");
+    int i;
+    for (i = 7; i >= 0; i--) {
+        int d = (bad >> (i * 4)) & 15;
+        putc((d < 10) ? ('0' + d) : ('a' + d - 10));
+    }
+    putc('\n');
+    if (pid > 0 && g_preempt_active) {
+        pcb_wr(pid, PCB_STATE, 0);
+        pcb_wr(pid, PCB_SH_OFF, 0);
+        wm_on_pid_exit(pid);
+        sched_tick();
+    } else {
+        g_isr_ip = 0;
+        poke(MMIO_INT_ENABLE, 0);
+        g_preempt_active = 0;
+        g_cur_pid = 0;
+    }
+}
+
+void proc_init(void) {
+    int maxp = proc_max();
+    int sm = peek(0x0008), st = g_win_tile[SCRATCH_WIN], so = g_win_off[SCRATCH_WIN];
+    if (proc_use_shram()) vmm_map_win(SCRATCH_WIN, TILE_SHRAM, PCB_SHRAM_BASE);
+    int i;
+    for (i = 0; i < maxp; i++) {
+        pcb_wr_raw(i, PCB_STATE, 0);
+        pcb_wr_raw(i, PCB_TICKS, 0);
+        pcb_wr_raw(i, PCB_PRIO, PRIO_NORMAL);
+        pcb_wr_raw(i, PCB_SLICE, 2);
+        pcb_wr_raw(i, PCB_WAIT, 0);
+        pcb_wr_raw(i, PCB_SH_OFF, 0);
+        pcb_wr_raw(i, PCB_STK_OFF, 0);
+        pcb_wr_raw(i, PCB_NAME0, 0);
+    }
+    pcb_wr_raw(0, PCB_STATE, 1);
+    pcb_wr_raw(0, PCB_PRIO, PRIO_LOW);
+    pcb_set_name_raw(0, "init");
+    if (proc_use_shram()) { vmm_map_win(SCRATCH_WIN, st, so); poke(0x0008, sm); }
+
     g_cur_pid = 0;
+    g_proc_high_pid = 0;
     g_sched_irqs = 0;
     g_sched_switches = 0;
     g_preempt_active = 0;
@@ -81,43 +253,6 @@ void proc_init(void) {
     asm("    _mx_fault_isr ~> 0x3F");
 }
 
-static void proc_exit_current(void) {
-    g_proc_state[g_cur_pid] = 0;
-    if (g_preempt_active) poke(MMIO_INT_ENABLE, 1);
-    while (1) {}
-}
-
-static void fault_puts(const char *s) {
-    int i = 0;
-    while (s[i]) { putc(s[i]); i++; }
-}
-
-void proc_handle_fault(void) {
-    int bad = peek(MMIO_FAULT_VEC);
-    int pid = g_cur_pid;
-    fault_puts("\n[fault] pid="); putc('0' + (pid & 7));
-    fault_puts(" ("); fault_puts(&g_proc_name[pid * 16]);
-    fault_puts(") killed: bad addr=0x");
-    int i;
-    for (i = 7; i >= 0; i--) {
-        int d = (bad >> (i * 4)) & 15;
-        putc((d < 10) ? ('0' + d) : ('a' + d - 10));
-    }
-    putc('\n');
-    if (pid > 0 && g_preempt_active) {
-        g_proc_state[pid] = 0;
-        g_proc_sh_off[pid] = 0;
-        wm_on_pid_exit(pid);
-        sched_tick();
-    } else {
-        /* Foreground process fault: reset stack & return cleanly to sh_main */
-        g_isr_ip = 0;
-        poke(MMIO_INT_ENABLE, 0);
-        g_preempt_active = 0;
-        g_cur_pid = 0;
-    }
-}
-
 static int prio_quantum(int prio) {
     if (prio == PRIO_HIGH) return 3;
     if (prio == PRIO_LOW)  return 1;
@@ -125,38 +260,47 @@ static int prio_quantum(int prio) {
 }
 
 int proc_spawn_ex(const char *name, int entry_addr, int prio, int sh_off) {
-    int max_p = (g_hw.shram_words >= 0x40000) ? MAX_PROCS : 4;
-    int pid;
-    for (pid = 1; pid < max_p; pid++) {
-        if (g_proc_state[pid] == 0) {
-            int sp_top;
-            if (g_hw.shram_words >= 0x40000) {
-                /* Map 16Kw SHRAM stack bank (0x30000) into USER_WIN_B (0x70000): 7 * 512w stacks! */
-                vmm_map_win(USER_WIN_B, TILE_SHRAM, 0x30000);
-                sp_top = USER_WIN_B_BASE + (pid - 1) * 512 + 508;
-            } else {
-                sp_top = (int)g_proc_stacks + (pid - 1) * 200 + 196;
-            }
-            k_strncpy(&g_proc_name[pid * 16], name, 16);
-            g_proc_ip[pid]    = entry_addr;
-            g_proc_rp[pid]    = fn_addr(proc_exit_current);
-            g_proc_sp[pid]    = sp_top;
-            g_proc_fp[pid]    = sp_top;
-            g_proc_ra[pid]    = 0;
-            g_proc_rb[pid]    = 0;
-            g_proc_rc[pid]    = 0;
-            g_proc_alua[pid]  = 0;
-            g_proc_alub[pid]  = 0;
-            g_proc_ticks[pid] = 0;
-            g_proc_prio[pid]  = prio;
-            g_proc_slice[pid] = prio_quantum(prio);
-            g_proc_wait[pid]  = 0;
-            g_proc_sh_off[pid] = sh_off;
-            g_proc_state[pid] = 1;
-            return pid;
-        }
+    int maxp = proc_max();
+    int en = peek(MMIO_INT_ENABLE);
+    if (en) poke(MMIO_INT_ENABLE, 0);
+    int sm = peek(0x0008), st = g_win_tile[SCRATCH_WIN], so = g_win_off[SCRATCH_WIN];
+    if (proc_use_shram()) vmm_map_win(SCRATCH_WIN, TILE_SHRAM, PCB_SHRAM_BASE);
+
+    int pid = -1, p;
+    for (p = 1; p < maxp; p++) {
+        if (pcb_rd_raw(p, PCB_STATE) == 0) { pid = p; break; }
     }
-    return -1;
+    if (pid > 0) {
+        int sp_top, stk_off = 0;
+        if (proc_use_shram()) {
+            stk_off = proc_stk_sh_off(pid);
+            sp_top  = proc_stk_top_vaddr();
+        } else {
+            sp_top = (int)g_lram_stacks + (pid - 1) * 160 + 156;
+        }
+        pcb_set_name_raw(pid, name);
+        pcb_wr_raw(pid, PCB_IP,      entry_addr);
+        pcb_wr_raw(pid, PCB_RP,      fn_addr(proc_exit_current));
+        pcb_wr_raw(pid, PCB_SP,      sp_top);
+        pcb_wr_raw(pid, PCB_FP,      sp_top);
+        pcb_wr_raw(pid, PCB_RA,      0);
+        pcb_wr_raw(pid, PCB_RB,      0);
+        pcb_wr_raw(pid, PCB_RC,      0);
+        pcb_wr_raw(pid, PCB_ALUA,    0);
+        pcb_wr_raw(pid, PCB_ALUB,    0);
+        pcb_wr_raw(pid, PCB_TICKS,   0);
+        pcb_wr_raw(pid, PCB_PRIO,    prio);
+        pcb_wr_raw(pid, PCB_SLICE,   prio_quantum(prio));
+        pcb_wr_raw(pid, PCB_WAIT,    0);
+        pcb_wr_raw(pid, PCB_SH_OFF,  sh_off);
+        pcb_wr_raw(pid, PCB_STK_OFF, stk_off);
+        pcb_wr_raw(pid, PCB_STATE,   1);
+        if (pid > g_proc_high_pid) g_proc_high_pid = pid;
+    }
+
+    if (proc_use_shram()) { vmm_map_win(SCRATCH_WIN, st, so); poke(0x0008, sm); }
+    if (en) poke(MMIO_INT_ENABLE, 1);
+    return pid;
 }
 
 int proc_spawn_prio(const char *name, int entry_addr, int prio) {
@@ -164,68 +308,78 @@ int proc_spawn_prio(const char *name, int entry_addr, int prio) {
 }
 
 int proc_spawn(const char *name, int entry_addr) {
-    return proc_spawn_prio(name, entry_addr, PRIO_NORMAL);
-}
-
-static int proc_any_user_ready(void) {
-    int i;
-    for (i = 1; i < MAX_PROCS; i++) if (g_proc_state[i] == 1) return 1;
-    return 0;
+    return proc_spawn_ex(name, entry_addr, PRIO_NORMAL, 0);
 }
 
 void sched_tick(void) {
-    int cur = g_cur_pid;
-    g_proc_ip[cur]   = g_isr_ip;
-    g_proc_rp[cur]   = g_isr_rp;
-    g_proc_sp[cur]   = g_isr_sp;
-    g_proc_fp[cur]   = g_isr_fp;
-    g_proc_ra[cur]   = g_isr_ra;
-    g_proc_rb[cur]   = g_isr_rb;
-    g_proc_rc[cur]   = g_isr_rc;
-    g_proc_alua[cur] = g_isr_alua;
-    g_proc_alub[cur] = g_isr_alub;
-    g_proc_ticks[cur]++;
-    g_sched_irqs++;
-    if (g_proc_slice[cur] > 0) g_proc_slice[cur]--;
+    int sm = peek(0x0008), st = g_win_tile[SCRATCH_WIN], so = g_win_off[SCRATCH_WIN];
+    if (proc_use_shram()) vmm_map_win(SCRATCH_WIN, TILE_SHRAM, PCB_SHRAM_BASE);
 
-    /* Priority + anti-starvation aging selection */
+    int cur = g_cur_pid;
+    pcb_wr_raw(cur, PCB_IP,   g_isr_ip);
+    pcb_wr_raw(cur, PCB_RP,   g_isr_rp);
+    pcb_wr_raw(cur, PCB_SP,   g_isr_sp);
+    pcb_wr_raw(cur, PCB_FP,   g_isr_fp);
+    pcb_wr_raw(cur, PCB_RA,   g_isr_ra);
+    pcb_wr_raw(cur, PCB_RB,   g_isr_rb);
+    pcb_wr_raw(cur, PCB_RC,   g_isr_rc);
+    pcb_wr_raw(cur, PCB_ALUA, g_isr_alua);
+    pcb_wr_raw(cur, PCB_ALUB, g_isr_alub);
+    pcb_wr_raw(cur, PCB_TICKS, pcb_rd_raw(cur, PCB_TICKS) + 1);
+    g_sched_irqs++;
+    int sl = pcb_rd_raw(cur, PCB_SLICE);
+    if (sl > 0) pcb_wr_raw(cur, PCB_SLICE, sl - 1);
+
+    /* Shrink high-water mark when trailing PIDs exit -> O(active_procs) scheduling! */
+    while (g_proc_high_pid > 0 && pcb_rd_raw(g_proc_high_pid, PCB_STATE) == 0) {
+        g_proc_high_pid--;
+    }
+
+    int span = g_proc_high_pid + 1;
     int i;
-    for (i = 0; i < MAX_PROCS; i++) {
-        if (i != cur && g_proc_state[i] == 1) g_proc_wait[i]++;
+    for (i = 0; i < span; i++) {
+        if (i != cur && pcb_rd_raw(i, PCB_STATE) == 1) {
+            pcb_wr_raw(i, PCB_WAIT, pcb_rd_raw(i, PCB_WAIT) + 1);
+        }
     }
 
     int next = cur;
-    if (g_proc_state[cur] != 1 || g_proc_slice[cur] <= 0) {
-        int best_eff = 99, tries;
-        for (tries = 1; tries <= MAX_PROCS; tries++) {
-            int cand = (cur + tries) & (MAX_PROCS - 1);
-            if (g_proc_state[cand] != 1) continue;
-            int eff = g_proc_prio[cand];
-            if (g_proc_wait[cand] >= 6 && eff > 0) eff--;
+    if (pcb_rd_raw(cur, PCB_STATE) != 1 || pcb_rd_raw(cur, PCB_SLICE) <= 0) {
+        int best_eff = 99, tries, cand = cur;
+        for (tries = 0; tries < span; tries++) {
+            cand++;
+            if (cand >= span) cand = 0;
+            if (pcb_rd_raw(cand, PCB_STATE) != 1) continue;
+            int eff = pcb_rd_raw(cand, PCB_PRIO);
+            if (pcb_rd_raw(cand, PCB_WAIT) >= 6 && eff > 0) eff--;
             if (eff < best_eff) { best_eff = eff; next = cand; }
         }
-        g_proc_slice[next] = prio_quantum(g_proc_prio[next]);
-        g_proc_wait[next]  = 0;
+        pcb_wr_raw(next, PCB_SLICE, prio_quantum(pcb_rd_raw(next, PCB_PRIO)));
+        pcb_wr_raw(next, PCB_WAIT, 0);
     }
+
+    int next_sh  = pcb_rd_raw(next, PCB_SH_OFF);
+    int next_stk = pcb_rd_raw(next, PCB_STK_OFF);
     if (next != cur) {
         g_sched_switches++;
         g_cur_pid = next;
-        if (g_proc_sh_off[next] != 0) {
-            int saved_mux_idx = peek(0x0008);
-            vmm_map_win(USER_WIN_A, TILE_SHRAM, g_proc_sh_off[next]);
-            poke(0x0008, saved_mux_idx);
-        }
     }
 
-    g_isr_ip   = g_proc_ip[g_cur_pid];
-    g_isr_rp   = g_proc_rp[g_cur_pid];
-    g_isr_sp   = g_proc_sp[g_cur_pid];
-    g_isr_fp   = g_proc_fp[g_cur_pid];
-    g_isr_ra   = g_proc_ra[g_cur_pid];
-    g_isr_rb   = g_proc_rb[g_cur_pid];
-    g_isr_rc   = g_proc_rc[g_cur_pid];
-    g_isr_alua = g_proc_alua[g_cur_pid];
-    g_isr_alub = g_proc_alub[g_cur_pid];
+    g_isr_ip   = pcb_rd_raw(g_cur_pid, PCB_IP);
+    g_isr_rp   = pcb_rd_raw(g_cur_pid, PCB_RP);
+    g_isr_sp   = pcb_rd_raw(g_cur_pid, PCB_SP);
+    g_isr_fp   = pcb_rd_raw(g_cur_pid, PCB_FP);
+    g_isr_ra   = pcb_rd_raw(g_cur_pid, PCB_RA);
+    g_isr_rb   = pcb_rd_raw(g_cur_pid, PCB_RB);
+    g_isr_rc   = pcb_rd_raw(g_cur_pid, PCB_RC);
+    g_isr_alua = pcb_rd_raw(g_cur_pid, PCB_ALUA);
+    g_isr_alub = pcb_rd_raw(g_cur_pid, PCB_ALUB);
+
+    if (next != cur) {
+        if (next_sh  != 0) vmm_map_win(USER_WIN_A, TILE_SHRAM, next_sh);
+        if (next_stk != 0) vmm_map_win(USER_WIN_B, TILE_SHRAM, next_stk);
+    }
+    if (proc_use_shram()) { vmm_map_win(SCRATCH_WIN, st, so); poke(0x0008, sm); }
 }
 
 void proc_run_preempt(int period) {
@@ -258,14 +412,14 @@ void proc_run_preempt(int period) {
     g_sched_irqs = 0;
     g_sched_switches = 0;
     g_cur_pid = 0;
-    g_proc_state[0] = 1;
+    pcb_wr(0, PCB_STATE, 1);
     g_preempt_active = 1;
     asm("    _mx_preempt_isr ~> 0x38");
     poke(MMIO_INT_PEND, 1);
     poke(MMIO_INT_PERIOD, period);
     poke(MMIO_INT_ENABLE, 1);
 
-    while (proc_any_user_ready()) {}
+    while (proc_count_active() > 0) {}
 
     poke(MMIO_INT_ENABLE, 0);
     poke(MMIO_INT_PERIOD, 0);
@@ -276,7 +430,7 @@ void proc_run_preempt(int period) {
 void proc_preempt_start(int period) {
     if (g_preempt_active) return;
     g_cur_pid = 0;
-    g_proc_state[0] = 1;
+    pcb_wr(0, PCB_STATE, 1);
     g_preempt_active = 1;
     asm("    _mx_preempt_isr ~> 0x38");
     poke(MMIO_INT_PEND, 1);

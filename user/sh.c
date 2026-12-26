@@ -19,8 +19,13 @@
 int g_last_rc;
 int g_sh_halt;
 
+#ifdef __MAYN64__
 #define SH_MAX_ARGS 12
 char g_argv_buf[384]; /* 12 * 32 */
+#else
+#define SH_MAX_ARGS 8
+char g_argv_buf[256]; /* 8 * 32 */
+#endif
 static char g_sh_tmp[96];
 static char g_sh_key[24];
 static char g_sh_exp[SH_MAX_ARGS * 32];
