@@ -45,5 +45,22 @@
 #define SYS_BANK_MAP   18
 #define SYS_SDIV       19
 #define SYS_SMOD       20
+#define SYS_STAT       21
+#define SYS_READDIR    22
+#define SYS_GETCWD     23
+#define SYS_ARGC       24
+#define SYS_ARGV       25
+#define SYS_CC_RUN     26
+#define SYS_AS_RUN     27
+#define SYS_LD_RUN     28
+#define SYS_SYSINFO    29
+#define SYS_RENAME     30
+#define SYS_MFS_READ   31
+
+typedef struct {
+    int type;
+    int size;
+    int ino;
+} mstat_t;
 
 #endif

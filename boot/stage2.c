@@ -92,6 +92,12 @@ int main(void) {
     int kern_secs  = peek(BLK_BUF + 7);
     int kern_entry = peek(BLK_BUF + 8);
     int mfs_lba    = peek(BLK_BUF + 9);
+    int cc_lba     = peek(BLK_BUF + 10);
+    int cc_secs    = peek(BLK_BUF + 11);
+    int as_lba     = peek(BLK_BUF + 12);
+    int as_secs    = peek(BLK_BUF + 13);
+    int ld_lba     = peek(BLK_BUF + 14);
+    int ld_secs    = peek(BLK_BUF + 15);
 
     /* Load kernel sectors into LRAM 0x0000.. (skipping MMIO 0x0000..0x003F) */
     int sec;
@@ -102,7 +108,7 @@ int main(void) {
         int w;
         for (w = 0; w < 256; w++) {
             int val = peek(BLK_BUF + w);
-            if (dst >= 0x40 && dst < 0xDF00) {
+            if (dst >= 0x40 && dst < 0xEF00) {
                 poke(dst, val);
             }
             dst++;
@@ -119,6 +125,12 @@ int main(void) {
     poke(SHRAM_BASE + 5, kern_secs * 256);
     poke(SHRAM_BASE + 6, 2); /* boot_stage = 2 */
     poke(SHRAM_BASE + 7, hw_cycles() - t0);
+    poke(SHRAM_BASE + 8, cc_lba);
+    poke(SHRAM_BASE + 9, cc_secs);
+    poke(SHRAM_BASE + 10, as_lba);
+    poke(SHRAM_BASE + 11, as_secs);
+    poke(SHRAM_BASE + 12, ld_lba);
+    poke(SHRAM_BASE + 13, ld_secs);
 
     s2_puts("[S2] MAYNIX Stage-2: ");
     s2_puts(is64 ? "MAYN64" : "MAYN32");

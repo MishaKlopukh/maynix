@@ -18,27 +18,41 @@
  *     hoisted stack frames, direct-operand ALU chaining, branch fusion, peephole
  */
 
+#ifndef __MAYN__
 #include <ctype.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#else
+#include "../include/libc/selfhost.h"
+#endif
 
 /* -------------------------------------------------------------------------- */
 /* Error & String Buffer Helpers                                              */
 /* -------------------------------------------------------------------------- */
 static int opt_level = 2;
+static int mexe_mode = 0;
+static int mexe_used_div = 0;
 static int src_line = 1;
 static int cur_tok_line = 1;
 
 static void die(const char *fmt, ...) {
-    va_list ap;
     fprintf(stderr, "mayn_cc error (line %d): ", cur_tok_line ? cur_tok_line : src_line);
+#ifdef __MAYN__
+    char buf[128];
+    int *ap = (int *)&fmt + 1;
+    sh_vfmt(buf, sizeof(buf), fmt, ap);
+    sh_puts_con(buf);
+    putc('\n');
+#else
+    va_list ap;
     va_start(ap, fmt);
     vfprintf(stderr, fmt, ap);
     va_end(ap);
     fprintf(stderr, "\n");
+#endif
     exit(1);
 }
 
@@ -50,7 +64,11 @@ typedef struct {
 
 static void sb_append(sbuf_t *sb, const char *s, size_t n) {
     if (sb->len + n + 1 > sb->cap) {
+#ifdef __MAYN__
+        sb->cap = sb->cap ? sb->cap * 2 : 256;
+#else
         sb->cap = sb->cap ? sb->cap * 2 : 4096;
+#endif
         while (sb->len + n + 1 > sb->cap) sb->cap *= 2;
         sb->data = realloc(sb->data, sb->cap);
         if (!sb->data) die("out of memory");
@@ -65,14 +83,26 @@ static void sb_putc(sbuf_t *sb, char c) { sb_append(sb, &c, 1); }
 /* -------------------------------------------------------------------------- */
 /* Preprocessor (#include, #define, #ifdef/#ifndef/#else/#endif)              */
 /* -------------------------------------------------------------------------- */
-#define MAX_MACROS 256
+#ifdef __MAYN__
+#define MAX_MACROS   16
+#define CC_NAME_LEN  24
+#define CC_BODY_LEN  64
+#define MAX_ARGS     8
+#define MAX_LINITS   16
+#else
+#define MAX_MACROS   256
+#define CC_NAME_LEN  64
+#define CC_BODY_LEN  256
+#define MAX_ARGS     16
+#define MAX_LINITS   64
+#endif
 typedef struct {
-    char name[64];
-    char body[256];
+    char name[CC_NAME_LEN];
+    char body[CC_BODY_LEN];
 } macro_t;
 
-static macro_t pp_macros[MAX_MACROS];
-static int     n_pp_macros;
+static macro_t *pp_macros = NULL;
+static int      n_pp_macros = 0;
 
 static macro_t *pp_find(const char *name) {
     for (int i = n_pp_macros - 1; i >= 0; i--) {
@@ -92,6 +122,16 @@ static void pp_define(const char *name, const char *body) {
 }
 
 static char *read_file_text(const char *path) {
+#ifdef __MAYN__
+    (void)path;
+    int len = peek(CC_IPC_BASE + 3);
+    char *buf = (char *)malloc(len + 2);
+    if (!buf) die("out of memory");
+    int i;
+    for (i = 0; i < len; i++) buf[i] = peek(CC_SRC_BASE + i);
+    buf[len] = 0;
+    return buf;
+#else
     FILE *f = fopen(path, "rb");
     if (!f) return NULL;
     fseek(f, 0, SEEK_END);
@@ -103,6 +143,7 @@ static char *read_file_text(const char *path) {
     buf[sz] = '\0';
     fclose(f);
     return buf;
+#endif
 }
 
 static void pp_expand_line(sbuf_t *out, const char *line, int depth) {
@@ -164,9 +205,25 @@ static void preprocess_file(sbuf_t *out, const char *path, int inc_depth) {
                 name[k] = '\0';
                 cond_stack[cond_sp++] = active;
                 active = active && (pp_find(name) == NULL);
+            } else if (strncmp(s, "if", 2) == 0 && (isspace((unsigned char)s[2]) || s[2] == '(')) {
+                s += 2; while (*s == ' ' || *s == '\t') s++;
+                int cond = 0;
+                if (active) {
+                    if (strncmp(s, "defined", 7) == 0) {
+                        s += 7; while (*s == ' ' || *s == '\t' || *s == '(') s++;
+                        char name[64]; int k = 0;
+                        while ((isalnum((unsigned char)*s) || *s == '_') && k < 63) name[k++] = *s++;
+                        name[k] = '\0';
+                        cond = (pp_find(name) != NULL);
+                    } else if (isdigit((unsigned char)*s)) {
+                        cond = (strtoll(s, NULL, 0) != 0);
+                    }
+                }
+                cond_stack[cond_sp++] = active;
+                active = active && cond;
             } else if (strncmp(s, "else", 4) == 0 && (s[4] == '\0' || isspace((unsigned char)s[4]))) {
                 if (cond_sp > 0) {
-                    int parent = (cond_sp > 1) ? cond_stack[cond_sp - 1] : 1;
+                    int parent = cond_stack[cond_sp - 1];
                     active = parent && !active;
                 }
             } else if (strncmp(s, "endif", 5) == 0 && (s[5] == '\0' || isspace((unsigned char)s[5]))) {
@@ -181,10 +238,12 @@ static void preprocess_file(sbuf_t *out, const char *path, int inc_depth) {
                 char body[256];
                 snprintf(body, sizeof(body), "%s", s);
                 char *cm = strstr(body, "//"); if (cm) *cm = '\0';
+                char *cm2 = strstr(body, "/*"); if (cm2) *cm2 = '\0';
                 size_t bl = strlen(body);
                 while (bl > 0 && isspace((unsigned char)body[bl - 1])) body[--bl] = '\0';
                 pp_define(name, body);
             } else if (active && strncmp(s, "include", 7) == 0 && isspace((unsigned char)s[7])) {
+#ifndef __MAYN__
                 s += 7; while (*s == ' ' || *s == '\t') s++;
                 if (*s == '"' || *s == '<') {
                     char endc = (*s == '"') ? '"' : '>';
@@ -210,6 +269,7 @@ static void preprocess_file(sbuf_t *out, const char *path, int inc_depth) {
                         preprocess_file(out, inc, inc_depth + 1);
                     }
                 }
+#endif
             }
             sb_putc(out, '\n');
         } else if (active) {
@@ -230,12 +290,12 @@ static void preprocess_file(sbuf_t *out, const char *path, int inc_depth) {
 typedef enum {
     TK_EOF = 0,
     TK_IDENT, TK_NUM, TK_STR,
-    TK_INT, TK_CHAR, TK_SHORT, TK_LONG, TK_UNSIGNED, TK_SIGNED, TK_CONST, TK_STATIC,
+    TK_INT, TK_CHAR, TK_SHORT, TK_LONG, TK_UNSIGNED, TK_SIGNED, TK_CONST, TK_STATIC, TK_EXTERN, TK_INLINE,
     TK_VOID, TK_STRUCT, TK_ENUM, TK_TYPEDEF, TK_SIZEOF,
     TK_IF, TK_ELSE, TK_WHILE, TK_DO, TK_FOR, TK_SWITCH, TK_CASE, TK_DEFAULT,
     TK_RETURN, TK_BREAK, TK_CONTINUE,
     TK_LPAREN, TK_RPAREN, TK_LBRACE, TK_RBRACE, TK_LBRACK, TK_RBRACK,
-    TK_SEMI, TK_COMMA, TK_DOT, TK_ARROW, TK_QUESTION, TK_COLON,
+    TK_SEMI, TK_COMMA, TK_DOT, TK_ELLIPSIS, TK_ARROW, TK_QUESTION, TK_COLON,
     TK_PLUS, TK_MINUS, TK_STAR, TK_SLASH, TK_PERCENT,
     TK_AMP, TK_PIPE, TK_CARET, TK_TILDE, TK_BANG,
     TK_ASSIGN, TK_PLUSEQ, TK_MINUSEQ, TK_STAREQ, TK_SLASHEQ, TK_MODEQ,
@@ -314,6 +374,8 @@ static void next_tok(void) {
         else if (strcmp(cur_tok.text, "signed") == 0) cur_tok.kind = TK_SIGNED;
         else if (strcmp(cur_tok.text, "const") == 0) cur_tok.kind = TK_CONST;
         else if (strcmp(cur_tok.text, "static") == 0) cur_tok.kind = TK_STATIC;
+        else if (strcmp(cur_tok.text, "extern") == 0) cur_tok.kind = TK_EXTERN;
+        else if (strcmp(cur_tok.text, "inline") == 0) cur_tok.kind = TK_INLINE;
         else if (strcmp(cur_tok.text, "void") == 0) cur_tok.kind = TK_VOID;
         else if (strcmp(cur_tok.text, "struct") == 0) cur_tok.kind = TK_STRUCT;
         else if (strcmp(cur_tok.text, "enum") == 0) cur_tok.kind = TK_ENUM;
@@ -370,6 +432,7 @@ static void next_tok(void) {
 
     if (c == '<' && n == '<' && n2 == '=') { src_pos += 3; cur_tok.kind = TK_SHLEQ; return; }
     if (c == '>' && n == '>' && n2 == '=') { src_pos += 3; cur_tok.kind = TK_SHREQ; return; }
+    if (c == '.' && n == '.' && n2 == '.') { src_pos += 3; cur_tok.kind = TK_ELLIPSIS; return; }
 
     if (c == '-' && n == '>') { src_pos += 2; cur_tok.kind = TK_ARROW; return; }
     if (c == '=' && n == '=') { src_pos += 2; cur_tok.kind = TK_EQ; return; }
@@ -434,46 +497,56 @@ static int accept(tok_kind_t k) {
 /* -------------------------------------------------------------------------- */
 /* Type, Struct, Enum, Typedef Tables                                         */
 /* -------------------------------------------------------------------------- */
-typedef struct {
-    int struct_id; /* -1 = scalar, >= 0 = structs[struct_id] */
-    int ptr_depth; /* 0 = value, >=1 = pointer */
-} ctype_t;
+typedef int ctype_t; /* Packed 1-word type: (ptr_depth << 12) | ((struct_id + 1) & 0xFFF) */
+
+static ctype_t ct_make(int sid, int ptr) { return (ptr << 12) | ((sid + 1) & 0xFFF); }
+static int     ct_sid(ctype_t ct)        { return (ct & 0xFFF) - 1; }
+static int     ct_ptr(ctype_t ct)        { return ct >> 12; }
+static ctype_t ct_inc(ctype_t ct)        { return ct + 4096; }
+static ctype_t ct_dec(ctype_t ct)        { return (ct >= 4096) ? (ct - 4096) : ct; }
 
 typedef struct {
-    char    name[64];
+    char    name[CC_NAME_LEN];
     ctype_t type;
     int     offset;
     int     arr_sz; /* 0 if not array */
 } field_t;
 
+#ifdef __MAYN__
+#define MAX_STRUCTS  8
+#define MAX_FIELDS   8
+#define MAX_TYPEDEFS 16
+#define MAX_ENUMS    24
+#else
 #define MAX_STRUCTS  64
 #define MAX_FIELDS   32
 #define MAX_TYPEDEFS 64
 #define MAX_ENUMS    256
+#endif
 
 typedef struct {
-    char    name[64];
+    char    name[CC_NAME_LEN];
     field_t fields[MAX_FIELDS];
     int     nfields;
     int     size; /* total words */
 } struct_def_t;
 
 typedef struct {
-    char    name[64];
+    char    name[CC_NAME_LEN];
     ctype_t type;
 } typedef_t;
 
 typedef struct {
-    char    name[64];
+    char    name[CC_NAME_LEN];
     int64_t val;
 } enum_const_t;
 
-static struct_def_t structs[MAX_STRUCTS];
-static int          n_structs;
-static typedef_t    typedefs[MAX_TYPEDEFS];
-static int          n_typedefs;
-static enum_const_t enum_consts[MAX_ENUMS];
-static int          n_enums;
+static struct_def_t *structs = NULL;
+static int           n_structs = 0;
+static typedef_t    *typedefs = NULL;
+static int           n_typedefs = 0;
+static enum_const_t *enum_consts = NULL;
+static int           n_enums = 0;
 
 static int find_struct(const char *name) {
     for (int i = 0; i < n_structs; i++) {
@@ -497,8 +570,8 @@ static int find_enum(const char *name, int64_t *val) {
 }
 
 static int type_size(ctype_t t) {
-    if (t.ptr_depth > 0 || t.struct_id < 0) return 1;
-    return structs[t.struct_id].size > 0 ? structs[t.struct_id].size : 1;
+    if (ct_ptr(t) > 0 || ct_sid(t) < 0) return 1;
+    return structs[ct_sid(t)].size > 0 ? structs[ct_sid(t)].size : 1;
 }
 
 static field_t *find_field(int sid, const char *fname) {
@@ -523,17 +596,26 @@ static int is_type_start(void) {
 /* -------------------------------------------------------------------------- */
 /* Assembly Line Buffer + Peephole Optimizer                                  */
 /* -------------------------------------------------------------------------- */
-#define MAX_ASM_LINES 65536
-static char *asm_lines[MAX_ASM_LINES];
-static int   n_asm_lines;
+static char **asm_lines = NULL;
+static int    n_asm_lines = 0;
+static int    cap_asm_lines = 0;
 
 static void emit(const char *fmt, ...) {
     char buf[256];
+#ifdef __MAYN__
+    int *ap = (int *)&fmt + 1;
+    sh_vfmt(buf, sizeof(buf), fmt, ap);
+#else
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
-    if (n_asm_lines >= MAX_ASM_LINES) die("too many assembly lines");
+#endif
+    if (n_asm_lines >= cap_asm_lines) {
+        cap_asm_lines = cap_asm_lines ? cap_asm_lines * 2 : 64;
+        asm_lines = realloc(asm_lines, (size_t)cap_asm_lines * sizeof(char *));
+        if (!asm_lines) die("out of memory");
+    }
     asm_lines[n_asm_lines++] = strdup(buf);
 }
 
@@ -590,7 +672,7 @@ static void peephole_optimize(void) {
 /* -------------------------------------------------------------------------- */
 typedef enum {
     EX_NUM, EX_STR, EX_VAR, EX_UNARY, EX_POSTINC, EX_BINOP, EX_TERNARY,
-    EX_ASSIGN, EX_CALL, EX_INDEX, EX_MEMBER
+    EX_ASSIGN, EX_CALL, EX_INDEX, EX_MEMBER, EX_SIZEOF
 } expr_kind_t;
 
 typedef struct expr expr_t;
@@ -598,11 +680,11 @@ struct expr {
     expr_kind_t kind;
     tok_kind_t  op;
     int64_t     num;
-    char        name[128];
+    char        name[CC_NAME_LEN];
     expr_t     *lhs;
     expr_t     *rhs;
     expr_t     *third;   /* ternary else */
-    expr_t     *args[16];
+    expr_t     *args[MAX_ARGS];
     int         nargs;
 };
 
@@ -620,49 +702,64 @@ struct stmt {
     stmt_t     *s1;
     stmt_t     *s2;
     stmt_t     *next;
-    char        name[64];
+    char        name[CC_NAME_LEN];
     ctype_t     ctype;
     int         arr_sz;
     int64_t     case_val;
     int         case_lbl;
-    expr_t     *inits[64];
+    expr_t     *inits[MAX_LINITS];
     int         n_inits;
 };
 
 typedef struct {
-    char    name[64];
-    char    params[16][64];
-    ctype_t ptypes[16];
+    char    name[CC_NAME_LEN];
+    char   *params[MAX_ARGS];
+    ctype_t ptypes[MAX_ARGS];
     int     nparams;
+    int     is_static;
+    int     is_variadic;
+    int     is_proto;
     stmt_t *body;
 } func_t;
 
-typedef struct {
-    char    name[64];
-    ctype_t ctype;
-    int     is_array;
-    int     size;      /* element count */
-    int64_t inits[256];
-    int     n_inits;
-} global_t;
-
-typedef struct {
-    char label[32];
-    char data[128];
-} str_lit_t;
-
+#ifdef __MAYN__
+#define MAX_LOCALS  32
+#define MAX_GLOBALS 32
+#define MAX_FUNCS   32
+#define MAX_STRINGS 48
+#define MAX_GINITS  16
+#else
 #define MAX_LOCALS  128
 #define MAX_GLOBALS 512
 #define MAX_FUNCS   512
 #define MAX_STRINGS 1024
+#define MAX_GINITS  256
+#endif
+
+typedef struct {
+    char    name[CC_NAME_LEN];
+    ctype_t ctype;
+    int     is_array;
+    int     is_static;
+    int     is_extern;
+    int     size;      /* element count */
+    int64_t inits[MAX_GINITS];
+    int     n_inits;
+} global_t;
+
+typedef struct {
+    char  label[24];
+    char *data;
+} str_lit_t;
+
 #define MAX_LOOPS   32
 
-static global_t  globals[MAX_GLOBALS];
-static int       n_globals;
-static func_t    funcs[MAX_FUNCS];
-static int       n_funcs;
-static str_lit_t strings[MAX_STRINGS];
-static int       n_strings;
+static global_t  *globals = NULL;
+static int        n_globals = 0;
+static func_t    *funcs = NULL;
+static int        n_funcs = 0;
+static str_lit_t *strings = NULL;
+static int        n_strings = 0;
 
 static expr_t *new_expr(expr_kind_t k) {
     expr_t *e = calloc(1, sizeof(expr_t));
@@ -682,20 +779,33 @@ static const char *add_string(const char *s) {
     if (n_strings >= MAX_STRINGS) die("too many string literals");
     str_lit_t *sl = &strings[n_strings++];
     snprintf(sl->label, sizeof(sl->label), "_str_%d", n_strings);
-    snprintf(sl->data, sizeof(sl->data), "%s", s);
+    sl->data = strdup(s);
     return sl->label;
 }
 
 /* -------------------------------------------------------------------------- */
 /* Type & Enum & Struct Parsing                                               */
 /* -------------------------------------------------------------------------- */
-static int64_t parse_const_int(void) {
+static int64_t parse_const_atom(void) {
     int neg = accept(TK_MINUS);
     int64_t v = 0;
     if (cur_tok.kind == TK_NUM) { v = cur_tok.num; next_tok(); }
     else if (cur_tok.kind == TK_IDENT && find_enum(cur_tok.text, &v)) { next_tok(); }
     else die("expected constant integer");
     return neg ? -v : v;
+}
+
+static int64_t parse_const_int(void) {
+    int64_t v = parse_const_atom();
+    while (cur_tok.kind == TK_STAR || cur_tok.kind == TK_PLUS || cur_tok.kind == TK_MINUS) {
+        tok_kind_t op = cur_tok.kind;
+        next_tok();
+        int64_t r = parse_const_atom();
+        if (op == TK_STAR) v *= r;
+        else if (op == TK_PLUS) v += r;
+        else v -= r;
+    }
+    return v;
 }
 
 static ctype_t parse_base_type(void);
@@ -721,7 +831,7 @@ static int parse_struct_spec(void) {
             ctype_t ft = parse_base_type();
             for (;;) {
                 ctype_t ftype = ft;
-                while (accept(TK_STAR)) ftype.ptr_depth++;
+                while (accept(TK_STAR)) ftype = ct_inc(ftype);
                 if (cur_tok.kind != TK_IDENT) die("expected struct field name");
                 if (sd->nfields >= MAX_FIELDS) die("too many struct fields");
                 field_t *f = &sd->fields[sd->nfields++];
@@ -745,7 +855,13 @@ static int parse_struct_spec(void) {
         expect(TK_RBRACE, "'}'");
         return sid;
     }
-    if (sid < 0) die("undefined struct '%s'", sname);
+    if (sid < 0) {
+        if (n_structs >= MAX_STRUCTS) die("too many structs");
+        sid = n_structs++;
+        snprintf(structs[sid].name, sizeof(structs[sid].name), "%s", sname[0] ? sname : "_anon");
+        structs[sid].nfields = 0;
+        structs[sid].size = 1;
+    }
     return sid;
 }
 
@@ -761,7 +877,7 @@ static void parse_enum_spec(void) {
             snprintf(ename, sizeof(ename), "%s", cur_tok.text);
             next_tok();
             if (accept(TK_ASSIGN)) next_val = parse_const_int();
-            snprintf(enum_consts[n_enums].name, 64, "%s", ename);
+            snprintf(enum_consts[n_enums].name, sizeof(enum_consts[n_enums].name), "%s", ename);
             enum_consts[n_enums].val = next_val++;
             n_enums++;
             if (!accept(TK_COMMA)) break;
@@ -771,12 +887,12 @@ static void parse_enum_spec(void) {
 }
 
 static ctype_t parse_base_type(void) {
-    ctype_t ct = { -1, 0 };
-    while (accept(TK_CONST) || accept(TK_STATIC) || accept(TK_UNSIGNED) ||
-           accept(TK_SIGNED) || accept(TK_SHORT) || accept(TK_LONG)) {}
+    ctype_t ct = ct_make(-1, 0);
+    while (accept(TK_CONST) || accept(TK_STATIC) || accept(TK_EXTERN) || accept(TK_INLINE) ||
+           accept(TK_UNSIGNED) || accept(TK_SIGNED) || accept(TK_SHORT) || accept(TK_LONG)) {}
 
     if (accept(TK_STRUCT)) {
-        ct.struct_id = parse_struct_spec();
+        ct = ct_make(parse_struct_spec(), 0);
     } else if (accept(TK_ENUM)) {
         parse_enum_spec();
     } else if (accept(TK_INT) || accept(TK_CHAR) || accept(TK_VOID)) {
@@ -794,6 +910,7 @@ static ctype_t parse_base_type(void) {
 /* -------------------------------------------------------------------------- */
 static expr_t *parse_expr(void);
 static expr_t *parse_assign(void);
+static expr_t *parse_unary(void);
 static stmt_t *parse_stmt(void);
 static stmt_t *parse_block(void);
 
@@ -812,28 +929,18 @@ static expr_t *parse_primary(void) {
     }
     if (accept(TK_SIZEOF)) {
         expect(TK_LPAREN, "'('");
-        int64_t sz = 1;
         if (is_type_start()) {
             ctype_t ct = parse_base_type();
-            while (accept(TK_STAR)) ct.ptr_depth++;
-            sz = type_size(ct);
-        } else {
-            /* sizeof(var) */
-            if (cur_tok.kind == TK_IDENT) {
-                for (int i = 0; i < n_globals; i++) {
-                    if (strcmp(globals[i].name, cur_tok.text) == 0) {
-                        sz = globals[i].size * type_size(globals[i].ctype);
-                        break;
-                    }
-                }
-                next_tok();
-            } else {
-                parse_expr();
-            }
+            while (accept(TK_STAR)) ct = ct_inc(ct);
+            expect(TK_RPAREN, "')'");
+            expr_t *e = new_expr(EX_NUM);
+            e->num = type_size(ct);
+            return e;
         }
+        expr_t *sub = parse_expr();
         expect(TK_RPAREN, "')'");
-        expr_t *e = new_expr(EX_NUM);
-        e->num = sz;
+        expr_t *e = new_expr(EX_SIZEOF);
+        e->lhs = sub;
         return e;
     }
     if (accept(TK_LPAREN)) {
@@ -842,7 +949,7 @@ static expr_t *parse_primary(void) {
             parse_base_type();
             while (accept(TK_STAR)) {}
             expect(TK_RPAREN, "')'");
-            return parse_primary();
+            return parse_unary();
         }
         expr_t *e = parse_expr();
         expect(TK_RPAREN, "')'");
@@ -864,7 +971,7 @@ static expr_t *parse_primary(void) {
             snprintf(e->name, sizeof(e->name), "%s", name);
             if (cur_tok.kind != TK_RPAREN) {
                 for (;;) {
-                    if (e->nargs >= 16) die("too many call args");
+                    if (e->nargs >= MAX_ARGS) die("too many call args");
                     e->args[e->nargs++] = parse_assign();
                     if (!accept(TK_COMMA)) break;
                 }
@@ -906,7 +1013,7 @@ static expr_t *parse_postfix(void) {
 }
 
 static expr_t *parse_unary(void) {
-    if (cur_tok.kind == TK_MINUS || cur_tok.kind == TK_TILDE ||
+    if (cur_tok.kind == TK_MINUS || cur_tok.kind == TK_PLUS  || cur_tok.kind == TK_TILDE ||
         cur_tok.kind == TK_BANG  || cur_tok.kind == TK_STAR  ||
         cur_tok.kind == TK_AMP   || cur_tok.kind == TK_INC   || cur_tok.kind == TK_DEC) {
         tok_kind_t op = cur_tok.kind;
@@ -1042,14 +1149,24 @@ static expr_t *parse_assign(void) {
     return lhs;
 }
 
-static expr_t *parse_expr(void) { return parse_assign(); }
+static expr_t *parse_expr(void) {
+    expr_t *e = parse_assign();
+    while (accept(TK_COMMA)) {
+        expr_t *n = new_expr(EX_BINOP);
+        n->op = TK_COMMA;
+        n->lhs = e;
+        n->rhs = parse_assign();
+        e = n;
+    }
+    return e;
+}
 
 static stmt_t *parse_decl_list(ctype_t base) {
     stmt_t *head = NULL, **tail = &head;
     if (accept(TK_SEMI)) return new_stmt(ST_EMPTY); /* e.g. struct Foo { ... }; */
     for (;;) {
         ctype_t ct = base;
-        while (accept(TK_STAR)) ct.ptr_depth++;
+        while (accept(TK_STAR)) ct = ct_inc(ct);
         if (cur_tok.kind != TK_IDENT) die("expected variable name");
         stmt_t *d = new_stmt(ST_DECL);
         snprintf(d->name, sizeof(d->name), "%s", cur_tok.text);
@@ -1063,13 +1180,23 @@ static stmt_t *parse_decl_list(ctype_t base) {
             }
             expect(TK_RBRACK, "']'");
             if (accept(TK_ASSIGN)) {
-                expect(TK_LBRACE, "'{'");
-                while (cur_tok.kind != TK_RBRACE && cur_tok.kind != TK_EOF) {
-                    if (d->n_inits >= 64) die("too many local array initializers");
-                    d->inits[d->n_inits++] = parse_assign();
-                    if (!accept(TK_COMMA)) break;
+                if (cur_tok.kind == TK_STR) {
+                    size_t slen = strlen(cur_tok.text);
+                    for (size_t k = 0; k <= slen && d->n_inits < MAX_LINITS; k++) {
+                        expr_t *ce = new_expr(EX_NUM);
+                        ce->num = (unsigned char)cur_tok.text[k];
+                        d->inits[d->n_inits++] = ce;
+                    }
+                    next_tok();
+                } else {
+                    expect(TK_LBRACE, "'{'");
+                    while (cur_tok.kind != TK_RBRACE && cur_tok.kind != TK_EOF) {
+                        if (d->n_inits >= MAX_LINITS) die("too many local array initializers");
+                        d->inits[d->n_inits++] = parse_assign();
+                        if (!accept(TK_COMMA)) break;
+                    }
+                    expect(TK_RBRACE, "'}'");
                 }
-                expect(TK_RBRACE, "'}'");
             }
             if (d->arr_sz < 0) d->arr_sz = d->n_inits > 0 ? d->n_inits : 1;
         } else if (accept(TK_ASSIGN)) {
@@ -1164,10 +1291,10 @@ static stmt_t *parse_stmt(void) {
 static void parse_top(void) {
     if (accept(TK_TYPEDEF)) {
         ctype_t ct = parse_base_type();
-        while (accept(TK_STAR)) ct.ptr_depth++;
+        while (accept(TK_STAR)) ct = ct_inc(ct);
         if (cur_tok.kind != TK_IDENT) die("expected typedef alias name");
         if (n_typedefs >= MAX_TYPEDEFS) die("too many typedefs");
-        snprintf(typedefs[n_typedefs].name, 64, "%s", cur_tok.text);
+        snprintf(typedefs[n_typedefs].name, sizeof(typedefs[n_typedefs].name), "%s", cur_tok.text);
         typedefs[n_typedefs].type = ct;
         n_typedefs++;
         next_tok();
@@ -1175,64 +1302,117 @@ static void parse_top(void) {
         return;
     }
 
+    int top_static = 0, top_extern = 0;
+    while (cur_tok.kind == TK_STATIC || cur_tok.kind == TK_EXTERN || cur_tok.kind == TK_INLINE) {
+        if (cur_tok.kind == TK_STATIC) top_static = 1;
+        if (cur_tok.kind == TK_EXTERN) top_extern = 1;
+        next_tok();
+    }
+
     ctype_t base = parse_base_type();
     if (accept(TK_SEMI)) return; /* standalone struct/enum definition */
 
     ctype_t ct = base;
-    while (accept(TK_STAR)) ct.ptr_depth++;
+    while (accept(TK_STAR)) ct = ct_inc(ct);
     if (cur_tok.kind != TK_IDENT) die("expected top-level identifier");
     char name[64];
     snprintf(name, sizeof(name), "%s", cur_tok.text);
     next_tok();
 
     if (accept(TK_LPAREN)) {
-        func_t *fn = &funcs[n_funcs];
-        snprintf(fn->name, sizeof(fn->name), "%s", name);
+        func_t *fn = NULL;
+        for (int fi = 0; fi < n_funcs; fi++) {
+            if (strcmp(funcs[fi].name, name) == 0) { fn = &funcs[fi]; break; }
+        }
+        int is_new = 0;
+        if (!fn) {
+            if (n_funcs >= MAX_FUNCS) die("too many functions");
+            fn = &funcs[n_funcs];
+            memset(fn, 0, sizeof(*fn));
+            snprintf(fn->name, sizeof(fn->name), "%s", name);
+            is_new = 1;
+        }
         fn->nparams = 0;
+        fn->is_static = top_static;
+        fn->is_variadic = 0;
         if (cur_tok.kind != TK_RPAREN && !(cur_tok.kind == TK_VOID && src_buf[src_pos] == ')')) {
             for (;;) {
+                if (accept(TK_ELLIPSIS)) { fn->is_variadic = 1; break; }
                 ctype_t pt = parse_base_type();
-                while (accept(TK_STAR)) pt.ptr_depth++;
-                if (cur_tok.kind != TK_IDENT) die("expected parameter name");
-                snprintf(fn->params[fn->nparams], 64, "%s", cur_tok.text);
+                while (accept(TK_STAR)) pt = ct_inc(pt);
+                if (cur_tok.kind == TK_IDENT) {
+                    fn->params[fn->nparams] = strdup(cur_tok.text);
+                    next_tok();
+                } else {
+                    char pbuf[16];
+                    snprintf(pbuf, sizeof(pbuf), "_p%d", fn->nparams);
+                    fn->params[fn->nparams] = strdup(pbuf);
+                }
                 fn->ptypes[fn->nparams] = pt;
                 fn->nparams++;
-                next_tok();
                 if (!accept(TK_COMMA)) break;
             }
         } else if (cur_tok.kind == TK_VOID) {
             next_tok();
         }
         expect(TK_RPAREN, "')'");
-        if (accept(TK_SEMI)) return;
-        if (n_funcs >= MAX_FUNCS) die("too many functions");
+        if (accept(TK_SEMI)) {
+            if (is_new) { fn->is_proto = 1; n_funcs++; }
+            return;
+        }
+        fn->is_proto = 0;
         fn->body = parse_block();
-        n_funcs++;
+        if (is_new) n_funcs++;
     } else {
-        if (n_globals >= MAX_GLOBALS) die("too many globals");
-        global_t *g = &globals[n_globals++];
-        memset(g, 0, sizeof(*g));
-        snprintf(g->name, sizeof(g->name), "%s", name);
-        g->ctype = ct;
-        g->size = 1;
-        if (accept(TK_LBRACK)) {
-            g->is_array = 1;
-            if (cur_tok.kind == TK_RBRACK) g->size = -1;
-            else g->size = (int)parse_const_int();
-            expect(TK_RBRACK, "']'");
-            if (accept(TK_ASSIGN)) {
-                expect(TK_LBRACE, "'{'");
-                while (cur_tok.kind != TK_RBRACE && cur_tok.kind != TK_EOF) {
-                    if (g->n_inits >= 256) die("too many global initializers");
-                    g->inits[g->n_inits++] = parse_const_int();
-                    if (!accept(TK_COMMA)) break;
-                }
-                expect(TK_RBRACE, "'}'");
+        for (;;) {
+            global_t *g = NULL;
+            for (int gi = 0; gi < n_globals; gi++) {
+                if (strcmp(globals[gi].name, name) == 0) { g = &globals[gi]; break; }
             }
-            if (g->size < 0) g->size = g->n_inits > 0 ? g->n_inits : 1;
-        } else if (accept(TK_ASSIGN)) {
-            g->inits[0] = parse_const_int();
-            g->n_inits = 1;
+            if (!g) {
+                if (n_globals >= MAX_GLOBALS) die("too many globals");
+                g = &globals[n_globals++];
+                memset(g, 0, sizeof(*g));
+                snprintf(g->name, sizeof(g->name), "%s", name);
+                g->is_extern = top_extern;
+            } else if (!top_extern) {
+                g->is_extern = 0; /* concrete definition overrides prior extern */
+            }
+            g->is_static = top_static;
+            g->ctype = ct;
+            g->size = 1;
+            if (accept(TK_LBRACK)) {
+                g->is_array = 1;
+                if (cur_tok.kind == TK_RBRACK) g->size = -1;
+                else g->size = (int)parse_const_int();
+                expect(TK_RBRACK, "']'");
+                if (accept(TK_ASSIGN)) {
+                    if (cur_tok.kind == TK_STR) {
+                        size_t slen = strlen(cur_tok.text);
+                        for (size_t k = 0; k <= slen && g->n_inits < MAX_GINITS; k++)
+                            g->inits[g->n_inits++] = (unsigned char)cur_tok.text[k];
+                        next_tok();
+                    } else {
+                        expect(TK_LBRACE, "'{'");
+                        while (cur_tok.kind != TK_RBRACE && cur_tok.kind != TK_EOF) {
+                            if (g->n_inits >= MAX_GINITS) die("too many global initializers");
+                            g->inits[g->n_inits++] = parse_const_int();
+                            if (!accept(TK_COMMA)) break;
+                        }
+                        expect(TK_RBRACE, "'}'");
+                    }
+                }
+                if (g->size < 0) g->size = g->n_inits > 0 ? g->n_inits : 1;
+            } else if (accept(TK_ASSIGN)) {
+                g->inits[0] = parse_const_int();
+                g->n_inits = 1;
+            }
+            if (!accept(TK_COMMA)) break;
+            ct = base;
+            while (accept(TK_STAR)) ct = ct_inc(ct);
+            if (cur_tok.kind != TK_IDENT) die("expected global identifier after ','");
+            snprintf(name, sizeof(name), "%s", cur_tok.text);
+            next_tok();
         }
         expect(TK_SEMI, "';'");
     }
@@ -1334,10 +1514,11 @@ typedef struct {
     ctype_t ctype;
     int     offset;
     int     is_array;
+    int     arr_sz;
 } local_t;
 
-static local_t locals[MAX_LOCALS];
-static int     n_locals;
+static local_t *locals = NULL;
+static int      n_locals = 0;
 static int     local_words;
 static int     max_local_words;
 static int     lbl_seq = 1;
@@ -1364,45 +1545,59 @@ static global_t *find_global(const char *name) {
 }
 
 static ctype_t expr_type(const expr_t *e) {
-    ctype_t scalar = { -1, 0 };
+    ctype_t scalar = ct_make(-1, 0);
     if (!e) return scalar;
     if (e->kind == EX_VAR) {
         local_t *l = find_local(e->name);
         if (l) {
             ctype_t t = l->ctype;
-            if (l->is_array) t.ptr_depth++;
+            if (l->is_array) t = ct_inc(t);
             return t;
         }
         global_t *g = find_global(e->name);
         if (g) {
             ctype_t t = g->ctype;
-            if (g->is_array) t.ptr_depth++;
+            if (g->is_array) t = ct_inc(t);
             return t;
         }
     }
     if (e->kind == EX_UNARY && e->op == TK_AMP) {
         ctype_t t = expr_type(e->lhs);
-        t.ptr_depth++;
-        return t;
+        return ct_inc(t);
     }
     if (e->kind == EX_UNARY && e->op == TK_STAR) {
         ctype_t t = expr_type(e->lhs);
-        if (t.ptr_depth > 0) t.ptr_depth--;
-        return t;
+        return ct_dec(t);
     }
     if (e->kind == EX_INDEX) {
         ctype_t t = expr_type(e->lhs);
-        if (t.ptr_depth > 0) t.ptr_depth--;
-        return t;
+        return ct_dec(t);
     }
     if (e->kind == EX_MEMBER) {
         ctype_t bt = expr_type(e->lhs);
-        field_t *f = find_field(bt.struct_id, e->name);
+        field_t *f = find_field(ct_sid(bt), e->name);
         ctype_t ft = f->type;
-        if (f->arr_sz > 0) ft.ptr_depth++;
+        if (f->arr_sz > 0) ft = ct_inc(ft);
         return ft;
     }
     return scalar;
+}
+
+static int eval_sizeof_expr(const expr_t *e) {
+    if (!e) return 1;
+    if (e->kind == EX_VAR) {
+        local_t *l = find_local(e->name);
+        if (l) return (l->is_array ? l->arr_sz : 1) * type_size(l->ctype);
+        global_t *g = find_global(e->name);
+        if (g) return (g->is_array ? g->size : 1) * type_size(g->ctype);
+        return 1;
+    }
+    if (e->kind == EX_MEMBER) {
+        ctype_t bt = expr_type(e->lhs);
+        field_t *f = find_field(ct_sid(bt), e->name);
+        return (f->arr_sz > 0 ? f->arr_sz : 1) * type_size(f->type);
+    }
+    return type_size(expr_type(e));
 }
 
 static void fmt_fp_slot(char *buf, size_t sz, int off) {
@@ -1420,7 +1615,7 @@ static int is_const_array_expr(const expr_t *e) {
     }
     if (e->kind == EX_MEMBER && e->op == TK_DOT) {
         ctype_t bt = expr_type(e->lhs);
-        field_t *f = find_field(bt.struct_id, e->name);
+        field_t *f = find_field(ct_sid(bt), e->name);
         return f->arr_sz > 0;
     }
     return 0;
@@ -1438,7 +1633,7 @@ static int try_const_lval(const expr_t *e, int *is_fp, char *gsym, size_t gsz, i
     if (e->kind == EX_MEMBER && e->op == TK_DOT) {
         if (!try_const_lval(e->lhs, is_fp, gsym, gsz, off_out)) return 0;
         ctype_t bt = expr_type(e->lhs);
-        field_t *f = find_field(bt.struct_id, e->name);
+        field_t *f = find_field(ct_sid(bt), e->name);
         *off_out += f->offset;
         return 1;
     }
@@ -1464,20 +1659,20 @@ static void fmt_const_addr(char *buf, size_t sz, int is_fp, const char *gsym, in
 static int is_scalar_value_expr(const expr_t *e) {
     if (e->kind == EX_VAR) {
         local_t *l = find_local(e->name);
-        if (l) return !l->is_array && !(l->ctype.struct_id >= 0 && l->ctype.ptr_depth == 0);
+        if (l) return !l->is_array && !(ct_sid(l->ctype) >= 0 && ct_ptr(l->ctype) == 0);
         global_t *g = find_global(e->name);
-        if (g) return !g->is_array && !(g->ctype.struct_id >= 0 && g->ctype.ptr_depth == 0);
+        if (g) return !g->is_array && !(ct_sid(g->ctype) >= 0 && ct_ptr(g->ctype) == 0);
         return 0;
     }
     if (e->kind == EX_MEMBER) {
         ctype_t bt = expr_type(e->lhs);
-        field_t *f = find_field(bt.struct_id, e->name);
+        field_t *f = find_field(ct_sid(bt), e->name);
         if (f->arr_sz > 0) return 0;
-        return !(f->type.struct_id >= 0 && f->type.ptr_depth == 0);
+        return !(ct_sid(f->type) >= 0 && ct_ptr(f->type) == 0);
     }
     if (e->kind == EX_INDEX) {
         ctype_t et = expr_type(e);
-        return !(et.struct_id >= 0 && et.ptr_depth == 0);
+        return !(ct_sid(et) >= 0 && ct_ptr(et) == 0);
     }
     return 0;
 }
@@ -1576,7 +1771,7 @@ static void gen_lval_addr(const expr_t *e) {
     }
     if (e->kind == EX_MEMBER) {
         ctype_t bt = expr_type(e->lhs);
-        field_t *f = find_field(bt.struct_id, e->name);
+        field_t *f = find_field(ct_sid(bt), e->name);
         if (e->op == TK_DOT) gen_lval_addr(e->lhs);
         else                 gen_expr(e->lhs, "RA");
         if (f->offset > 0) emit("    RA+%d ~> RA", f->offset);
@@ -1715,8 +1910,39 @@ static void gen_branch_if_false(const expr_t *e, int lbl_false) {
     emit("_L%d:", l_ok);
 }
 
+static void emit_mexe_sys(int sys_num, const expr_t *e, const char *dst) {
+    int i;
+    emit("    PUSH %d", sys_num);
+    for (i = 0; i < 3; i++) {
+        if (i < e->nargs) {
+            char s[64];
+            if (fmt_simple_src(e->args[i], s, sizeof(s))) emit("    PUSH %s", s);
+            else { gen_expr(e->args[i], "RA"); emit("    PUSH #RA"); }
+        } else {
+            emit("    PUSH 0");
+        }
+    }
+    emit("    #0x10011 ~> IP");
+    emit("    SP+4 ~> SP");
+    if (strcmp(dst, "RA") != 0 && strcmp(dst, "DROP") != 0) emit("    #RA ~> %s", dst);
+}
+
 static void gen_call(const expr_t *e, const char *dst) {
     const char *name = e->name;
+    if (mexe_mode) {
+        if (strcmp(name, "putc") == 0)       { emit_mexe_sys(13, e, dst); return; }
+        if (strcmp(name, "putint") == 0)     { emit_mexe_sys(11, e, dst); return; }
+        if (strcmp(name, "puts") == 0)       { emit_mexe_sys(12, e, dst); return; }
+        if (strcmp(name, "getc") == 0)       { emit_mexe_sys(14, e, dst); return; }
+        if (strcmp(name, "getpid") == 0)     { emit_mexe_sys(9, e, dst); return; }
+        if (strcmp(name, "ticks") == 0)      { emit_mexe_sys(10, e, dst); return; }
+        if (strcmp(name, "sync") == 0)       { emit_mexe_sys(15, e, dst); return; }
+        if (strcmp(name, "bank_alloc") == 0) { emit_mexe_sys(16, e, dst); return; }
+        if (strcmp(name, "bank_free") == 0)  { emit_mexe_sys(17, e, dst); return; }
+        if (strcmp(name, "bank_map") == 0)   { emit_mexe_sys(18, e, dst); return; }
+        if (strcmp(name, "sdiv") == 0)       { emit_mexe_sys(19, e, dst); return; }
+        if (strcmp(name, "smod") == 0)       { emit_mexe_sys(20, e, dst); return; }
+    }
     if (strcmp(name, "putc") == 0) {
         char s[64];
         if (fmt_simple_src(e->args[0], s, sizeof(s))) emit("    %s ~> UART_TX", s);
@@ -1774,10 +2000,22 @@ static void gen_call(const expr_t *e, const char *dst) {
         return;
     }
 
-    for (int i = 0; i < e->nargs; i++) {
-        char s[64];
-        if (fmt_simple_src(e->args[i], s, sizeof(s))) emit("    PUSH %s", s);
-        else { gen_expr(e->args[i], "RA"); emit("    PUSH #RA"); }
+    int callee_var = 0;
+    for (int fi = 0; fi < n_funcs; fi++) {
+        if (strcmp(funcs[fi].name, name) == 0) { callee_var = funcs[fi].is_variadic; break; }
+    }
+    if (callee_var) {
+        for (int i = e->nargs - 1; i >= 0; i--) {
+            char s[64];
+            if (fmt_simple_src(e->args[i], s, sizeof(s))) emit("    PUSH %s", s);
+            else { gen_expr(e->args[i], "RA"); emit("    PUSH #RA"); }
+        }
+    } else {
+        for (int i = 0; i < e->nargs; i++) {
+            char s[64];
+            if (fmt_simple_src(e->args[i], s, sizeof(s))) emit("    PUSH %s", s);
+            else { gen_expr(e->args[i], "RA"); emit("    PUSH #RA"); }
+        }
     }
     emit("    CALL fn_%s", name);
     if (e->nargs > 0) emit("    SP+%d ~> SP", e->nargs);
@@ -1791,6 +2029,11 @@ static void gen_expr(const expr_t *e, const char *dst) {
         if (strcmp(dst, "DROP") != 0) emit("    %lld ~> %s", (long long)e->num, dst);
         return;
     }
+    if (e->kind == EX_SIZEOF) {
+        int sz = eval_sizeof_expr(e->lhs);
+        if (strcmp(dst, "DROP") != 0) emit("    %d ~> %s", sz, dst);
+        return;
+    }
     if (e->kind == EX_STR) {
         if (strcmp(dst, "DROP") != 0) emit("    %s ~> %s", e->name, dst);
         return;
@@ -1800,7 +2043,7 @@ static void gen_expr(const expr_t *e, const char *dst) {
         local_t *l = find_local(e->name);
         if (l) {
             fmt_fp_slot(s, sizeof(s), l->offset);
-            if (l->is_array || (l->ctype.struct_id >= 0 && l->ctype.ptr_depth == 0))
+            if (l->is_array || (ct_sid(l->ctype) >= 0 && ct_ptr(l->ctype) == 0))
                 emit("    %s ~> %s", s, dst);
             else
                 emit("    #%s ~> %s", s, dst);
@@ -1808,7 +2051,7 @@ static void gen_expr(const expr_t *e, const char *dst) {
         }
         global_t *g = find_global(e->name);
         if (g) {
-            if (g->is_array || (g->ctype.struct_id >= 0 && g->ctype.ptr_depth == 0))
+            if (g->is_array || (ct_sid(g->ctype) >= 0 && ct_ptr(g->ctype) == 0))
                 emit("    _g_%s ~> %s", g->name, dst);
             else
                 emit("    #_g_%s ~> %s", g->name, dst);
@@ -1827,13 +2070,13 @@ static void gen_expr(const expr_t *e, const char *dst) {
             ctype_t t = expr_type(e);
             if (e->kind == EX_MEMBER) {
                 ctype_t bt = expr_type(e->lhs);
-                field_t *f = find_field(bt.struct_id, e->name);
+                field_t *f = find_field(ct_sid(bt), e->name);
                 if (f->arr_sz > 0) {
                     if (strcmp(dst, "RA") != 0) emit("    #RA ~> %s", dst);
                     return;
                 }
             }
-            if (t.struct_id >= 0 && t.ptr_depth == 0) {
+            if (ct_sid(t) >= 0 && ct_ptr(t) == 0) {
                 if (strcmp(dst, "RA") != 0) emit("    #RA ~> %s", dst);
             } else {
                 emit("    #RA+0 ~> %s", dst);
@@ -1909,6 +2152,7 @@ static void gen_expr(const expr_t *e, const char *dst) {
         if (fmt_simple_src(e->lhs, sa, sizeof(sa))) op_a = sa;
         else gen_expr(e->lhs, "RA");
         if (e->op == TK_MINUS)      emit("    SUB 0, %s, %s", op_a, dst);
+        else if (e->op == TK_PLUS)  { if (strcmp(dst, "DROP") != 0) emit("    %s ~> %s", op_a, dst); }
         else if (e->op == TK_TILDE) emit("    XOR %s, -1, %s", op_a, dst);
         else if (e->op == TK_BANG)  emit("    ALU_OP ALU_EQ, %s, 0, %s", op_a, dst);
         return;
@@ -1940,6 +2184,7 @@ static void gen_expr(const expr_t *e, const char *dst) {
                 gen_expr(e->rhs, "RA");
                 emit("    PUSH #RA");
                 emit("    CALL %s", (e->op == TK_SLASHEQ) ? "__rt_sdiv" : "__rt_smod");
+                mexe_used_div = 1;
                 emit("    SP+2 ~> SP");
                 emit("    #RA ~> %s", sd);
                 if (strcmp(dst, "RA") != 0 && strcmp(dst, "DROP") != 0) emit("    #RA ~> %s", dst);
@@ -1967,6 +2212,7 @@ static void gen_expr(const expr_t *e, const char *dst) {
                 emit("    PUSH #RB+0");
                 emit("    PUSH #RA");
                 emit("    CALL %s", (e->op == TK_SLASHEQ) ? "__rt_sdiv" : "__rt_smod");
+                mexe_used_div = 1;
                 emit("    SP+2 ~> SP");
                 emit("    POP RB");
             } else {
@@ -1986,6 +2232,11 @@ static void gen_expr(const expr_t *e, const char *dst) {
         return;
     }
     if (e->kind == EX_BINOP) {
+        if (e->op == TK_COMMA) {
+            gen_expr(e->lhs, "DROP");
+            gen_expr(e->rhs, dst);
+            return;
+        }
         if (e->op == TK_ANDAND) {
             int l_false = new_lbl(), l_end = new_lbl();
             gen_branch_if_false(e->lhs, l_false);
@@ -2027,6 +2278,7 @@ static void gen_expr(const expr_t *e, const char *dst) {
                 emit("    PUSH #RA");
             }
             emit("    CALL %s", (e->op == TK_SLASH) ? "__rt_sdiv" : "__rt_smod");
+            mexe_used_div = 1;
             emit("    SP+2 ~> SP");
             if (strcmp(dst, "RA") != 0 && strcmp(dst, "DROP") != 0) emit("    #RA ~> %s", dst);
             return;
@@ -2110,6 +2362,7 @@ static void gen_stmt(stmt_t *s) {
                 if (s->arr_sz > 0) {
                     int total = s->arr_sz * esz;
                     l->is_array = 1;
+                    l->arr_sz = s->arr_sz;
                     local_words += total;
                     l->offset = -local_words;
                     if (opt_level < 2) emit("    SP-%d ~> SP", total);
@@ -2119,6 +2372,7 @@ static void gen_stmt(stmt_t *s) {
                     }
                 } else {
                     l->is_array = 0;
+                    l->arr_sz = 0;
                     local_words += esz;
                     l->offset = -local_words;
                     if (esz > 1) {
@@ -2363,8 +2617,29 @@ int main(int argc, char **argv) {
     const char *soc_path = NULL;
     uint64_t org_addr = 0x40;
     uint64_t sp_addr  = 0xF000;
+    int compile_only = 0;
+#ifdef __MAYN__
+    (void)argc; (void)argv;
+    sh_libc_init();
+    for (;;) {
+    int magic = peek(CC_IPC_BASE);
+    if (magic == 0xDEAD) halt();
+    if (magic != CC_IPC_MAGIC) continue;
+    sh_heap_reset();
+    n_pp_macros = 0; n_structs = 0; n_typedefs = 0; n_enums = 0;
+    n_globals = 0; n_funcs = 0; n_strings = 0;
+    asm_lines = NULL; n_asm_lines = 0; cap_asm_lines = 0;
+    lbl_seq = 1; mexe_used_div = 0;
+    opt_level    = peek(CC_IPC_BASE + 2);
+    compile_only = peek(CC_IPC_BASE + 5);
+    mexe_mode    = peek(CC_IPC_BASE + 6);
+    org_addr     = mexe_mode ? (uint64_t)peek(CC_IPC_BASE + 7) : 0x40;
+    in_path      = "<shram>";
+#else
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) out_path = argv[++i];
+        else if (strcmp(argv[i], "-c") == 0) compile_only = 1;
+        else if (strcmp(argv[i], "--mexe") == 0) mexe_mode = 1;
         else if (strcmp(argv[i], "--org") == 0 && i + 1 < argc) org_addr = strtoull(argv[++i], NULL, 0);
         else if (strcmp(argv[i], "--sp") == 0 && i + 1 < argc) sp_addr = strtoull(argv[++i], NULL, 0);
         else if (strcmp(argv[i], "--soc") == 0 && i + 1 < argc) soc_path = argv[++i];
@@ -2372,18 +2647,32 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "-O1") == 0) opt_level = 1;
         else if (strcmp(argv[i], "-O2") == 0) opt_level = 2;
         else if (argv[i][0] == '-') {
-            fprintf(stderr, "Usage: %s [-O0|-O2] [--org addr] [--sp addr] [--soc path] [-o out.masm] input.c\n", argv[0]);
+            fprintf(stderr, "Usage: %s [-c] [--mexe] [-O0|-O2] [--org addr] [--sp addr] [--soc path] [-o out.masm] input.c\n", argv[0]);
             return 1;
         } else {
             in_path = argv[i];
         }
     }
     if (!in_path) {
-        fprintf(stderr, "Usage: %s [-O0|-O2] [--org addr] [--sp addr] [--soc path] [-o out.masm] input.c\n", argv[0]);
+        fprintf(stderr, "Usage: %s [-c] [--mexe] [-O0|-O2] [--org addr] [--sp addr] [--soc path] [-o out.masm] input.c\n", argv[0]);
         return 1;
     }
+#endif
 
-    sbuf_t pp = {0};
+    pp_macros   = calloc(MAX_MACROS,   sizeof(macro_t));
+    structs     = calloc(MAX_STRUCTS,  sizeof(struct_def_t));
+    typedefs    = calloc(MAX_TYPEDEFS, sizeof(typedef_t));
+    enum_consts = calloc(MAX_ENUMS,    sizeof(enum_const_t));
+    globals     = calloc(MAX_GLOBALS,  sizeof(global_t));
+    funcs       = calloc(MAX_FUNCS,    sizeof(func_t));
+    strings     = calloc(MAX_STRINGS,  sizeof(str_lit_t));
+    locals      = calloc(MAX_LOCALS,   sizeof(local_t));
+    if (!pp_macros || !structs || !typedefs || !enum_consts ||
+        !globals || !funcs || !strings || !locals) die("out of memory");
+
+    pp_define("__MAYN__", "1");
+    sbuf_t pp;
+    memset(&pp, 0, sizeof(pp));
     preprocess_file(&pp, in_path, 0);
 
     src_buf = pp.data ? pp.data : "";
@@ -2391,32 +2680,45 @@ int main(int argc, char **argv) {
     next_tok();
     while (cur_tok.kind != TK_EOF) parse_top();
 
-    for (int i = 0; i < n_funcs; i++) opt_stmt(funcs[i].body);
+    for (int i = 0; i < n_funcs; i++) if (!funcs[i].is_proto) opt_stmt(funcs[i].body);
 
-    emit("// Generated by mayn_cc (-O%d) from %s", opt_level, in_path);
-    emit(".org 0");
-    emit(".word _start");
+    emit("// Generated by maynix_cc (-O%d%s) from %s", opt_level, compile_only ? " -c" : (mexe_mode ? " --mexe" : ""), in_path);
+    if (!compile_only && !mexe_mode) {
+        emit(".org 0");
+        emit(".word _start");
+    }
     emit(".include \"%s\"", soc_path ? soc_path : ((out_path && strchr(out_path, '/')) ? "../std/soc.masm" : "std/soc.masm"));
-    emit(".org 0x%llx", (unsigned long long)org_addr);
-    emit("_start:");
-    emit("    0x%llx ~> SP", (unsigned long long)sp_addr);
-    emit("    0x%llx ~> FP", (unsigned long long)sp_addr);
-    emit("    CALL fn_main");
-    emit("    HALT");
+    if (mexe_mode && !compile_only) {
+        emit(".org 0x%llx", (unsigned long long)org_addr);
+        emit("_mexe_entry:");
+        emit("    PUSH #RP");
+        emit("    CALL fn_main");
+        emit("    POP RP");
+        emit("    RET");
+    } else if (!compile_only) {
+        emit(".org 0x%llx", (unsigned long long)org_addr);
+        emit("_start:");
+        emit("    0x%llx ~> SP", (unsigned long long)sp_addr);
+        emit("    0x%llx ~> FP", (unsigned long long)sp_addr);
+        emit("    CALL fn_main");
+        emit("    HALT");
+    }
 
     for (int i = 0; i < n_funcs; i++) {
         func_t *fn = &funcs[i];
+        if (fn->is_proto || !fn->body) continue;
         n_locals = 0;
         local_words = 0;
         for (int p = 0; p < fn->nparams; p++) {
             local_t *l = &locals[n_locals++];
             snprintf(l->name, sizeof(l->name), "%s", fn->params[p]);
             l->ctype    = fn->ptypes[p];
-            l->offset   = 2 + (fn->nparams - 1 - p);
+            l->offset   = fn->is_variadic ? (2 + p) : (2 + (fn->nparams - 1 - p));
             l->is_array = 0;
         }
         cur_ret_lbl = new_lbl();
         max_local_words = (opt_level >= 2) ? compute_max_locals(fn->body, 0) : 0;
+        if (compile_only && fn->is_static) emit(".local fn_%s", fn->name);
         emit("\nfn_%s:", fn->name);
         emit("    PUSH #RP");
         emit("    PUSH #FP");
@@ -2430,16 +2732,52 @@ int main(int argc, char **argv) {
         emit("    RET");
     }
 
-    emit_runtime();
+    if (mexe_mode) {
+        if (mexe_used_div) {
+            emit("__rt_sdiv:");
+            emit("    PUSH #RP");
+            emit("    PUSH 19");
+            emit("    PUSH #SP+3");
+            emit("    PUSH #SP+3");
+            emit("    PUSH 0");
+            emit("    #0x10011 ~> IP");
+            emit("    SP+4 ~> SP");
+            emit("    POP RP");
+            emit("    RET");
+            emit("__rt_smod:");
+            emit("    PUSH #RP");
+            emit("    PUSH 20");
+            emit("    PUSH #SP+3");
+            emit("    PUSH #SP+3");
+            emit("    PUSH 0");
+            emit("    #0x10011 ~> IP");
+            emit("    SP+4 ~> SP");
+            emit("    POP RP");
+            emit("    RET");
+        }
+    } else if (!compile_only) emit_runtime();
 
     if (n_globals > 0 || n_strings > 0) {
         emit("\n// --- Globals & String Literals ---");
         for (int i = 0; i < n_globals; i++) {
+            if (globals[i].is_extern) continue;
+            if (compile_only && globals[i].is_static) emit(".local _g_%s", globals[i].name);
             emit("_g_%s:", globals[i].name);
             int total = globals[i].size * type_size(globals[i].ctype);
-            for (int k = 0; k < total; k++) {
-                int64_t v = (k < globals[i].n_inits) ? globals[i].inits[k] : 0;
-                emit("    .word %lld", (long long)v);
+            if (globals[i].n_inits == 0 && total > 4) {
+                emit("    .space %d", total);
+            } else {
+                int emitted = globals[i].n_inits;
+                if (emitted > total) emitted = total;
+                for (int k = 0; k < emitted; k++) {
+                    emit("    .word %lld", (long long)globals[i].inits[k]);
+                }
+                int rem = total - emitted;
+                if (rem > 4) {
+                    emit("    .space %d", rem);
+                } else {
+                    for (int k = 0; k < rem; k++) emit("    .word 0");
+                }
             }
         }
         for (int i = 0; i < n_strings; i++) {
@@ -2451,6 +2789,22 @@ int main(int argc, char **argv) {
 
     peephole_optimize();
 
+#ifdef __MAYN__
+    int out_pos = 0;
+    for (int i = 0; i < n_asm_lines; i++) {
+        if (asm_lines[i]) {
+            const char *s = asm_lines[i];
+            while (*s) { poke(CC_OUT_BASE + out_pos, *s); out_pos++; s++; }
+            poke(CC_OUT_BASE + out_pos, '\n'); out_pos++;
+        }
+    }
+    poke(CC_OUT_BASE + out_pos, 0);
+    poke(CC_IPC_BASE + 4, out_pos);
+    poke(CC_IPC_BASE + 1, 0);
+    poke(CC_IPC_BASE, 0);
+    } /* daemon loop */
+    return 0;
+#else
     FILE *out = out_path ? fopen(out_path, "wb") : stdout;
     if (!out) { perror(out_path); return 1; }
     for (int i = 0; i < n_asm_lines; i++) {
@@ -2463,4 +2817,5 @@ int main(int argc, char **argv) {
     if (out_path) fclose(out);
     free(pp.data);
     return 0;
+#endif
 }

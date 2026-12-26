@@ -13,9 +13,10 @@
 
 #define SECTOR_WORDS   256
 #define MXBT_MAGIC     0x4D584254ULL
-#define STAGE2_ORG     0xE000
-#define MFS_LBA_START  240
-#define TOTAL_SECTORS  512
+#define STAGE2_ORG     0xF000
+#define MFS_LBA_START  256
+#define TC_LBA_START   512
+#define TOTAL_SECTORS  1024
 
 static uint64_t read_be_word(FILE *f, int is64) {
     uint8_t b[8] = {0};
@@ -56,6 +57,9 @@ int main(int argc, char **argv) {
     int is64 = 1;
     const char *s2_path = NULL;
     const char *k_path  = NULL;
+    const char *cc_path = NULL;
+    const char *as_path = NULL;
+    const char *ld_path = NULL;
     const char *out_path = NULL;
 
     for (int i = 1; i < argc; i++) {
@@ -63,10 +67,13 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "-32") == 0) is64 = 0;
         else if (strcmp(argv[i], "-s2") == 0 && i + 1 < argc) s2_path = argv[++i];
         else if (strcmp(argv[i], "-k") == 0 && i + 1 < argc)  k_path  = argv[++i];
+        else if (strcmp(argv[i], "-cc") == 0 && i + 1 < argc) cc_path = argv[++i];
+        else if (strcmp(argv[i], "-as") == 0 && i + 1 < argc) as_path = argv[++i];
+        else if (strcmp(argv[i], "-ld") == 0 && i + 1 < argc) ld_path = argv[++i];
         else if (strcmp(argv[i], "-o") == 0 && i + 1 < argc)  out_path = argv[++i];
     }
     if (!s2_path || !k_path || !out_path) {
-        fprintf(stderr, "Usage: %s <-64|-32> -s2 stage2.bin -k kernel.bin -o disk.img\n", argv[0]);
+        fprintf(stderr, "Usage: %s <-64|-32> -s2 stage2.bin -k kernel.bin [-cc cc_native.bin] [-as as_native.bin] -o disk.img\n", argv[0]);
         return 1;
     }
 
@@ -110,14 +117,64 @@ int main(int argc, char **argv) {
     /* Copy Kernel image (from word 0) */
     memcpy(&disk[k_lba * SECTOR_WORDS], k_all, k_total * sizeof(uint64_t));
 
+    /* Optionally pack native self-hosting toolchain binaries starting at TC_LBA_START */
+    size_t next_lba = TC_LBA_START;
+    size_t cc_lba = 0, cc_secs = 0, as_lba = 0, as_secs = 0, ld_lba = 0, ld_secs = 0;
+    if (cc_path) {
+        size_t cc_n = 0;
+        uint64_t *cc_all = read_bin_words(cc_path, is64, &cc_n);
+        cc_lba = next_lba;
+        cc_secs = (cc_n + SECTOR_WORDS - 1) / SECTOR_WORDS;
+        if (cc_lba + cc_secs > TOTAL_SECTORS) {
+            fprintf(stderr, "mkdisk: cc_native (%zu secs) overflows disk\n", cc_secs);
+            return 1;
+        }
+        memcpy(&disk[cc_lba * SECTOR_WORDS], cc_all, cc_n * sizeof(uint64_t));
+        next_lba += cc_secs;
+        free(cc_all);
+    }
+    if (as_path) {
+        size_t as_n = 0;
+        uint64_t *as_all = read_bin_words(as_path, is64, &as_n);
+        as_lba = next_lba;
+        as_secs = (as_n + SECTOR_WORDS - 1) / SECTOR_WORDS;
+        if (as_lba + as_secs > TOTAL_SECTORS) {
+            fprintf(stderr, "mkdisk: as_native (%zu secs) overflows disk\n", as_secs);
+            return 1;
+        }
+        memcpy(&disk[as_lba * SECTOR_WORDS], as_all, as_n * sizeof(uint64_t));
+        next_lba += as_secs;
+        free(as_all);
+    }
+    if (ld_path) {
+        size_t ld_n = 0;
+        uint64_t *ld_all = read_bin_words(ld_path, is64, &ld_n);
+        ld_lba = next_lba;
+        ld_secs = (ld_n + SECTOR_WORDS - 1) / SECTOR_WORDS;
+        if (ld_lba + ld_secs > TOTAL_SECTORS) {
+            fprintf(stderr, "mkdisk: ld_native (%zu secs) overflows disk\n", ld_secs);
+            return 1;
+        }
+        memcpy(&disk[ld_lba * SECTOR_WORDS], ld_all, ld_n * sizeof(uint64_t));
+        next_lba += ld_secs;
+        free(ld_all);
+    }
+    disk[10] = cc_lba;
+    disk[11] = cc_secs;
+    disk[12] = as_lba;
+    disk[13] = as_secs;
+    disk[14] = ld_lba;
+    disk[15] = ld_secs;
+
     FILE *out = fopen(out_path, "wb");
     if (!out) { perror(out_path); return 1; }
     for (size_t i = 0; i < TOTAL_SECTORS * SECTOR_WORDS; i++) {
         write_be_word(out, disk[i], is64);
     }
     fclose(out);
-    printf("mkdisk: wrote %s (%db, stage2=%zuw/%zus @LBA %zu, kernel=%zuw/%zus @LBA %zu, mfs=@LBA %d)\n",
-           out_path, is64 ? 64 : 32, s2_words, s2_secs, s2_lba, k_total, k_secs, k_lba, MFS_LBA_START);
+    printf("mkdisk: wrote %s (%db, stage2=%zuw/%zus @LBA %zu, kernel=%zuw/%zus @LBA %zu, mfs=@LBA %d, cc=%zus@%zu, as=%zus@%zu, ld=%zus@%zu)\n",
+           out_path, is64 ? 64 : 32, s2_words, s2_secs, s2_lba, k_total, k_secs, k_lba, MFS_LBA_START,
+           cc_secs, cc_lba, as_secs, as_lba, ld_secs, ld_lba);
 
     free(disk);
     free(s2_all);

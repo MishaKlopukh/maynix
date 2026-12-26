@@ -1,16 +1,10 @@
 /*
  * MAYNIX 1.0 Kernel Entry Point (maynix/kernel/main.c)
- *   - Booted via Stage-1 ROM -> Stage-2 Hardware-Probing Bootloader (or direct)
- *   - Banked Muxer VMM (8 windows, 16x4Kw banks) + SHRAM-backed MFS2
- *   - Hardware Drivers (BLK, DMA, DIV, FPU, FB, PS2, SMP/CoreCtrl)
- *   - Self-Hosting Optimizing C Compiler (cc -O2), 2-pass Assembler (as), Disassembler (dis)
- *   - Hardware-Timer Preemptive Multitasking + Unix Shell (sh)
+ *   Compiled separately (`maynix_cc -c` -> `maynix_as -c`) and linked with
+ *   crt0, libc, kernel, drivers, toolchain, and userland .mo objects via maynix_ld!
  */
 
 #include "../include/maynix/hw.h"
-#include "../include/maynix/syscall.h"
-#include "../include/maynix/exec.h"
-#include "../include/libc/string.h"
 #include "kmem.h"
 #include "vmm.h"
 #include "res.h"
@@ -18,13 +12,6 @@
 #include "io.h"
 #include "proc.h"
 #include "syscall.h"
-#include "../drivers/dma.h"
-#include "../drivers/math_hw.h"
-#include "../drivers/fb.h"
-#include "../drivers/smp.h"
-#include "../toolchain/cc.h"
-#include "../toolchain/as.h"
-#include "../toolchain/dis.h"
 #include "../user/coreutils.h"
 #include "../user/sh.h"
 
@@ -35,10 +22,14 @@ int main(void) {
     io_reset();
     ksys_init();
     mfs_init_root();
+    user_install_bins();
     proc_init();
 
     cmd_cat("/etc/motd");
     sh_main();
+    /* Signal any resident toolchain worker daemons to halt cleanly */
+    vmm_map_win(SHRAM_WIN, TILE_SHRAM, 0);
+    poke(SHRAM_BASE + 0x8000, 0xDEAD);
     halt();
     return 0;
 }

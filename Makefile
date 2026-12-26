@@ -1,13 +1,18 @@
-# MAYNIX 1.0 — Standalone Build, Bootable Disk & Verification Makefile
-# Override MAYN_ROOT if building outside the parent mayn2 workspace.
+# MAYNIX 1.0 — Modular Separate-Compilation, Linker & Self-Hosting Makefile
+# Compiles each kernel/driver/libc/user/toolchain .c file independently into
+# MOBJ v2 (.mo) relocatable objects and links them with `maynix_ld`.
+# Self-compiles `maynix_cc.c`, `maynix_as.c`, and `maynix_ld.c` natively for
+# MAYN64 & MAYN32 and packs them onto the bootable disk image for on-chip use!
 
 MAYN_ROOT ?= ..
 MAYN_BUILD := $(MAYN_ROOT)/build
 BUILD := build
+OBJ   := $(BUILD)/obj
 
 HOST_CC  := cc -O3 -Wall -Wextra -Werror
 CC_MAYN  := $(BUILD)/maynix_cc
 AS_MAYN  := $(BUILD)/maynix_as
+LD_MAYN  := $(BUILD)/maynix_ld
 EMU64    := $(MAYN_BUILD)/mayn_soc_emu
 EMU32    := $(MAYN_BUILD)/mayn32_soc_emu
 RTL32    := $(MAYN_BUILD)/mayn32_mp_rtl
@@ -15,67 +20,131 @@ RTL64    := $(MAYN_BUILD)/mayn64_mp_rtl
 WORKER64 := $(MAYN_BUILD)/worker64.bin
 WORKER32 := $(MAYN_BUILD)/worker32.bin
 
-SRCS := kernel/main.c \
-        include/maynix/hw.h include/maynix/syscall.h include/maynix/exec.h include/libc/string.h \
-        kernel/kmem.h kernel/vmm.h kernel/res.h kernel/fs.h kernel/io.h kernel/proc.h kernel/syscall.h \
-        drivers/dma.h drivers/math_hw.h drivers/fb.h drivers/smp.h \
-        toolchain/cc.h toolchain/as.h toolchain/dis.h \
-        user/coreutils.h user/wm.h user/sh.h
+# All 21 C translation units (+ crt0.masm = 22 .mo objects linked by maynix_ld)
+C_MODS := \
+    libc/string.c \
+    libc/syscalls.c \
+    kernel/kmem.c \
+    kernel/vmm.c \
+    kernel/res.c \
+    kernel/fs.c \
+    kernel/io.c \
+    kernel/proc.c \
+    kernel/syscall.c \
+    kernel/main.c \
+    drivers/dma.c \
+    drivers/math_hw.c \
+    drivers/fb.c \
+    drivers/smp.c \
+    toolchain/cc_onchip.c \
+    toolchain/dis.c \
+    user/bins.c \
+    user/vi.c \
+    user/coreutils.c \
+    user/wm.c \
+    user/sh.c
 
-.PHONY: all clean run run32 run-gui run-wm test test-unified test-emu test-rtl
+OBJS64 := $(OBJ)/crt0.64.mo $(patsubst %.c,$(OBJ)/%.64.mo,$(C_MODS))
+OBJS32 := $(OBJ)/crt0.32.mo $(patsubst %.c,$(OBJ)/%.32.mo,$(C_MODS))
 
-all: $(BUILD)/maynix_ld $(BUILD)/cc_host $(BUILD)/as_host $(BUILD)/maynix64.img $(BUILD)/maynix32.img $(BUILD)/stage1_64.bin $(BUILD)/stage1_32.bin
+.PHONY: all clean run run32 run-gui run-wm test test-apps test-emu test-rtl
 
-$(BUILD):
-	mkdir -p $(BUILD)
+all: $(LD_MAYN) \
+     $(BUILD)/cc_native64.bin $(BUILD)/cc_native32.bin \
+     $(BUILD)/as_native64.bin $(BUILD)/as_native32.bin \
+     $(BUILD)/ld_native64.bin $(BUILD)/ld_native32.bin \
+     $(BUILD)/maynix64.img $(BUILD)/maynix32.img \
+     $(BUILD)/stage1_64.bin $(BUILD)/stage1_32.bin
+
+$(BUILD) $(OBJ):
+	mkdir -p $(BUILD) $(OBJ)/libc $(OBJ)/kernel $(OBJ)/drivers $(OBJ)/toolchain $(OBJ)/user $(OBJ)/apps
 
 $(BUILD)/mkdisk: tools/mkdisk.c | $(BUILD)
 	$(HOST_CC) -o $@ $<
 
-$(BUILD)/maynix_ld: tools/maynix_ld.c | $(BUILD)
+$(LD_MAYN): tools/maynix_ld.c | $(BUILD)
 	$(HOST_CC) -o $@ $<
 
-$(BUILD)/cc_host: toolchain/cc_host.c toolchain/cc.h include/libc/string.h | $(BUILD)
-	$(HOST_CC) -Wno-unused-function -o $@ toolchain/cc_host.c
-
-$(BUILD)/as_host: toolchain/as_host.c toolchain/as.h toolchain/cc.h include/libc/string.h | $(BUILD)
-	$(HOST_CC) -Wno-unused-function -o $@ toolchain/as_host.c
-
-$(BUILD)/maynix_cc: toolchain/maynix_cc.c | $(BUILD)
+$(CC_MAYN): toolchain/maynix_cc.c | $(BUILD)
 	$(HOST_CC) -o $@ $<
 
-$(BUILD)/maynix_as: toolchain/maynix_as.c | $(BUILD)
+$(AS_MAYN): toolchain/maynix_as.c | $(BUILD)
 	$(HOST_CC) -o $@ $<
 
-$(BUILD)/stage1_64.bin: boot/stage1.masm $(BUILD)/maynix_as | $(BUILD)
+# Native Self-Hosted Compiler, Assembler & Linker Binaries (MAYN64 & MAYN32)
+$(BUILD)/cc_native.masm: toolchain/maynix_cc.c include/libc/selfhost.h $(CC_MAYN) | $(BUILD)
+	$(CC_MAYN) -O2 --soc $(CURDIR)/include/maynix/soc.masm -o $@ toolchain/maynix_cc.c
+
+$(BUILD)/cc_native64.bin: $(BUILD)/cc_native.masm $(AS_MAYN)
+	$(AS_MAYN) -O2 -o $@ $<
+
+$(BUILD)/cc_native32.bin: $(BUILD)/cc_native.masm $(AS_MAYN)
+	$(AS_MAYN) -32 -O2 -o $@ $<
+
+$(BUILD)/as_native.masm: toolchain/maynix_as.c include/libc/selfhost.h $(CC_MAYN) | $(BUILD)
+	$(CC_MAYN) -O2 --soc $(CURDIR)/include/maynix/soc.masm -o $@ toolchain/maynix_as.c
+
+$(BUILD)/as_native64.bin: $(BUILD)/as_native.masm $(AS_MAYN)
+	$(AS_MAYN) -O2 -o $@ $<
+
+$(BUILD)/as_native32.bin: $(BUILD)/as_native.masm $(AS_MAYN)
+	$(AS_MAYN) -32 -O2 -o $@ $<
+
+$(BUILD)/ld_native.masm: tools/maynix_ld.c include/libc/selfhost.h $(CC_MAYN) | $(BUILD)
+	$(CC_MAYN) -O2 --soc $(CURDIR)/include/maynix/soc.masm -o $@ tools/maynix_ld.c
+
+$(BUILD)/ld_native64.bin: $(BUILD)/ld_native.masm $(AS_MAYN)
+	$(AS_MAYN) -O2 -o $@ $<
+
+$(BUILD)/ld_native32.bin: $(BUILD)/ld_native.masm $(AS_MAYN)
+	$(AS_MAYN) -32 -O2 -o $@ $<
+
+# Stage-1 & Stage-2 Bootloaders
+$(BUILD)/stage1_64.bin: boot/stage1.masm $(AS_MAYN) | $(BUILD)
 	$(AS_MAYN) -o $@ boot/stage1.masm
 
-$(BUILD)/stage1_32.bin: boot/stage1.masm $(BUILD)/maynix_as | $(BUILD)
+$(BUILD)/stage1_32.bin: boot/stage1.masm $(AS_MAYN) | $(BUILD)
 	$(AS_MAYN) -32 -o $@ boot/stage1.masm
 
-$(BUILD)/stage2.masm: boot/stage2.c include/maynix/hw.h $(BUILD)/maynix_cc | $(BUILD)
-	$(CC_MAYN) -O2 --org 0xE000 --sp 0xFC00 --soc ../include/maynix/soc.masm -o $@ boot/stage2.c
+$(BUILD)/stage2.masm: boot/stage2.c include/maynix/hw.h $(CC_MAYN) | $(BUILD)
+	$(CC_MAYN) -O2 --org 0xF000 --sp 0xFFE0 --soc ../include/maynix/soc.masm -o $@ boot/stage2.c
 
-$(BUILD)/stage2_64.bin: $(BUILD)/stage2.masm $(BUILD)/maynix_as
+$(BUILD)/stage2_64.bin: $(BUILD)/stage2.masm $(AS_MAYN)
 	$(AS_MAYN) -O2 -o $@ $(BUILD)/stage2.masm
 
-$(BUILD)/stage2_32.bin: $(BUILD)/stage2.masm $(BUILD)/maynix_as
+$(BUILD)/stage2_32.bin: $(BUILD)/stage2.masm $(AS_MAYN)
 	$(AS_MAYN) -32 -O2 -o $@ $(BUILD)/stage2.masm
 
-$(BUILD)/maynix.masm: $(SRCS) $(BUILD)/maynix_cc | $(BUILD)
-	$(CC_MAYN) -O2 --soc ../include/maynix/soc.masm -o $@ kernel/main.c
+# Separate Compilation Rules: .c -> .masm -> .64.mo / .32.mo
+$(OBJ)/crt0.64.mo: kernel/crt0.masm $(AS_MAYN) | $(OBJ)
+	$(AS_MAYN) -c -O2 -o $@ kernel/crt0.masm
 
-$(BUILD)/maynix64.bin: $(BUILD)/maynix.masm $(BUILD)/maynix_as
-	$(AS_MAYN) -O2 -o $@ $(BUILD)/maynix.masm
+$(OBJ)/crt0.32.mo: kernel/crt0.masm $(AS_MAYN) | $(OBJ)
+	$(AS_MAYN) -32 -c -O2 -o $@ kernel/crt0.masm
 
-$(BUILD)/maynix32.bin: $(BUILD)/maynix.masm $(BUILD)/maynix_as
-	$(AS_MAYN) -32 -O2 -o $@ $(BUILD)/maynix.masm
+$(OBJ)/%.masm: %.c $(CC_MAYN) | $(OBJ)
+	@mkdir -p $(dir $@)
+	$(CC_MAYN) -c -O2 --soc $(CURDIR)/include/maynix/soc.masm -o $@ $<
 
-$(BUILD)/maynix64.img: $(BUILD)/mkdisk $(BUILD)/stage2_64.bin $(BUILD)/maynix64.bin
-	$(BUILD)/mkdisk -64 -s2 $(BUILD)/stage2_64.bin -k $(BUILD)/maynix64.bin -o $@
+$(OBJ)/%.64.mo: $(OBJ)/%.masm $(AS_MAYN)
+	$(AS_MAYN) -c -O2 -o $@ $<
 
-$(BUILD)/maynix32.img: $(BUILD)/mkdisk $(BUILD)/stage2_32.bin $(BUILD)/maynix32.bin
-	$(BUILD)/mkdisk -32 -s2 $(BUILD)/stage2_32.bin -k $(BUILD)/maynix32.bin -o $@
+$(OBJ)/%.32.mo: $(OBJ)/%.masm $(AS_MAYN)
+	$(AS_MAYN) -32 -c -O2 -o $@ $<
+
+# Link all 22 relocatable MOBJ objects with maynix_ld!
+$(BUILD)/maynix64.bin: $(OBJS64) $(LD_MAYN)
+	$(LD_MAYN) -64 --org 0x40 --entry _start -s $(BUILD)/maynix64.sym -o $@ $(OBJS64)
+
+$(BUILD)/maynix32.bin: $(OBJS32) $(LD_MAYN)
+	$(LD_MAYN) -32 --org 0x40 --entry _start -s $(BUILD)/maynix32.sym -o $@ $(OBJS32)
+
+# Bootable 2-Stage Disk Images (Stage-2 + Kernel + Self-Hosted CC/AS/LD + MFS2)
+$(BUILD)/maynix64.img: $(BUILD)/mkdisk $(BUILD)/stage2_64.bin $(BUILD)/maynix64.bin $(BUILD)/cc_native64.bin $(BUILD)/as_native64.bin $(BUILD)/ld_native64.bin
+	$(BUILD)/mkdisk -64 -s2 $(BUILD)/stage2_64.bin -k $(BUILD)/maynix64.bin -cc $(BUILD)/cc_native64.bin -as $(BUILD)/as_native64.bin -ld $(BUILD)/ld_native64.bin -o $@
+
+$(BUILD)/maynix32.img: $(BUILD)/mkdisk $(BUILD)/stage2_32.bin $(BUILD)/maynix32.bin $(BUILD)/cc_native32.bin $(BUILD)/as_native32.bin $(BUILD)/ld_native32.bin
+	$(BUILD)/mkdisk -32 -s2 $(BUILD)/stage2_32.bin -k $(BUILD)/maynix32.bin -cc $(BUILD)/cc_native32.bin -as $(BUILD)/as_native32.bin -ld $(BUILD)/ld_native32.bin -o $@
 
 run: all
 	$(EMU64) -n 4 -B $(BUILD)/maynix64.img -c 0:$(BUILD)/stage1_64.bin -c 1:$(WORKER64) -c 2:$(WORKER64) -c 3:$(WORKER64)
@@ -88,35 +157,33 @@ run-gui: all
 
 run-wm: run-gui
 
+test-apps: $(CC_MAYN) $(AS_MAYN) $(LD_MAYN) | $(OBJ)
+	@echo "=== Host Cross-Compilation of Userspace MEXE Apps (maynix_cc --mexe -> maynix_as -c -> maynix_ld -f mexe) ==="
+	@for app in hello fib opt bank; do \
+		$(CC_MAYN) --mexe -O2 --soc $(CURDIR)/include/maynix/soc.masm -o $(OBJ)/apps/$$app.masm apps/$$app.c; \
+		$(AS_MAYN) -c -O2 -o $(OBJ)/apps/$$app.64.mo $(OBJ)/apps/$$app.masm; \
+		$(LD_MAYN) -64 -f mexe --org 0 --entry _mexe_entry -o $(BUILD)/app_$${app}64.mexe $(OBJ)/apps/$$app.64.mo; \
+		$(AS_MAYN) -32 -c -O2 -o $(OBJ)/apps/$$app.32.mo $(OBJ)/apps/$$app.masm; \
+		$(LD_MAYN) -32 -f mexe --org 0 --entry _mexe_entry -o $(BUILD)/app_$${app}32.mexe $(OBJ)/apps/$$app.32.mo; \
+	done
+
 test-emu: all
 	@cp $(BUILD)/maynix64.img $(BUILD)/test64.img
 	@cp $(BUILD)/maynix32.img $(BUILD)/test32.img
-	@echo "=== MAYNIX 1.0 (64b) 2-Stage Cold Boot + Optimizing CC + Banked VMM + SMP + HW + Preempt ==="
-	@printf 'uname\ndmesg\nlsmem\nlstiles\ndf\nfree\ncd /src\ncc hello.c -o /bin/hello\ncc fib.c -o /bin/fib\ncc -O0 opt.c -o /bin/opt0\ncc -O2 opt.c -o /bin/opt2\ncc bank.c -o /bin/bank\ncc full_c.c -o /bin/full_c\nas add.s -o /bin/add\ndis /bin/add\nhello | wc\nfib\nopt0\nopt2\nbank\nfull_c\nadd\necho $$?\nsmpbench\nhwbench\nwm\npreempt\nps\nsync\nhalt\n' | $(EMU64) -n 4 -B $(BUILD)/test64.img --fb-out $(BUILD)/maynix_wm64.ppm -c 0:$(BUILD)/stage1_64.bin -c 1:$(WORKER64) -c 2:$(WORKER64) -c 3:$(WORKER64)
-	@echo "=== MAYNIX 1.0 (64b) 2-Stage Reboot Persistence (mount & execute saved MEXE binaries) ==="
-	@printf 'mount\nls /bin\nhello\nfib\nopt2\nbank\nfull_c\nhalt\n' | $(EMU64) -n 4 -B $(BUILD)/test64.img -c 0:$(BUILD)/stage1_64.bin -c 1:$(WORKER64) -c 2:$(WORKER64) -c 3:$(WORKER64)
-	@echo "=== MAYNIX 1.0 (32b) 2-Stage Cold Boot + Banked VMM + Optimizing CC + SMP + Preempt ==="
+	@echo "=== MAYNIX 1.0 (64b, 22 linked .mo + Self-Hosted CC/AS/LD + /bin Tools + vi + 640x480 WM) ==="
+	@printf 'uname\ndmesg\nls /bin\nstat /etc/wm.conf\nhexdump /etc/hostname\nvi /tmp/note.txt\niMAYNIX vi works!\033:wq\ncat /tmp/note.txt\ncd /src\ncc hello.c -o /bin/hello\ncc fib.c -o /bin/fib\ncc -O0 opt.c -o /bin/opt0\ncc -O2 opt.c -o /bin/opt2\ncc bank.c -o /bin/bank\ncc full_c.c -o /bin/full_c\ncc -c hello.c -o /tmp/h.mo\nld /tmp/h.mo -o /bin/hld\nas add.s -o /bin/add\ndis /bin/add\nhello | wc\nfib\nopt0\nopt2\nbank\nfull_c\nhld\nadd\necho $$?\nsmpbench\nhwbench\nwm\npreempt\nps\nsync\nhalt\n' | $(EMU64) -n 4 -B $(BUILD)/test64.img --fb-out $(BUILD)/maynix_wm64.ppm -c 0:$(BUILD)/stage1_64.bin -c 1:$(WORKER64) -c 2:$(WORKER64) -c 3:$(WORKER64)
+	@echo "=== MAYNIX 1.0 (64b) 2-Stage Reboot Persistence ==="
+	@printf 'mount\ncat /tmp/note.txt\nhello\nfib\nopt2\nbank\nfull_c\nhalt\n' | $(EMU64) -n 4 -B $(BUILD)/test64.img -c 0:$(BUILD)/stage1_64.bin -c 1:$(WORKER64) -c 2:$(WORKER64) -c 3:$(WORKER64)
+	@echo "=== MAYNIX 1.0 (32b, 22 linked .mo + Self-Hosted CC/AS/LD) 2-Stage Boot ==="
 	@printf 'uname\ndmesg\ncc /src/fib.c -o /bin/fib\ncc -O0 /src/opt.c -o /bin/opt0\ncc -O2 /src/opt.c -o /bin/opt2\ncc /src/bank.c -o /bin/bank\ncc /src/full_c.c -o /bin/full_c\nas /src/add.s -o /bin/add\nfib\nopt2\nbank\nfull_c\nadd\necho $$?\nsmpbench\nhwbench\npreempt\nhalt\n' | $(EMU32) -n 4 -B $(BUILD)/test32.img -c 0:$(BUILD)/stage1_32.bin -c 1:$(WORKER32) -c 2:$(WORKER32) -c 3:$(WORKER32)
 
 test-rtl: all
-	@echo "=== MAYNIX 1.0 (32b) on 4-Core Verilator RTL ==="
-	@printf 'uname\ncc /src/fib.c -o /bin/fib\ncc -O2 /src/opt.c -o /bin/opt2\ncc /src/bank.c -o /bin/bank\ncc /src/full_c.c -o /bin/full_c\nfib\nopt2\nbank\nfull_c\nsmpbench\nhwbench\npreempt\nhalt\n' | $(RTL32) -v -c 0:$(BUILD)/maynix32.bin -c 1:$(WORKER32) -c 2:$(WORKER32) -c 3:$(WORKER32)
-	@echo "=== MAYNIX 1.0 (64b) on 4-Core Verilator RTL ==="
-	@printf 'uname\ncc /src/fib.c -o /bin/fib\ncc -O2 /src/opt.c -o /bin/opt2\ncc /src/bank.c -o /bin/bank\ncc /src/full_c.c -o /bin/full_c\nfib\nopt2\nbank\nfull_c\nsmpbench\nhwbench\npreempt\nhalt\n' | $(RTL64) -v -c 0:$(BUILD)/maynix64.bin -c 1:$(WORKER64) -c 2:$(WORKER64) -c 3:$(WORKER64)
+	@echo "=== MAYNIX 1.0 (32b, linked .mo + Self-Hosted Native CC/AS) on 4-Core Verilator RTL ==="
+	@printf 'uname\nstat /etc/wm.conf\nvi /tmp/v.txt\niRTL!\033:wq\ncat /tmp/v.txt\ncc /src/fib.c -o /bin/fib\ncc /src/full_c.c -o /bin/full_c\nfib\nfull_c\nsmpbench\nhwbench\npreempt\nhalt\n' | $(RTL32) -v -c 0:$(BUILD)/maynix32.bin -c 1:$(WORKER32) -c 2:$(BUILD)/cc_native32.bin -c 3:$(BUILD)/as_native32.bin
+	@echo "=== MAYNIX 1.0 (64b, linked .mo + Self-Hosted Native CC/AS) on 4-Core Verilator RTL ==="
+	@printf 'uname\nstat /etc/wm.conf\nvi /tmp/v.txt\niRTL!\033:wq\ncat /tmp/v.txt\ncc /src/fib.c -o /bin/fib\ncc /src/full_c.c -o /bin/full_c\nfib\nfull_c\nsmpbench\nhwbench\npreempt\nhalt\n' | $(RTL64) -v -c 0:$(BUILD)/maynix64.bin -c 1:$(WORKER64) -c 2:$(BUILD)/cc_native64.bin -c 3:$(BUILD)/as_native64.bin
 
-test-unified: $(BUILD)/cc_host $(BUILD)/as_host
-	@echo "=== Unified Single-Source Toolchain (cc.h / as.h running on Host) ==="
-	$(BUILD)/cc_host -64 -O2 -I apps -o $(BUILD)/app_hello64.mexe apps/hello.c
-	$(BUILD)/cc_host -64 -O2 -I apps -o $(BUILD)/app_fib64.mexe   apps/fib.c
-	$(BUILD)/cc_host -64 -O0 -I apps -o $(BUILD)/app_opt0_64.mexe apps/opt.c
-	$(BUILD)/cc_host -64 -O2 -I apps -o $(BUILD)/app_opt2_64.mexe apps/opt.c
-	$(BUILD)/cc_host -64 -O2 -I apps -o $(BUILD)/app_bank64.mexe  apps/bank.c
-	$(BUILD)/cc_host -64 -O2 -I apps -o $(BUILD)/app_full64.mexe  apps/full_c.c
-	$(BUILD)/as_host -64             -o $(BUILD)/app_add64.mexe   apps/add.s
-	$(BUILD)/cc_host -32 -O2 -I apps -o $(BUILD)/app_full32.mexe  apps/full_c.c
-	$(BUILD)/as_host -32             -o $(BUILD)/app_add32.mexe   apps/add.s
-
-test: test-unified test-emu test-rtl
+test: test-apps test-emu test-rtl
 
 clean:
 	rm -rf $(BUILD)

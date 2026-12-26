@@ -1,8 +1,13 @@
+#ifndef __MAYN__
 #include <ctype.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#else
+#define CC_HEAP_BASE 0x5200
+#include "../include/libc/selfhost.h"
+#endif
 
 /* -------------------------------------------------------------------------- */
 /* Endianness & Globals                                                       */
@@ -11,7 +16,10 @@
 static int g_bits = 64;
 static int g_opt  = 0;
 static int g_verb = 0;
+static int g_obj_mode = 0;
+static int64_t g_strip_org = 0;
 
+#ifndef __MAYN__
 static inline uint32_t bswap32_be(uint32_t v) {
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
     return v;
@@ -27,6 +35,7 @@ static inline uint64_t bswap64_be(uint64_t v) {
     return __builtin_bswap64(v);
 #endif
 }
+#endif
 
 static char *xstrdup(const char *s) {
     size_t n = strlen(s) + 1;
@@ -97,7 +106,106 @@ static int ieq_prefix(const char *s, const char *kw) {
     return s[n] == '\0' || isspace((unsigned char)s[n]) || s[n] == ',' || s[n] == ';';
 }
 
+#ifdef __MAYN__
+static void soc_add(char *buf, int *pos, const char *line) {
+    int i = 0;
+    while (line[i]) { buf[*pos] = line[i]; (*pos)++; i++; }
+    buf[*pos] = '\n'; (*pos)++;
+}
+
+static char *build_builtin_soc_masm(void) {
+    char *b = (char *)malloc(2048);
+    int p = 0;
+    soc_add(b, &p, ".const MUX_IDX 0x0008");
+    soc_add(b, &p, ".const MUX_TILE 0x0009");
+    soc_add(b, &p, ".const MUX_OFFSET 0x000A");
+    soc_add(b, &p, ".const MUX_CTRL 0x000B");
+    soc_add(b, &p, ".const ALU_A 0x0010");
+    soc_add(b, &p, ".const ALU_B 0x0011");
+    soc_add(b, &p, ".const ALU_ADD 0x0014");
+    soc_add(b, &p, ".const ALU_SUB 0x0015");
+    soc_add(b, &p, ".const ALU_MUL 0x0016");
+    soc_add(b, &p, ".const ALU_AND 0x0017");
+    soc_add(b, &p, ".const ALU_OR 0x0018");
+    soc_add(b, &p, ".const ALU_XOR 0x0019");
+    soc_add(b, &p, ".const ALU_SHL 0x001A");
+    soc_add(b, &p, ".const ALU_SHR 0x001B");
+    soc_add(b, &p, ".const ALU_ASR 0x001C");
+    soc_add(b, &p, ".const ALU_EQ 0x001D");
+    soc_add(b, &p, ".const ALU_LT 0x001E");
+    soc_add(b, &p, ".const ALU_LTU 0x001F");
+    soc_add(b, &p, ".const TIMER_CYCLES 0x0020");
+    soc_add(b, &p, ".const UART_TX 0x0030");
+    soc_add(b, &p, ".const UART_RX 0x0031");
+    soc_add(b, &p, ".const UART_STATUS 0x0032");
+    soc_add(b, &p, ".macro HALT");
+    soc_add(b, &p, "    0 ~> IP");
+    soc_add(b, &p, ".endm");
+    soc_add(b, &p, ".macro CALL target");
+    soc_add(b, &p, "    target ~> IP");
+    soc_add(b, &p, ".endm");
+    soc_add(b, &p, ".macro RET");
+    soc_add(b, &p, "    #RP ~> IP");
+    soc_add(b, &p, ".endm");
+    soc_add(b, &p, ".macro JMP target");
+    soc_add(b, &p, "    target ~> IP");
+    soc_add(b, &p, ".endm");
+    soc_add(b, &p, ".macro JMP_IF cond, target");
+    soc_add(b, &p, "    cond ~> RC");
+    soc_add(b, &p, "    target ~> RA");
+    soc_add(b, &p, "    .done_\\@ ~> RB");
+    soc_add(b, &p, "    #SW ~> IP");
+    soc_add(b, &p, ".done_\\@:");
+    soc_add(b, &p, ".endm");
+    soc_add(b, &p, ".macro PUSH src");
+    soc_add(b, &p, "    SP-1 ~> SP");
+    soc_add(b, &p, "    src ~> SP+0");
+    soc_add(b, &p, ".endm");
+    soc_add(b, &p, ".macro POP dst");
+    soc_add(b, &p, "    #SP+0 ~> dst");
+    soc_add(b, &p, "    SP+1 ~> SP");
+    soc_add(b, &p, ".endm");
+    soc_add(b, &p, ".macro ALU_OP op, a, b, dst");
+    soc_add(b, &p, "    a ~> ALU_A");
+    soc_add(b, &p, "    b ~> ALU_B");
+    soc_add(b, &p, "    #op ~> dst");
+    soc_add(b, &p, ".endm");
+    soc_add(b, &p, ".macro ADD a, b, dst");
+    soc_add(b, &p, "    ALU_OP ALU_ADD, a, b, dst");
+    soc_add(b, &p, ".endm");
+    soc_add(b, &p, ".macro SUB a, b, dst");
+    soc_add(b, &p, "    ALU_OP ALU_SUB, a, b, dst");
+    soc_add(b, &p, ".endm");
+    soc_add(b, &p, ".macro MUL a, b, dst");
+    soc_add(b, &p, "    ALU_OP ALU_MUL, a, b, dst");
+    soc_add(b, &p, ".endm");
+    soc_add(b, &p, ".macro AND a, b, dst");
+    soc_add(b, &p, "    ALU_OP ALU_AND, a, b, dst");
+    soc_add(b, &p, ".endm");
+    soc_add(b, &p, ".macro OR a, b, dst");
+    soc_add(b, &p, "    ALU_OP ALU_OR, a, b, dst");
+    soc_add(b, &p, ".endm");
+    soc_add(b, &p, ".macro XOR a, b, dst");
+    soc_add(b, &p, "    ALU_OP ALU_XOR, a, b, dst");
+    soc_add(b, &p, ".endm");
+    soc_add(b, &p, ".macro LT a, b, dst");
+    soc_add(b, &p, "    ALU_OP ALU_LT, a, b, dst");
+    soc_add(b, &p, ".endm");
+    b[p] = 0;
+    return b;
+}
+#endif
+
 static char *read_file_all(const char *path) {
+#ifdef __MAYN__
+    if (path && strstr(path, "soc.masm")) return build_builtin_soc_masm();
+    int len = peek(CC_IPC_BASE + 3);
+    char *buf = (char *)malloc(len + 2);
+    int i;
+    for (i = 0; i < len; i++) buf[i] = peek(CC_SRC_BASE + i);
+    buf[len] = 0;
+    return buf;
+#else
     FILE *f = fopen(path, "rb");
     if (!f) return NULL;
     fseek(f, 0, SEEK_END);
@@ -114,6 +222,7 @@ static char *read_file_all(const char *path) {
     buf[sz] = '\0';
     fclose(f);
     return buf;
+#endif
 }
 
 static char *join_dir(const char *base_file, const char *inc_path) {
@@ -138,6 +247,7 @@ typedef struct {
     int64_t val;
     int     is_label;
     int     defined;
+    int     is_local;
 } Symbol;
 
 static Symbol *g_syms = NULL;
@@ -170,6 +280,23 @@ static void sym_set(const char *name, int64_t val, int is_label, const char *fil
     g_syms[g_sym_count].val = val;
     g_syms[g_sym_count].is_label = is_label;
     g_syms[g_sym_count].defined = 1;
+    g_syms[g_sym_count].is_local = 0;
+    g_sym_count++;
+}
+
+static void sym_mark_local(const char *name) {
+    Symbol *s = sym_find(name);
+    if (s) { s->is_local = 1; return; }
+    if (g_sym_count == g_sym_cap) {
+        g_sym_cap = g_sym_cap ? g_sym_cap * 2 : 64;
+        g_syms = realloc(g_syms, g_sym_cap * sizeof(Symbol));
+        if (!g_syms) { perror("realloc"); exit(1); }
+    }
+    g_syms[g_sym_count].name = xstrdup(name);
+    g_syms[g_sym_count].val = 0;
+    g_syms[g_sym_count].is_label = 1;
+    g_syms[g_sym_count].defined = 0;
+    g_syms[g_sym_count].is_local = 1;
     g_sym_count++;
 }
 
@@ -291,6 +418,8 @@ typedef struct {
     const char *scope;
     int         allow_undef;
     int         had_undef;
+    int         has_reloc;
+    char        reloc_sym[64];
 } ExprCtx;
 
 static int64_t parse_expr_or(ExprCtx *ec);
@@ -408,14 +537,22 @@ static int64_t parse_expr_primary(ExprCtx *ec) {
         }
         Symbol *s = sym_find(full);
         if (!s && full != raw) s = sym_find(raw);
-        if (!s) {
+        if (!s || !s->defined) {
             if (ec->allow_undef) {
                 ec->had_undef = 1;
+                if (g_obj_mode) {
+                    ec->has_reloc = 1;
+                    snprintf(ec->reloc_sym, sizeof(ec->reloc_sym), "%s", full);
+                }
                 free(raw);
                 free(full);
                 return 0;
             }
             fail_msg(ec->file, ec->line, "undefined symbol", full);
+        }
+        if (g_obj_mode && s->is_label) {
+            ec->has_reloc = 1;
+            snprintf(ec->reloc_sym, sizeof(ec->reloc_sym), ".text");
         }
         int64_t val = s->val;
         free(raw);
@@ -499,16 +636,27 @@ static int64_t parse_expr_or(ExprCtx *ec) {
     return v;
 }
 
-static int64_t eval_expr(const char *s, const char *file, int line, int64_t cur_addr,
-                         const char *scope, int allow_undef, int *had_undef) {
-    ExprCtx ec = { s, file, line, cur_addr, scope, allow_undef, 0 };
+static int64_t eval_expr_reloc(const char *s, const char *file, int line, int64_t cur_addr,
+                               const char *scope, int allow_undef, int *had_undef,
+                               int *has_reloc, char *reloc_sym) {
+    ExprCtx ec;
+    ec.p = s; ec.file = file; ec.line = line; ec.cur_addr = cur_addr;
+    ec.scope = scope; ec.allow_undef = allow_undef; ec.had_undef = 0;
+    ec.has_reloc = 0; ec.reloc_sym[0] = '\0';
     int64_t v = parse_expr_or(&ec);
     ec.p = skip_ws(ec.p);
     if (*ec.p != '\0') {
         fail_msg(file, line, "trailing characters in expression", ec.p);
     }
     if (had_undef) *had_undef = ec.had_undef;
+    if (has_reloc) *has_reloc = ec.has_reloc;
+    if (reloc_sym) strcpy(reloc_sym, ec.reloc_sym);
     return v;
+}
+
+static int64_t eval_expr(const char *s, const char *file, int line, int64_t cur_addr,
+                         const char *scope, int allow_undef, int *had_undef) {
+    return eval_expr_reloc(s, file, line, cur_addr, scope, allow_undef, had_undef, NULL, NULL);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -667,6 +815,20 @@ static void process_statement(char *stmt, const char *file, int line, int depth)
 
     /* Directives */
     if (*s == '.') {
+        if (ieq_prefix(s, ".local")) {
+            char *p = (char *)skip_ws(s + 6);
+            char *ns = p;
+            while (is_ident_char(*p)) p++;
+            if (p > ns) {
+                char *name = xstrndup(ns, (size_t)(p - ns));
+                sym_mark_local(name);
+                free(name);
+            }
+            return;
+        }
+        if (ieq_prefix(s, ".global") || ieq_prefix(s, ".extern")) {
+            return; /* accepted cleanly; globals are auto-exported and externs auto-relocated */
+        }
         if (ieq_prefix(s, ".org")) {
             IRItem *it = ir_push(IR_ORG, file, line);
             it->expr = xstrdup(skip_ws(s + 4));
@@ -1203,7 +1365,16 @@ static void optimize_ir(void) {
 /* Relaxation & Code Emission                                                 */
 /* -------------------------------------------------------------------------- */
 
+#ifdef __MAYN__
+int g_sh_out_len;
+#endif
+
 static void emit_cell(FILE *out, uint64_t cell) {
+#ifdef __MAYN__
+    (void)out;
+    poke(CC_OUT_BASE + g_sh_out_len, cell);
+    g_sh_out_len++;
+#else
     if (g_bits == 32) {
         uint32_t be = bswap32_be((uint32_t)cell);
         if (fwrite(&be, sizeof(uint32_t), 1, out) != 1) { perror("fwrite"); exit(1); }
@@ -1211,6 +1382,7 @@ static void emit_cell(FILE *out, uint64_t cell) {
         uint64_t be = bswap64_be(cell);
         if (fwrite(&be, sizeof(uint64_t), 1, out) != 1) { perror("fwrite"); exit(1); }
     }
+#endif
 }
 
 static int is_pure_label_ref(const IRItem *it) {
@@ -1254,7 +1426,7 @@ static void relax(void) {
             switch (it->kind) {
                 case IR_LABEL: {
                     Symbol *s = sym_find(it->label);
-                    if (!s || s->val != addr) {
+                    if (!s || !s->defined || s->val != addr) {
                         sym_set(it->label, addr, 1, it->file, it->line);
                         changed = 1;
                     }
@@ -1279,10 +1451,36 @@ static void relax(void) {
                     break;
                 case IR_INSTR: {
                     if (it->auto_size && it->swi) {
-                        int ud = 0, us = 0;
-                        int64_t dv = eval_expr(it->dst_expr, it->file, it->line, addr, it->scope, 1, &ud);
-                        int64_t sv = eval_expr(it->src_expr, it->file, it->line, addr, it->scope, 1, &us);
-                        if (!ud && !us) {
+                        int ud = 0, us = 0, rd = 0, rs = 0;
+                        int64_t dv = eval_expr_reloc(it->dst_expr, it->file, it->line, addr, it->scope, 1, &ud, &rd, NULL);
+                        int64_t sv = eval_expr_reloc(it->src_expr, it->file, it->line, addr, it->scope, 1, &us, &rs, NULL);
+                        if (g_obj_mode && g_bits == 64 && (ud || us || rd || rs)) {
+                            /* On MAYN64, SWI has 24-bit dst + 32-bit src -> keep 1-word SWI for symbols! */
+                            if (!rd && !ud && !fits_signed(dv, dst_bits)) { it->swi = 0; changed = 1; }
+                            if (!rs && !us && !fits_signed(sv, src_bits)) { it->swi = 0; changed = 1; }
+                        } else if (g_obj_mode && (ud || us || rd)) {
+                            /* External or relocatable dst must be a 2-word DWI */
+                            it->ip_rel_opt = 0;
+                            it->swi = 0;
+                            changed = 1;
+                        } else if (g_obj_mode && rs) {
+                            /* Local section-relative src: keep SWI only via position-independent IP-relative */
+                            int64_t delta = sv - addr;
+                            if (g_opt && it->lit == 0 && (it->srs == 0 || it->ip_rel_opt) &&
+                                fits_signed(dv, dst_bits) && fits_signed(delta, src_bits) &&
+                                is_pure_label_ref(it)) {
+                                if (!it->ip_rel_opt) {
+                                    it->ip_rel_opt = 1;
+                                    it->srs = 7;
+                                    g_stat_iprel++;
+                                }
+                            } else {
+                                it->ip_rel_opt = 0;
+                                it->srs = 0;
+                                it->swi = 0;
+                                changed = 1;
+                            }
+                        } else if (!ud && !us) {
                             if (it->ip_rel_opt) {
                                 int64_t delta = sv - addr;
                                 if (!fits_signed(dv, dst_bits) || !fits_signed(delta, src_bits)) {
@@ -1314,15 +1512,15 @@ static void relax(void) {
         if (!changed) break;
     }
 
-    /* Final resolution pass (no undefined symbols allowed) */
+    /* Final resolution pass (allow undefined externals only in -c object mode) */
     for (size_t i = 0; i < g_ir_count; i++) {
         IRItem *it = &g_ir[i];
         if (it->dead) continue;
         if (it->kind == IR_WORD) {
-            it->val = eval_expr(it->expr, it->file, it->line, it->addr, it->scope, 0, NULL);
+            it->val = eval_expr(it->expr, it->file, it->line, it->addr, it->scope, g_obj_mode, NULL);
         } else if (it->kind == IR_INSTR) {
-            it->dst_val = eval_expr(it->dst_expr, it->file, it->line, it->addr, it->scope, 0, NULL);
-            it->src_val = eval_expr(it->src_expr, it->file, it->line, it->addr, it->scope, 0, NULL);
+            it->dst_val = eval_expr(it->dst_expr, it->file, it->line, it->addr, it->scope, g_obj_mode, NULL);
+            it->src_val = eval_expr(it->src_expr, it->file, it->line, it->addr, it->scope, g_obj_mode, NULL);
             if (it->ip_rel_opt) {
                 it->src_val -= it->addr;
             }
@@ -1338,6 +1536,156 @@ static void relax(void) {
     }
 }
 
+/* ---- MOBJ v2 Relocatable Object Emission (-c) ---- */
+static void emit_name8(FILE *out, const char *name) {
+    char buf[32];
+    memset(buf, 0, sizeof(buf));
+    strncpy(buf, name, 31);
+    for (int i = 0; i < 8; i++) {
+        uint64_t w = ((uint64_t)(unsigned char)buf[i * 4 + 0] << 24) |
+                     ((uint64_t)(unsigned char)buf[i * 4 + 1] << 16) |
+                     ((uint64_t)(unsigned char)buf[i * 4 + 2] << 8)  |
+                     ((uint64_t)(unsigned char)buf[i * 4 + 3]);
+        emit_cell(out, w);
+    }
+}
+
+typedef struct {
+    char    name[64];
+    int64_t patch_idx;
+    int     type;
+    int64_t addend;
+} ObjReloc;
+
+static int is_exported_sym(const Symbol *s) {
+    if (!s->is_label || !s->defined || s->is_local) return 0;
+    if (strncmp(s->name, "_L", 2) == 0 && isdigit((unsigned char)s->name[2])) return 0;
+    if (strncmp(s->name, "_str_", 5) == 0) return 0;
+    if (strchr(s->name, '.') != NULL) return 0;
+    return 1;
+}
+
+static uint64_t *g_mobj_code = NULL;
+static size_t    g_mobj_ncode = 0, g_mobj_cap_code = 0;
+static ObjReloc *g_mobj_relocs = NULL;
+static size_t    g_mobj_nrelocs = 0, g_mobj_cap_relocs = 0;
+
+static void mobj_push_code(uint64_t v) {
+    if (g_mobj_ncode == g_mobj_cap_code) {
+        g_mobj_cap_code = g_mobj_cap_code ? g_mobj_cap_code * 2 : 256;
+        g_mobj_code = realloc(g_mobj_code, g_mobj_cap_code * sizeof(uint64_t));
+    }
+    g_mobj_code[g_mobj_ncode++] = v;
+}
+
+static void mobj_push_reloc(const char *nm, int64_t pidx, int rtype, int64_t add) {
+    if (g_mobj_nrelocs == g_mobj_cap_relocs) {
+        g_mobj_cap_relocs = g_mobj_cap_relocs ? g_mobj_cap_relocs * 2 : 64;
+        g_mobj_relocs = realloc(g_mobj_relocs, g_mobj_cap_relocs * sizeof(ObjReloc));
+    }
+    snprintf(g_mobj_relocs[g_mobj_nrelocs].name, sizeof(g_mobj_relocs[g_mobj_nrelocs].name), "%s", nm);
+    g_mobj_relocs[g_mobj_nrelocs].patch_idx = pidx;
+    g_mobj_relocs[g_mobj_nrelocs].type = rtype;
+    g_mobj_relocs[g_mobj_nrelocs].addend = add;
+    g_mobj_nrelocs++;
+}
+
+static void emit_mobj(FILE *out) {
+    g_mobj_code = NULL; g_mobj_ncode = 0; g_mobj_cap_code = 0;
+    g_mobj_relocs = NULL; g_mobj_nrelocs = 0; g_mobj_cap_relocs = 0;
+
+    for (size_t i = 0; i < g_ir_count; i++) {
+        IRItem *it = &g_ir[i];
+        if (it->dead) continue;
+        switch (it->kind) {
+            case IR_LABEL: break;
+            case IR_ORG:
+                while ((int64_t)g_mobj_ncode < it->val) mobj_push_code(0);
+                break;
+            case IR_SPACE:
+                for (int64_t k = 0; k < it->val; k++) mobj_push_code(0);
+                break;
+            case IR_WORD: {
+                int hr = 0; char rsym[64];
+                int64_t v = eval_expr_reloc(it->expr, it->file, it->line, it->addr, it->scope, 1, NULL, &hr, rsym);
+                if (hr) mobj_push_reloc(rsym, (int64_t)g_mobj_ncode, 1, v);
+                mobj_push_code(hr ? 0 : (uint64_t)v);
+                break;
+            }
+            case IR_INSTR: {
+                int hrd = 0, hrs = 0;
+                char rdsym[64], rssym[64];
+                int64_t dv = eval_expr_reloc(it->dst_expr, it->file, it->line, it->addr, it->scope, 1, NULL, &hrd, rdsym);
+                int64_t sv = eval_expr_reloc(it->src_expr, it->file, it->line, it->addr, it->scope, 1, NULL, &hrs, rssym);
+                if (it->ip_rel_opt) {
+                    sv -= it->addr;
+                    hrs = 0; /* IP-relative local delta is position-independent! */
+                }
+                if (it->swi && g_bits == 64) {
+                    if (hrd) mobj_push_reloc(rdsym, (int64_t)g_mobj_ncode, 4, dv); /* RELOC_SWI64_DST */
+                    if (hrs) mobj_push_reloc(rssym, (int64_t)g_mobj_ncode, 3, sv); /* RELOC_SWI64_SRC */
+                } else {
+                    if (hrd) mobj_push_reloc(rdsym, (int64_t)g_mobj_ncode, 2, dv);
+                    if (hrs) mobj_push_reloc(rssym, (int64_t)g_mobj_ncode + 1, 1, sv);
+                }
+                int64_t emit_dv = hrd ? 0 : dv;
+                int64_t emit_sv = hrs ? 0 : sv;
+                if (g_bits == 32) {
+                    uint32_t hdr = ((uint32_t)(it->swi & 1) << 31) |
+                                   ((uint32_t)(it->drs & 7) << 28) |
+                                   ((uint32_t)(it->srs & 7) << 25) |
+                                   ((uint32_t)(it->lit & 1) << 24);
+                    if (it->swi) {
+                        mobj_push_code(hdr | (((uint32_t)emit_dv & 0xFFFU) << 12) | ((uint32_t)emit_sv & 0xFFFU));
+                    } else {
+                        mobj_push_code(hdr | ((uint32_t)emit_dv & 0xFFFFFFU));
+                        mobj_push_code((uint32_t)emit_sv);
+                    }
+                } else {
+                    uint64_t hdr = ((uint64_t)(it->swi & 1) << 63) |
+                                   ((uint64_t)(it->drs & 7) << 60) |
+                                   ((uint64_t)(it->srs & 7) << 57) |
+                                   ((uint64_t)(it->lit & 1) << 56);
+                    if (it->swi) {
+                        mobj_push_code(hdr | (((uint64_t)emit_dv & 0xFFFFFFULL) << 32) | ((uint64_t)emit_sv & 0xFFFFFFFFULL));
+                    } else {
+                        mobj_push_code(hdr | ((uint64_t)emit_dv & 0x00FFFFFFFFFFFFFFULL));
+                        mobj_push_code((uint64_t)emit_sv);
+                    }
+                }
+                break;
+            }
+        }
+    }
+
+    size_t n_syms = 0;
+    for (size_t i = 0; i < g_sym_count; i++) if (is_exported_sym(&g_syms[i])) n_syms++;
+
+    /* MOBJ v2 Header */
+    emit_cell(out, 0x4D4F424AULL); /* "MOBJ" */
+    emit_cell(out, (uint64_t)g_bits);
+    emit_cell(out, (uint64_t)g_mobj_ncode);
+    emit_cell(out, (uint64_t)n_syms);
+    emit_cell(out, (uint64_t)g_mobj_nrelocs);
+    emit_cell(out, 2ULL); /* MOBJ v2 */
+
+    for (size_t i = 0; i < g_mobj_ncode; i++) emit_cell(out, g_mobj_code[i]);
+    for (size_t i = 0; i < g_sym_count; i++) {
+        if (!is_exported_sym(&g_syms[i])) continue;
+        emit_name8(out, g_syms[i].name);
+        emit_cell(out, (uint64_t)g_syms[i].val);
+    }
+    for (size_t i = 0; i < g_mobj_nrelocs; i++) {
+        emit_name8(out, g_mobj_relocs[i].name);
+        emit_cell(out, (uint64_t)g_mobj_relocs[i].patch_idx);
+        emit_cell(out, (uint64_t)g_mobj_relocs[i].type);
+        emit_cell(out, (uint64_t)g_mobj_relocs[i].addend);
+    }
+
+    free(g_mobj_code);
+    free(g_mobj_relocs);
+}
+
 static void emit_all(FILE *out) {
     int64_t addr = 0;
     for (size_t i = 0; i < g_ir_count; i++) {
@@ -1347,13 +1695,13 @@ static void emit_all(FILE *out) {
             case IR_LABEL:
                 break;
             case IR_ORG:
-                while (addr < it->val) { emit_cell(out, 0); addr++; }
+                while (addr < it->val) { if (addr >= g_strip_org) emit_cell(out, 0); addr++; }
                 break;
             case IR_SPACE:
-                for (int64_t k = 0; k < it->val; k++) { emit_cell(out, 0); addr++; }
+                for (int64_t k = 0; k < it->val; k++) { if (addr >= g_strip_org) emit_cell(out, 0); addr++; }
                 break;
             case IR_WORD:
-                emit_cell(out, (uint64_t)it->val);
+                if (addr >= g_strip_org) emit_cell(out, (uint64_t)it->val);
                 addr++;
                 break;
             case IR_INSTR:
@@ -1364,11 +1712,11 @@ static void emit_all(FILE *out) {
                                    ((uint32_t)(it->lit & 1) << 24);
                     if (it->swi) {
                         uint32_t w = hdr | (((uint32_t)it->dst_val & 0xFFFU) << 12) | ((uint32_t)it->src_val & 0xFFFU);
-                        emit_cell(out, w);
+                        if (addr >= g_strip_org) emit_cell(out, w);
                         addr += 1;
                     } else {
-                        emit_cell(out, hdr | ((uint32_t)it->dst_val & 0xFFFFFFU));
-                        emit_cell(out, (uint32_t)it->src_val);
+                        if (addr >= g_strip_org) emit_cell(out, hdr | ((uint32_t)it->dst_val & 0xFFFFFFU));
+                        if (addr + 1 >= g_strip_org) emit_cell(out, (uint32_t)it->src_val);
                         addr += 2;
                     }
                 } else {
@@ -1378,11 +1726,11 @@ static void emit_all(FILE *out) {
                                    ((uint64_t)(it->lit & 1) << 56);
                     if (it->swi) {
                         uint64_t w = hdr | (((uint64_t)it->dst_val & 0xFFFFFFULL) << 32) | ((uint64_t)it->src_val & 0xFFFFFFFFULL);
-                        emit_cell(out, w);
+                        if (addr >= g_strip_org) emit_cell(out, w);
                         addr += 1;
                     } else {
-                        emit_cell(out, hdr | ((uint64_t)it->dst_val & 0x00FFFFFFFFFFFFFFULL));
-                        emit_cell(out, (uint64_t)it->src_val);
+                        if (addr >= g_strip_org) emit_cell(out, hdr | ((uint64_t)it->dst_val & 0x00FFFFFFFFFFFFFFULL));
+                        if (addr + 1 >= g_strip_org) emit_cell(out, (uint64_t)it->src_val);
                         addr += 2;
                     }
                 }
@@ -1391,6 +1739,7 @@ static void emit_all(FILE *out) {
     }
 }
 
+#ifndef __MAYN__
 static void emit_symtab(const char *path) {
     FILE *f = fopen(path, "w");
     if (!f) { perror("fopen"); exit(1); }
@@ -1401,8 +1750,39 @@ static void emit_symtab(const char *path) {
     }
     fclose(f);
 }
+#endif
 
 int main(int argc, char **argv) {
+#ifdef __MAYN__
+    (void)argc; (void)argv;
+    sh_libc_init();
+    for (;;) {
+        int magic = peek(CC_IPC_BASE);
+        if (magic == 0xDEAD) halt();
+        if (magic != AS_IPC_MAGIC) continue;
+        sh_heap_reset();
+        g_syms = NULL; g_sym_count = 0; g_sym_cap = 0;
+        g_macros = NULL; g_macro_count = 0; g_macro_cap = 0; g_macro_uid = 0;
+        g_ir = NULL; g_ir_count = 0; g_ir_cap = 0;
+        g_scope[0] = 0;
+        g_sh_out_len = 0;
+        g_bits      = peek(CC_IPC_BASE + 2);
+        if (g_bits != 32 && g_bits != 64) g_bits = 64;
+        g_opt       = peek(CC_IPC_BASE + 5);
+        g_obj_mode  = peek(CC_IPC_BASE + 6);
+        g_strip_org = peek(CC_IPC_BASE + 7);
+        char *src = read_file_all("<shram>");
+        process_source(src, "<shram>", 1, 0);
+        if (g_opt) optimize_ir();
+        relax();
+        if (g_obj_mode) emit_mobj((FILE *)0);
+        else emit_all((FILE *)0);
+        poke(CC_IPC_BASE + 4, g_sh_out_len);
+        poke(CC_IPC_BASE + 1, 0);
+        poke(CC_IPC_BASE, 0);
+    }
+    return 0;
+#else
     const char *in_path = NULL;
     const char *out_path = "a.out";
     const char *sym_path = NULL;
@@ -1410,6 +1790,8 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-32") == 0) {
             g_bits = 32;
+        } else if (strcmp(argv[i], "-c") == 0) {
+            g_obj_mode = 1;
         } else if (strcmp(argv[i], "-O") == 0 || strcmp(argv[i], "-O1") == 0) {
             g_opt = 1;
         } else if (strcmp(argv[i], "-O2") == 0) {
@@ -1422,8 +1804,10 @@ int main(int argc, char **argv) {
             out_path = argv[++i];
         } else if (strcmp(argv[i], "-s") == 0 && i + 1 < argc) {
             sym_path = argv[++i];
+        } else if (strcmp(argv[i], "--strip-org") == 0 && i + 1 < argc) {
+            g_strip_org = strtoll(argv[++i], NULL, 0);
         } else if (argv[i][0] == '-') {
-            fprintf(stderr, "Usage: %s [-32] [-O|-O0] [-v] [-o out.bin] [-s out.sym] <input.masm>\n", argv[0]);
+            fprintf(stderr, "Usage: %s [-32] [-c] [-O|-O0] [-v] [-o out.bin] [-s out.sym] <input.masm>\n", argv[0]);
             return 1;
         } else {
             in_path = argv[i];
@@ -1431,7 +1815,7 @@ int main(int argc, char **argv) {
     }
 
     if (!in_path) {
-        fprintf(stderr, "Usage: %s [-32] [-O|-O0] [-v] [-o out.bin] [-s out.sym] <input.masm>\n", argv[0]);
+        fprintf(stderr, "Usage: %s [-32] [-c] [-O|-O0] [-v] [-o out.bin] [-s out.sym] <input.masm>\n", argv[0]);
         return 1;
     }
 
@@ -1452,9 +1836,11 @@ int main(int argc, char **argv) {
 
     FILE *fout = fopen(out_path, "wb");
     if (!fout) { perror("fopen"); return 1; }
-    emit_all(fout);
+    if (g_obj_mode) emit_mobj(fout);
+    else emit_all(fout);
     fclose(fout);
 
     if (sym_path) emit_symtab(sym_path);
     return 0;
+#endif
 }
