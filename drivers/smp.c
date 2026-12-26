@@ -1,5 +1,28 @@
 #include "smp.h"
 #include "../kernel/vmm.h"
+#include "../kernel/res.h"
+#include "../kernel/fs.h"
+
+void drv_smp_boot_all(void) {
+    if (g_boot_wrk_lba <= 0 || g_boot_wrk_secs <= 0) return;
+    int nc = hw_core_count();
+    int cid;
+    vmm_map_win(BLK_WIN, TILE_BLK, 0);
+    for (cid = 1; cid < nc; cid++) {
+        vmm_map_win(SCRATCH_WIN, TILE_CORE_CTRL0 + cid, 0);
+        poke(SCRATCH_BASE + CCTRL_RST, 1);
+        poke(SCRATCH_BASE + CCTRL_LOAD_ADDR, 0);
+        int sec, w;
+        for (sec = 0; sec < g_boot_wrk_secs; sec++) {
+            poke(BLK_LBA, g_boot_wrk_lba + sec);
+            poke(BLK_CMD, 1);
+            for (w = 0; w < 256; w++) {
+                poke(SCRATCH_BASE + CCTRL_LOAD_DATA, peek(BLK_BUF + w));
+            }
+        }
+        poke(SCRATCH_BASE + CCTRL_RST, 0);
+    }
+}
 
 int drv_core_is_halted(int cid) {
     vmm_map_win(SCRATCH_WIN, TILE_CORE_CTRL0 + cid, 0);

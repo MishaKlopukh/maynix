@@ -12,6 +12,7 @@
 #include "io.h"
 #include "proc.h"
 #include "syscall.h"
+#include "../drivers/smp.h"
 #include "../user/coreutils.h"
 #include "../user/sh.h"
 
@@ -21,6 +22,7 @@ int main(void) {
     kmem_init();
     io_reset();
     ksys_init();
+    drv_smp_boot_all();
     mfs_init_root();
     user_install_bins();
     proc_init();

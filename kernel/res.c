@@ -11,6 +11,8 @@ int g_boot_as_lba;
 int g_boot_as_secs;
 int g_boot_ld_lba;
 int g_boot_ld_secs;
+int g_boot_wrk_lba;
+int g_boot_wrk_secs;
 int g_tile_owner[RES_NUM_TILES];
 
 void res_lock(void) {
@@ -37,6 +39,8 @@ void res_init(void) {
         g_boot_as_secs    = peek(SHRAM_BASE + 11);
         g_boot_ld_lba     = peek(SHRAM_BASE + 12);
         g_boot_ld_secs    = peek(SHRAM_BASE + 13);
+        g_boot_wrk_lba    = peek(SHRAM_BASE + 14);
+        g_boot_wrk_secs   = peek(SHRAM_BASE + 15);
     } else {
         g_boot_stage      = 0;
         g_boot_tiles      = 255;
@@ -49,6 +53,8 @@ void res_init(void) {
         g_boot_as_secs    = 0;
         g_boot_ld_lba     = 0;
         g_boot_ld_secs    = 0;
+        g_boot_wrk_lba    = 0;
+        g_boot_wrk_secs   = 0;
     }
 }
 

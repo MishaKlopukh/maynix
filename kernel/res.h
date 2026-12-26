@@ -18,6 +18,8 @@ extern int g_boot_as_lba;
 extern int g_boot_as_secs;
 extern int g_boot_ld_lba;
 extern int g_boot_ld_secs;
+extern int g_boot_wrk_lba;
+extern int g_boot_wrk_secs;
 extern int g_tile_owner[RES_NUM_TILES];
 
 void res_lock(void);
