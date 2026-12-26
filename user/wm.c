@@ -625,12 +625,13 @@ static void wm_render(void) {
         int gx = 64 + 5 * 44;
         int gy = g_wm_bar_h + 2;
         int gbg = drv_rgb(24, 42, 64);
-        drv_fb_rect(gx, gy, 116, 84, gbg);
-        drv_fb_box(gx, gy, 116, 84, drv_rgb(90, 210, 120));
+        drv_fb_rect(gx, gy, 116, 104, gbg);
+        drv_fb_box(gx, gy, 116, 104, drv_rgb(90, 210, 120));
         drv_fb_text(gx + 8, gy + 7,  "Flappy Bird", drv_rgb(255, 224, 96), gbg);
         drv_fb_text(gx + 8, gy + 27, "Snake",       drv_rgb(110, 245, 130), gbg);
         drv_fb_text(gx + 8, gy + 47, "Minesweeper", drv_rgb(255, 140, 140), gbg);
         drv_fb_text(gx + 8, gy + 67, "Solitaire",   drv_rgb(140, 210, 255), gbg);
+        drv_fb_text(gx + 8, gy + 87, "Spider 4-S",  drv_rgb(235, 175, 255), gbg);
     }
 
     drv_fb_present();
@@ -802,12 +803,13 @@ int cmd_wm(int interactive) {
                 int gx = 64 + 5 * 44;
                 int gy = g_wm_bar_h + 2;
                 g_games_menu = 0;
-                if (mx >= gx && mx < gx + 116 && my >= gy && my < gy + 84) {
+                if (mx >= gx && mx < gx + 116 && my >= gy && my < gy + 104) {
                     int gi = (my - gy) / 20;
                     if (gi == 0) sh_exec_line("/bin/flappy");
                     else if (gi == 1) sh_exec_line("/bin/snake");
                     else if (gi == 2) sh_exec_line("/bin/mines");
                     else if (gi == 3) sh_exec_line("/bin/solitaire");
+                    else if (gi == 4) sh_exec_line("/bin/spider");
                     wm_render();
                     continue;
                 }

@@ -1,9 +1,13 @@
 /* ============================================================================
- * mkdisk — MAYNIX Bootable Block Disk Image Builder
- *   Packs Sector 0 (MXBT Boot Superblock), Stage-2 Bootloader (linked at
- *   0xC000), and MAYNIX Kernel binary into a bootable Block Disk image.
- *
- *   Usage: mkdisk <-64|-32> -s2 stage2.bin -k kernel.bin -o disk.img
+ * mkdisk — MAYNIX Bootable Block Disk & MFS3 Image Builder
+ *   Packs:
+ *     - Sector 0         : MXBT Boot Superblock
+ *     - Sectors 1..255   : Stage-2 Bootloader + Linked MAYNIX Kernel
+ *     - Sectors 256..3327: Pre-formatted MFS3 Filesystem (3072 blks = 768Kw,
+ *                          256 inodes, 5 direct + 2 indirect = 132Kw/file),
+ *                          containing /etc, /dev, /tmp, /bin games, and
+ *                          the complete MAYNIX /src & /include source tree!
+ *     - Sectors 3328..   : Self-hosted native toolchain (cc, as, ld)
  * ============================================================================ */
 
 #include <stdint.h>
@@ -14,14 +18,40 @@
 #define SECTOR_WORDS   256
 #define MXBT_MAGIC     0x4D584254ULL
 #define MFS3_MAGIC     0x4D465333ULL
-#define MXAP_MAGIC     0x4D584150ULL
 #define STAGE2_ORG     0xF000
 #define MFS_LBA_START  256
-#define MFS_NUM_BLKS   1280
-#define TC_LBA_START   1536
-#define APP_DIR_LBA    1900
-#define TOTAL_SECTORS  2048
-#define MAX_PACK_APPS  24
+#define MFS_NUM_BLKS   3072
+#define MFS_MAX_INODES 256
+#define MFS_INO_SECS   16
+#define MFS_DATA_START 18
+#define MFS_DIRECT     5
+#define TC_LBA_START   3328
+#define TOTAL_SECTORS  4096
+
+#define FT_FREE 0
+#define FT_FILE 1
+#define FT_DIR  2
+#define FT_DEV  3
+#define FT_BIN  4
+
+#define MAX_PACK_BINS  24
+#define MAX_PACK_FILES 160
+
+typedef struct {
+    int used;
+    int type;
+    int parent;
+    int size;
+    int direct[MFS_DIRECT];
+    int indirect;
+    int indirect2;
+    char name[16];
+} host_ino_t;
+
+static host_ino_t g_ino[MFS_MAX_INODES];
+static uint16_t   g_bmp[192];
+static uint64_t  *g_mfs_disk;
+static int        g_used_blks;
 
 static uint64_t read_be_word(FILE *f, int is64) {
     uint8_t b[8] = {0};
@@ -58,6 +88,213 @@ static uint64_t *read_bin_words(const char *path, int is64, size_t *out_n) {
     return buf;
 }
 
+/* ---- Host-side MFS3 Builder ---- */
+static void h_mfs_init(uint64_t *disk) {
+    g_mfs_disk = &disk[MFS_LBA_START * SECTOR_WORDS];
+    memset(g_ino, 0, sizeof(g_ino));
+    memset(g_bmp, 0, sizeof(g_bmp));
+    for (int i = 0; i < MFS_MAX_INODES; i++) {
+        for (int k = 0; k < MFS_DIRECT; k++) g_ino[i].direct[k] = -1;
+        g_ino[i].indirect = -1;
+        g_ino[i].indirect2 = -1;
+    }
+    for (int b = 0; b < MFS_DATA_START; b++) {
+        g_bmp[b >> 4] |= (uint16_t)(1u << (b & 15));
+    }
+    g_used_blks = MFS_DATA_START;
+    g_ino[0].used = 1;
+    g_ino[0].type = FT_DIR;
+    g_ino[0].parent = 0;
+    strcpy(g_ino[0].name, "/");
+}
+
+static int h_blk_alloc(void) {
+    for (int b = MFS_DATA_START; b < MFS_NUM_BLKS; b++) {
+        if (!((g_bmp[b >> 4] >> (b & 15)) & 1u)) {
+            g_bmp[b >> 4] |= (uint16_t)(1u << (b & 15));
+            g_used_blks++;
+            memset(&g_mfs_disk[b * SECTOR_WORDS], 0, SECTOR_WORDS * sizeof(uint64_t));
+            return b;
+        }
+    }
+    fprintf(stderr, "mkdisk: MFS3 out of data blocks (%d)\n", MFS_NUM_BLKS);
+    exit(1);
+}
+
+static int h_ino_alloc(void) {
+    for (int i = 1; i < MFS_MAX_INODES; i++) {
+        if (!g_ino[i].used) return i;
+    }
+    fprintf(stderr, "mkdisk: MFS3 out of inodes (%d)\n", MFS_MAX_INODES);
+    exit(1);
+}
+
+static int h_find_child(int dir, const char *name) {
+    for (int i = 1; i < MFS_MAX_INODES; i++) {
+        if (g_ino[i].used && g_ino[i].parent == dir && strcmp(g_ino[i].name, name) == 0) return i;
+    }
+    return -1;
+}
+
+static int h_mkdir_p(const char *path) {
+    int cur = 0;
+    const char *p = path;
+    while (*p == '/') p++;
+    while (*p) {
+        char comp[16];
+        int k = 0;
+        while (*p && *p != '/') {
+            if (k < 15) comp[k++] = *p;
+            p++;
+        }
+        comp[k] = 0;
+        while (*p == '/') p++;
+        if (k == 0) continue;
+        int next = h_find_child(cur, comp);
+        if (next < 0) {
+            next = h_ino_alloc();
+            g_ino[next].used = 1;
+            g_ino[next].type = FT_DIR;
+            g_ino[next].parent = cur;
+            strncpy(g_ino[next].name, comp, 15);
+        }
+        cur = next;
+    }
+    return cur;
+}
+
+static int h_create_path(const char *path, int ftype) {
+    const char *sl = strrchr(path, '/');
+    int pdir = 0;
+    const char *leaf = path;
+    if (sl) {
+        char dpath[128];
+        size_t dl = (size_t)(sl - path);
+        if (dl >= sizeof(dpath)) dl = sizeof(dpath) - 1;
+        memcpy(dpath, path, dl);
+        dpath[dl] = 0;
+        pdir = h_mkdir_p(dpath);
+        leaf = sl + 1;
+    }
+    int ex = h_find_child(pdir, leaf);
+    if (ex >= 0) return ex;
+    int ino = h_ino_alloc();
+    g_ino[ino].used = 1;
+    g_ino[ino].type = ftype;
+    g_ino[ino].parent = pdir;
+    strncpy(g_ino[ino].name, leaf, 15);
+    return ino;
+}
+
+static int h_get_blk(int ino, int bidx) {
+    if (bidx < MFS_DIRECT) {
+        if (g_ino[ino].direct[bidx] < 0) g_ino[ino].direct[bidx] = h_blk_alloc();
+        return g_ino[ino].direct[bidx];
+    }
+    int rel = bidx - MFS_DIRECT;
+    int use2 = (rel >= SECTOR_WORDS);
+    int idx = use2 ? (rel - SECTOR_WORDS) : rel;
+    if (idx >= SECTOR_WORDS) {
+        fprintf(stderr, "mkdisk: file '%s' exceeds MFS3 max size (%d blocks)\n", g_ino[ino].name, MFS_DIRECT + 2 * SECTOR_WORDS);
+        exit(1);
+    }
+    int *indp = use2 ? &g_ino[ino].indirect2 : &g_ino[ino].indirect;
+    if (*indp < 0) {
+        *indp = h_blk_alloc();
+        uint64_t *ib = &g_mfs_disk[*indp * SECTOR_WORDS];
+        for (int i = 0; i < SECTOR_WORDS; i++) ib[i] = (uint64_t)-1LL;
+    }
+    uint64_t *ib = &g_mfs_disk[*indp * SECTOR_WORDS];
+    if ((int64_t)ib[idx] < 0) ib[idx] = (uint64_t)h_blk_alloc();
+    return (int)ib[idx];
+}
+
+static void h_write_words(int ino, const uint64_t *words, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        int blk = h_get_blk(ino, (int)(i >> 8));
+        g_mfs_disk[blk * SECTOR_WORDS + (i & 255)] = words[i];
+    }
+    g_ino[ino].size = (int)n;
+}
+
+static void h_write_text(const char *path, const char *text) {
+    int ino = h_create_path(path, FT_FILE);
+    size_t n = strlen(text);
+    for (size_t i = 0; i < n; i++) {
+        int blk = h_get_blk(ino, (int)(i >> 8));
+        g_mfs_disk[blk * SECTOR_WORDS + (i & 255)] = (uint64_t)(uint8_t)text[i];
+    }
+    g_ino[ino].size = (int)n;
+}
+
+static void h_write_host_file(const char *mfs_path, const char *host_path) {
+    FILE *f = fopen(host_path, "rb");
+    if (!f) { perror(host_path); exit(1); }
+    fseek(f, 0, SEEK_END);
+    long sz = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    uint8_t *buf = malloc((size_t)(sz > 0 ? sz : 1));
+    if (!buf) { perror("malloc"); exit(1); }
+    size_t n = fread(buf, 1, (size_t)sz, f);
+    fclose(f);
+    int ino = h_create_path(mfs_path, FT_FILE);
+    for (size_t i = 0; i < n; i++) {
+        int blk = h_get_blk(ino, (int)(i >> 8));
+        g_mfs_disk[blk * SECTOR_WORDS + (i & 255)] = (uint64_t)buf[i];
+    }
+    g_ino[ino].size = (int)n;
+    free(buf);
+}
+
+static int h_mfs_finalize(int is64) {
+    uint64_t mask = is64 ? ~0ULL : 0xFFFFFFFFULL;
+    /* Sector +0: Superblock */
+    uint64_t *sb = &g_mfs_disk[0];
+    sb[0] = MFS3_MAGIC;
+    sb[1] = MFS_NUM_BLKS;
+    sb[2] = 1;
+    sb[3] = 2;
+    sb[4] = MFS_DATA_START;
+    sb[5] = MFS_MAX_INODES;
+
+    /* Sector +1: Bitmap */
+    uint64_t *bm = &g_mfs_disk[1 * SECTOR_WORDS];
+    for (int i = 0; i < 192; i++) bm[i] = g_bmp[i];
+
+    /* Sectors +2..+17: 256-Inode Table */
+    int n_used = 0;
+    for (int sec = 0; sec < MFS_INO_SECS; sec++) {
+        uint64_t *ib = &g_mfs_disk[(2 + sec) * SECTOR_WORDS];
+        for (int i = 0; i < 16; i++) {
+            int ino = sec * 16 + i;
+            int off = i * 16;
+            int u = g_ino[ino].used;
+            if (u) n_used++;
+            ib[off + 0] = u ? 1 : 0;
+            ib[off + 1] = u ? (uint64_t)g_ino[ino].type : 0;
+            ib[off + 2] = u ? (uint64_t)g_ino[ino].parent : 0;
+            ib[off + 3] = u ? (uint64_t)g_ino[ino].size : 0;
+            for (int k = 0; k < MFS_DIRECT; k++) {
+                ib[off + 4 + k] = (u ? (uint64_t)(int64_t)g_ino[ino].direct[k] : (uint64_t)-1LL) & mask;
+            }
+            ib[off + 9]  = (u ? (uint64_t)(int64_t)g_ino[ino].indirect  : (uint64_t)-1LL) & mask;
+            ib[off + 10] = (u ? (uint64_t)(int64_t)g_ino[ino].indirect2 : (uint64_t)-1LL) & mask;
+            ib[off + 11] = 0;
+            for (int k = 0; k < 4; k++) {
+                uint64_t w = 0;
+                if (u) {
+                    w = ((uint64_t)(uint8_t)g_ino[ino].name[k*4+0] << 24) |
+                        ((uint64_t)(uint8_t)g_ino[ino].name[k*4+1] << 16) |
+                        ((uint64_t)(uint8_t)g_ino[ino].name[k*4+2] << 8)  |
+                        ((uint64_t)(uint8_t)g_ino[ino].name[k*4+3]);
+                }
+                ib[off + 12 + k] = w;
+            }
+        }
+    }
+    return n_used;
+}
+
 int main(int argc, char **argv) {
     int is64 = 1;
     const char *s2_path = NULL;
@@ -66,9 +303,9 @@ int main(int argc, char **argv) {
     const char *as_path = NULL;
     const char *ld_path = NULL;
     const char *out_path = NULL;
-    const char *app_names[MAX_PACK_APPS];
-    const char *app_paths[MAX_PACK_APPS];
-    int n_apps = 0;
+    const char *bin_names[MAX_PACK_BINS], *bin_paths[MAX_PACK_BINS];
+    const char *file_dsts[MAX_PACK_FILES], *file_srcs[MAX_PACK_FILES];
+    int n_bins = 0, n_files = 0;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-64") == 0) is64 = 1;
@@ -78,20 +315,20 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "-cc") == 0 && i + 1 < argc) cc_path = argv[++i];
         else if (strcmp(argv[i], "-as") == 0 && i + 1 < argc) as_path = argv[++i];
         else if (strcmp(argv[i], "-ld") == 0 && i + 1 < argc) ld_path = argv[++i];
-        else if (strcmp(argv[i], "-b") == 0 && i + 1 < argc && n_apps < MAX_PACK_APPS) {
+        else if (strcmp(argv[i], "-b") == 0 && i + 1 < argc && n_bins < MAX_PACK_BINS) {
             char *spec = argv[++i];
             char *eq = strchr(spec, '=');
-            if (eq) {
-                *eq = '\0';
-                app_names[n_apps] = spec;
-                app_paths[n_apps] = eq + 1;
-                n_apps++;
-            }
+            if (eq) { *eq = 0; bin_names[n_bins] = spec; bin_paths[n_bins] = eq + 1; n_bins++; }
         }
-        else if (strcmp(argv[i], "-o") == 0 && i + 1 < argc)  out_path = argv[++i];
+        else if (strcmp(argv[i], "-f") == 0 && i + 1 < argc && n_files < MAX_PACK_FILES) {
+            char *spec = argv[++i];
+            char *eq = strchr(spec, '=');
+            if (eq) { *eq = 0; file_dsts[n_files] = spec; file_srcs[n_files] = eq + 1; n_files++; }
+        }
+        else if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) out_path = argv[++i];
     }
     if (!s2_path || !k_path || !out_path) {
-        fprintf(stderr, "Usage: %s <-64|-32> -s2 stage2.bin -k kernel.bin [-cc cc_native.bin] [-as as_native.bin] -o disk.img\n", argv[0]);
+        fprintf(stderr, "Usage: %s <-64|-32> -s2 stage2.bin -k kernel.bin [-cc ...] [-as ...] [-ld ...] [-b name=mexe] [-f /mfs/path=host] -o disk.img\n", argv[0]);
         return 1;
     }
 
@@ -123,19 +360,79 @@ int main(int argc, char **argv) {
     disk[2] = s2_lba;
     disk[3] = s2_secs;
     disk[4] = STAGE2_ORG;
-    disk[5] = s2_all[0]; /* stage2 entry */
+    disk[5] = s2_all[0];
     disk[6] = k_lba;
     disk[7] = k_secs;
-    disk[8] = k_all[0];  /* kernel entry */
+    disk[8] = k_all[0];
     disk[9] = MFS_LBA_START;
 
-    /* Copy Stage-2 image (starting at STAGE2_ORG) */
     memcpy(&disk[s2_lba * SECTOR_WORDS], &s2_all[STAGE2_ORG], s2_words * sizeof(uint64_t));
-
-    /* Copy Kernel image (from word 0) */
     memcpy(&disk[k_lba * SECTOR_WORDS], k_all, k_total * sizeof(uint64_t));
 
-    /* Optionally pack native self-hosting toolchain binaries starting at TC_LBA_START */
+    /* Pre-format MFS3 root filesystem at LBA 256..3327 */
+    h_mfs_init(disk);
+    h_mkdir_p("/bin");
+    h_mkdir_p("/etc");
+    h_mkdir_p("/src");
+    h_mkdir_p("/tmp");
+    h_mkdir_p("/dev");
+    h_create_path("/dev/null", FT_DEV);
+    h_create_path("/dev/console", FT_DEV);
+
+    h_write_text("/etc/hostname", "maynix\n");
+    h_write_text("/etc/motd", "Welcome to MAYNIX 1.0 (SMP + MFS3 Block Disk OS for MAYN)\n");
+    h_write_text("/etc/defs.h", "#define BASE 10\n");
+    h_write_text("/etc/wm.conf",
+        "width=640\nheight=480\ntaskbar=22\nbg=0x101828\nbar=0x1b2a44\naccent=0x3874cb\n");
+
+    /* Quick-compile on-chip sample programs in /src/ */
+    h_write_text("/src/hello.c", "int main(){puts(\"Hello from MAYNIX!\\n\");return 0;}\n");
+    h_write_text("/src/fib.c",
+        "int fib(int n){if(n<2)return n;return fib(n-1)+fib(n-2);}\n"
+        "int main(){int r=fib(10);putint(r);putc(10);return r;}\n");
+    h_write_text("/src/opt.c",
+        "#define N 8\nint g_arr[8];\nint main(){int i;int s=0;\n"
+        "for(i=0;i<N;i++){g_arr[i]=(i*4)+(2+3*2);}\n"
+        "for(i=0;i<N;i++){s+=g_arr[i];}\n"
+        "putint(s);putc(10);return s;}\n");
+    h_write_text("/src/bank.c",
+        "int main(){int b=bank_alloc();int p=bank_map(0,b);int i;int s=0;\n"
+        "for(i=0;i<16;i++){poke(p+i,i*i);}\n"
+        "for(i=0;i<16;i++){s+=peek(p+i);}\n"
+        "bank_free(b);putint(s);putc(10);return s;}\n");
+    h_write_text("/src/add.s", ".const A 19\nmain:\n    A ~> RA\n    ADD #RA, 23, RA\n    RET\n");
+    h_write_text("/src/full_c.c",
+        "#include \"/etc/defs.h\"\ntypedef struct{int x;int y;}pt;\nenum{K=5};\nint g[]={1,2,3};\n"
+        "int main(){pt p;pt *q=&p;p.x=BASE;q->y=K+sizeof(pt);\n"
+        "int r=0;int i=0;do{r+=g[i++];}while(i<3);\n"
+        "switch(r){case 6:r+=q->x+q->y;break;default:r=0;}\n"
+        "r=(r>20&&1)?r:0;putint(r);putc(10);return r;}\n");
+    h_write_text("/src/bigfs.c",
+        "char b[64];int main(){int fd=open(\"/tmp/big.dat\",13);int i,j,n=0,s=0;\n"
+        "for(i=0;i<32;i++){for(j=0;j<64;j++){b[j]=65+((i+j)&15);}write(fd,b,64);}\n"
+        "close(fd);fd=open(\"/tmp/big.dat\",0);\n"
+        "while((j=read(fd,b,64))>0){n+=j;for(i=0;i<j;i++){s+=b[i];}}\n"
+        "close(fd);putint(n);putc(32);putint(s);putc(10);return n;}\n");
+
+    /* Pack standalone /bin MEXE/MEX2 executables into MFS3 */
+    for (int b = 0; b < n_bins; b++) {
+        size_t bn = 0;
+        uint64_t *bbuf = read_bin_words(bin_paths[b], is64, &bn);
+        char bpath[48];
+        snprintf(bpath, sizeof(bpath), "/bin/%s", bin_names[b]);
+        int ino = h_create_path(bpath, FT_BIN);
+        h_write_words(ino, bbuf, bn);
+        free(bbuf);
+    }
+
+    /* Pack all requested host source & header files into MFS3 */
+    for (int f = 0; f < n_files; f++) {
+        h_write_host_file(file_dsts[f], file_srcs[f]);
+    }
+
+    int mfs_inos = h_mfs_finalize(is64);
+
+    /* Pack native self-hosting toolchain binaries starting at TC_LBA_START */
     size_t next_lba = TC_LBA_START;
     size_t cc_lba = 0, cc_secs = 0, as_lba = 0, as_secs = 0, ld_lba = 0, ld_secs = 0;
     if (cc_path) {
@@ -143,10 +440,7 @@ int main(int argc, char **argv) {
         uint64_t *cc_all = read_bin_words(cc_path, is64, &cc_n);
         cc_lba = next_lba;
         cc_secs = (cc_n + SECTOR_WORDS - 1) / SECTOR_WORDS;
-        if (cc_lba + cc_secs > TOTAL_SECTORS) {
-            fprintf(stderr, "mkdisk: cc_native (%zu secs) overflows disk\n", cc_secs);
-            return 1;
-        }
+        if (cc_lba + cc_secs > TOTAL_SECTORS) { fprintf(stderr, "mkdisk: cc overflows disk\n"); return 1; }
         memcpy(&disk[cc_lba * SECTOR_WORDS], cc_all, cc_n * sizeof(uint64_t));
         next_lba += cc_secs;
         free(cc_all);
@@ -156,10 +450,7 @@ int main(int argc, char **argv) {
         uint64_t *as_all = read_bin_words(as_path, is64, &as_n);
         as_lba = next_lba;
         as_secs = (as_n + SECTOR_WORDS - 1) / SECTOR_WORDS;
-        if (as_lba + as_secs > TOTAL_SECTORS) {
-            fprintf(stderr, "mkdisk: as_native (%zu secs) overflows disk\n", as_secs);
-            return 1;
-        }
+        if (as_lba + as_secs > TOTAL_SECTORS) { fprintf(stderr, "mkdisk: as overflows disk\n"); return 1; }
         memcpy(&disk[as_lba * SECTOR_WORDS], as_all, as_n * sizeof(uint64_t));
         next_lba += as_secs;
         free(as_all);
@@ -169,10 +460,7 @@ int main(int argc, char **argv) {
         uint64_t *ld_all = read_bin_words(ld_path, is64, &ld_n);
         ld_lba = next_lba;
         ld_secs = (ld_n + SECTOR_WORDS - 1) / SECTOR_WORDS;
-        if (ld_lba + ld_secs > TOTAL_SECTORS) {
-            fprintf(stderr, "mkdisk: ld_native (%zu secs) overflows disk\n", ld_secs);
-            return 1;
-        }
+        if (ld_lba + ld_secs > TOTAL_SECTORS) { fprintf(stderr, "mkdisk: ld overflows disk\n"); return 1; }
         memcpy(&disk[ld_lba * SECTOR_WORDS], ld_all, ld_n * sizeof(uint64_t));
         next_lba += ld_secs;
         free(ld_all);
@@ -184,51 +472,15 @@ int main(int argc, char **argv) {
     disk[14] = ld_lba;
     disk[15] = ld_secs;
 
-    /* Pack standalone /bin MEXE/MEX2 app bundle at APP_DIR_LBA (1900) */
-    if (n_apps > 0) {
-        if (next_lba > APP_DIR_LBA) {
-            fprintf(stderr, "mkdisk: toolchain (%zu) overlaps APP_DIR_LBA (%d)\n", next_lba, APP_DIR_LBA);
-            return 1;
-        }
-        uint64_t *dir = &disk[APP_DIR_LBA * SECTOR_WORDS];
-        dir[0] = MXAP_MAGIC;
-        dir[1] = (uint64_t)n_apps;
-        size_t app_lba = APP_DIR_LBA + 1;
-        for (int a = 0; a < n_apps; a++) {
-            size_t an = 0;
-            uint64_t *abuf = read_bin_words(app_paths[a], is64, &an);
-            size_t asecs = (an + SECTOR_WORDS - 1) / SECTOR_WORDS;
-            if (app_lba + asecs > TOTAL_SECTORS) {
-                fprintf(stderr, "mkdisk: app %s (%zu secs) overflows disk\n", app_names[a], asecs);
-                return 1;
-            }
-            memcpy(&disk[app_lba * SECTOR_WORDS], abuf, an * sizeof(uint64_t));
-            size_t off = 8 + (size_t)a * 8;
-            dir[off + 0] = app_lba;
-            dir[off + 1] = an;
-            char nm[16];
-            memset(nm, 0, sizeof(nm));
-            strncpy(nm, app_names[a], 15);
-            for (int k = 0; k < 4; k++) {
-                dir[off + 2 + k] = ((uint64_t)(uint8_t)nm[k*4+0] << 24) |
-                                   ((uint64_t)(uint8_t)nm[k*4+1] << 16) |
-                                   ((uint64_t)(uint8_t)nm[k*4+2] << 8)  |
-                                   ((uint64_t)(uint8_t)nm[k*4+3]);
-            }
-            app_lba += asecs;
-            free(abuf);
-        }
-    }
-
     FILE *out = fopen(out_path, "wb");
     if (!out) { perror(out_path); return 1; }
     for (size_t i = 0; i < TOTAL_SECTORS * SECTOR_WORDS; i++) {
         write_be_word(out, disk[i], is64);
     }
     fclose(out);
-    printf("mkdisk: wrote %s (%db, stage2=%zuw/%zus @LBA %zu, kernel=%zuw/%zus @LBA %zu, mfs=@LBA %d, cc=%zus@%zu, as=%zus@%zu, ld=%zus@%zu)\n",
-           out_path, is64 ? 64 : 32, s2_words, s2_secs, s2_lba, k_total, k_secs, k_lba, MFS_LBA_START,
-           cc_secs, cc_lba, as_secs, as_lba, ld_secs, ld_lba);
+    printf("mkdisk: wrote %s (%db, stage2=%zuw/%zus, kernel=%zuw/%zus, mfs3=%d/%d inos %d/%d blks, %d bins, %d src files)\n",
+           out_path, is64 ? 64 : 32, s2_words, s2_secs, k_total, k_secs,
+           mfs_inos, MFS_MAX_INODES, g_used_blks, MFS_NUM_BLKS, n_bins, n_files);
 
     free(disk);
     free(s2_all);

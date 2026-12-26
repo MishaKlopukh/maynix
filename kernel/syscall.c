@@ -94,7 +94,7 @@ static int ksys_readdir(const char *dir_path, int idx, char *name_out) {
     for (i = 1; i < MFS_MAX_INODES; i++) {
         if (g_inodes[i].used && g_inodes[i].parent == dir) {
             if (seen == idx) {
-                if (name_out) k_strncpy(name_out, g_inodes[i].name, MFS_NAME_MAX);
+                if (name_out) mfs_ino_get_name(i, name_out);
                 return (g_inodes[i].type & 7) | ((g_inodes[i].size & 0xFFFF) << 3) | ((i & 0xFFF) << 19);
             }
             seen++;

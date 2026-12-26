@@ -4,15 +4,40 @@
 
 #include "fs.h"
 
-mfs_inode_t g_inodes[MFS_MAX_INODES];
+mfs_inode_t *g_inodes;
 int g_cwd;
 int g_mfs_total_blks;
 int g_mfs_used_blks;
 int g_mfs_disk_mode; /* 1=backed by Block Disk Tile 0x400, 0=96-block SHRAM ramdisk */
 
-/* Block allocation bitmap (1280 blocks -> 80 words of 16 bits each) */
-#define MFS_BMP_WORDS 80
+/* Block allocation bitmap (3072 blocks -> 192 words of 16 bits each) */
+#define MFS_BMP_WORDS 192
 static int g_bmp[MFS_BMP_WORDS];
+
+void mfs_ino_get_name(int ino, char *out) {
+    int k;
+    for (k = 0; k < 4; k++) {
+        int w = g_inodes[ino].name_w[k];
+        out[k * 4 + 0] = (w >> 24) & 255;
+        out[k * 4 + 1] = (w >> 16) & 255;
+        out[k * 4 + 2] = (w >> 8)  & 255;
+        out[k * 4 + 3] = w & 255;
+    }
+    out[MFS_NAME_MAX - 1] = 0;
+}
+
+void mfs_ino_set_name(int ino, const char *name) {
+    char tmp[MFS_NAME_MAX];
+    int k;
+    for (k = 0; k < MFS_NAME_MAX; k++) tmp[k] = 0;
+    k_strncpy(tmp, name, MFS_NAME_MAX);
+    for (k = 0; k < 4; k++) {
+        g_inodes[ino].name_w[k] = ((tmp[k * 4 + 0] & 255) << 24) |
+                                  ((tmp[k * 4 + 1] & 255) << 16) |
+                                  ((tmp[k * 4 + 2] & 255) << 8)  |
+                                  (tmp[k * 4 + 3] & 255);
+    }
+}
 
 /* 96-slot Write-Back LRU Block Cache in SHRAM Banks 2..7 (MFS_WIN_BASE) */
 static int g_cache_blk[MFS_CACHE_SLOTS];
@@ -104,7 +129,7 @@ static void bmp_set(int blk, int v) {
 }
 
 static int blk_alloc(void) {
-    int start = g_mfs_disk_mode ? 10 : 0;
+    int start = g_mfs_disk_mode ? MFS_DATA_START : 0;
     int lim   = g_mfs_disk_mode ? g_mfs_total_blks : MFS_CACHE_SLOTS;
     int b;
     for (b = start; b < lim; b++) {
@@ -118,11 +143,11 @@ static int blk_alloc(void) {
 }
 
 static void blk_free(int b) {
-    int start = g_mfs_disk_mode ? 10 : 0;
+    int start = g_mfs_disk_mode ? MFS_DATA_START : 0;
     if (b >= start && b < g_mfs_total_blks) bmp_set(b, 0);
 }
 
-/* Map logical block index `bidx` (0..261) of inode `ino` to relative block number */
+/* Map logical block index `bidx` (0..516) of inode `ino` to relative block number */
 static int mfs_inode_get_blk(int ino, int bidx, int create) {
     if (bidx < 0 || bidx >= MFS_MAX_FILE_BLK) return -1;
     if (bidx < MFS_DIRECT_BLKS) {
@@ -134,7 +159,10 @@ static int mfs_inode_get_blk(int ino, int bidx, int create) {
         }
         return b;
     }
-    int ind = g_inodes[ino].indirect;
+    int rel = bidx - MFS_DIRECT_BLKS;
+    int use2 = (rel >= MFS_BLK_WORDS);
+    int idx = use2 ? (rel - MFS_BLK_WORDS) : rel;
+    int ind = use2 ? g_inodes[ino].indirect2 : g_inodes[ino].indirect;
     if (ind < 0) {
         if (!create) return -1;
         ind = blk_alloc();
@@ -142,9 +170,9 @@ static int mfs_inode_get_blk(int ino, int bidx, int create) {
         int *ip = cache_get(ind, 1, 1);
         int i;
         for (i = 0; i < MFS_BLK_WORDS; i++) ip[i] = -1;
-        g_inodes[ino].indirect = ind;
+        if (use2) g_inodes[ino].indirect2 = ind;
+        else      g_inodes[ino].indirect  = ind;
     }
-    int idx = bidx - MFS_DIRECT_BLKS;
     int *ip = cache_get(ind, 0, 0);
     if (!ip) return -1;
     int b = ip[idx];
@@ -157,6 +185,18 @@ static int mfs_inode_get_blk(int ino, int bidx, int create) {
     return b;
 }
 
+static void free_ind_blk(int ind) {
+    if (ind < 0) return;
+    int *ip = cache_get(ind, 0, 0);
+    if (ip) {
+        int i;
+        for (i = 0; i < MFS_BLK_WORDS; i++) {
+            if (ip[i] >= 0) blk_free(ip[i]);
+        }
+    }
+    blk_free(ind);
+}
+
 int mfs_truncate(int ino) {
     if (ino <= 0 || ino >= MFS_MAX_INODES || !g_inodes[ino].used) return -1;
     int i;
@@ -166,16 +206,10 @@ int mfs_truncate(int ino) {
             g_inodes[ino].direct[i] = -1;
         }
     }
-    if (g_inodes[ino].indirect >= 0) {
-        int *ip = cache_get(g_inodes[ino].indirect, 0, 0);
-        if (ip) {
-            for (i = 0; i < MFS_BLK_WORDS; i++) {
-                if (ip[i] >= 0) blk_free(ip[i]);
-            }
-        }
-        blk_free(g_inodes[ino].indirect);
-        g_inodes[ino].indirect = -1;
-    }
+    free_ind_blk(g_inodes[ino].indirect);
+    g_inodes[ino].indirect = -1;
+    free_ind_blk(g_inodes[ino].indirect2);
+    g_inodes[ino].indirect2 = -1;
     g_inodes[ino].size = 0;
     return 0;
 }
@@ -280,9 +314,10 @@ static void inode_clear(int ino) {
     g_inodes[ino].size = 0;
     int i;
     for (i = 0; i < MFS_DIRECT_BLKS; i++) g_inodes[ino].direct[i] = -1;
-    g_inodes[ino].indirect = -1;
-    g_inodes[ino].entry_fn = 0;
-    g_inodes[ino].name[0] = 0;
+    g_inodes[ino].indirect  = -1;
+    g_inodes[ino].indirect2 = -1;
+    g_inodes[ino].entry_fn  = 0;
+    for (i = 0; i < 4; i++) g_inodes[ino].name_w[i] = 0;
 }
 
 static int mfs_alloc_inode(void) {
@@ -295,10 +330,11 @@ static int mfs_alloc_inode(void) {
 
 static int mfs_find_child(int dir_ino, const char *name) {
     int i;
+    char nm[MFS_NAME_MAX];
     for (i = 1; i < MFS_MAX_INODES; i++) {
-        if (g_inodes[i].used && g_inodes[i].parent == dir_ino &&
-            k_strcmp(g_inodes[i].name, name) == 0) {
-            return i;
+        if (g_inodes[i].used && g_inodes[i].parent == dir_ino) {
+            mfs_ino_get_name(i, nm);
+            if (k_strcmp(nm, name) == 0) return i;
         }
     }
     return -1;
@@ -361,7 +397,7 @@ int mfs_mkdir(int start_dir, const char *path) {
     g_inodes[ino].used = 1;
     g_inodes[ino].type = FT_DIR;
     g_inodes[ino].parent = p;
-    k_strncpy(g_inodes[ino].name, leaf, MFS_NAME_MAX);
+    mfs_ino_set_name(ino, leaf);
     return ino;
 }
 
@@ -382,7 +418,7 @@ int mfs_create(int start_dir, const char *path, int ftype) {
     g_inodes[ino].used = 1;
     g_inodes[ino].type = ftype;
     g_inodes[ino].parent = p;
-    k_strncpy(g_inodes[ino].name, leaf, MFS_NAME_MAX);
+    mfs_ino_set_name(ino, leaf);
     return ino;
 }
 
@@ -403,7 +439,7 @@ int mfs_install_bin(const char *name, int entry_fn) {
     g_inodes[ino].parent   = bdir;
     g_inodes[ino].size     = 4;
     g_inodes[ino].entry_fn = entry_fn;
-    k_strncpy(g_inodes[ino].name, name, MFS_NAME_MAX);
+    mfs_ino_set_name(ino, name);
     return ino;
 }
 
@@ -445,7 +481,7 @@ int mfs_rename(int start_dir, const char *oldp, const char *newp) {
     int ex = mfs_find_child(pdir, leaf);
     if (ex > 0 && ex != ino) mfs_unlink(pdir, leaf);
     g_inodes[ino].parent = pdir;
-    k_strncpy(g_inodes[ino].name, leaf, MFS_NAME_MAX);
+    mfs_ino_set_name(ino, leaf);
     return 0;
 }
 
@@ -454,9 +490,10 @@ void mfs_pwd_str(int dir_ino, char *out) {
     int chain[8], depth = 0, cur = dir_ino;
     while (cur != 0 && depth < 8) { chain[depth++] = cur; cur = g_inodes[cur].parent; }
     int pos = 0, i;
+    char nm[MFS_NAME_MAX];
     for (i = depth - 1; i >= 0; i--) {
         out[pos++] = '/';
-        char *nm = g_inodes[chain[i]].name;
+        mfs_ino_get_name(chain[i], nm);
         int j = 0;
         while (nm[j] && pos < 62) out[pos++] = nm[j++];
     }
@@ -464,7 +501,7 @@ void mfs_pwd_str(int dir_ino, char *out) {
 }
 
 /* -------------------------------------------------------------------------- */
-/* MFS3 Disk Sync & Mount (Superblock + Bitmap + 8-Sector Inode Table)        */
+/* MFS3 Disk Sync & Mount (Superblock + Bitmap + 16-Sector Inode Table)       */
 /* -------------------------------------------------------------------------- */
 int mfs_sync(void) {
     if (!g_mfs_disk_mode) return -1;
@@ -485,9 +522,9 @@ int mfs_sync(void) {
     for (i = 0; i < MFS_BLK_WORDS; i++) sb[i] = 0;
     sb[0] = MFS3_MAGIC;
     sb[1] = g_mfs_total_blks;
-    sb[2] = 1; /* bmp rel lba */
-    sb[3] = 2; /* inode table rel lba (8 sectors: +2..+9) */
-    sb[4] = 10; /* data blocks start */
+    sb[2] = 1;
+    sb[3] = 2;
+    sb[4] = MFS_DATA_START;
     sb[5] = MFS_MAX_INODES;
     disk_write_sector(base + 0, sb);
 
@@ -495,10 +532,10 @@ int mfs_sync(void) {
     for (i = 0; i < MFS_BLK_WORDS; i++) sb[i] = (i < MFS_BMP_WORDS) ? g_bmp[i] : 0;
     disk_write_sector(base + 1, sb);
 
-    /* 4. Write Inode Table (96 inodes * 16 words = 6 sectors, +2..+7) */
+    /* 4. Write Inode Table (256 inodes * 16 words = 16 sectors, +2..+17) */
     int saved = 0;
     int sec;
-    for (sec = 0; sec < 6; sec++) {
+    for (sec = 0; sec < MFS_INO_SECS; sec++) {
         for (i = 0; i < 16; i++) {
             int ino = sec * 16 + i;
             int off = i * 16;
@@ -509,18 +546,10 @@ int mfs_sync(void) {
             sb[off + 2] = persist ? g_inodes[ino].parent : 0;
             sb[off + 3] = persist ? g_inodes[ino].size : 0;
             for (k = 0; k < MFS_DIRECT_BLKS; k++) sb[off + 4 + k] = persist ? g_inodes[ino].direct[k] : -1;
-            sb[off + 10] = persist ? g_inodes[ino].indirect : -1;
+            sb[off + 9]  = persist ? g_inodes[ino].indirect : -1;
+            sb[off + 10] = persist ? g_inodes[ino].indirect2 : -1;
             sb[off + 11] = 0;
-            for (k = 0; k < 4; k++) {
-                int w = 0;
-                if (persist) {
-                    w = ((g_inodes[ino].name[k * 4 + 0] & 255) << 24) |
-                        ((g_inodes[ino].name[k * 4 + 1] & 255) << 16) |
-                        ((g_inodes[ino].name[k * 4 + 2] & 255) << 8)  |
-                        (g_inodes[ino].name[k * 4 + 3] & 255);
-                }
-                sb[off + 12 + k] = w;
-            }
+            for (k = 0; k < 4; k++) sb[off + 12 + k] = persist ? g_inodes[ino].name_w[k] : 0;
         }
         disk_write_sector(base + 2 + sec, sb);
     }
@@ -538,7 +567,7 @@ int mfs_mount(void) {
 
     g_mfs_disk_mode  = 1;
     g_mfs_total_blks = peek(BLK_BUF + 1);
-    if (g_mfs_total_blks <= 10 || g_mfs_total_blks > 1280) g_mfs_total_blks = 1280;
+    if (g_mfs_total_blks <= MFS_DATA_START || g_mfs_total_blks > MFS_DISK_BLKS) g_mfs_total_blks = MFS_DISK_BLKS;
 
     cache_init();
 
@@ -555,7 +584,7 @@ int mfs_mount(void) {
     }
 
     int loaded = 0, sec;
-    for (sec = 0; sec < 6; sec++) {
+    for (sec = 0; sec < MFS_INO_SECS; sec++) {
         disk_read_sector(base + 2 + sec, sb);
         for (i = 0; i < 16; i++) {
             int ino = sec * 16 + i;
@@ -563,7 +592,7 @@ int mfs_mount(void) {
             if (!sb[off + 0]) continue;
             if (ino == 0) {
                 g_inodes[0].used = 1; g_inodes[0].type = FT_DIR; g_inodes[0].parent = 0;
-                g_inodes[0].name[0] = '/'; g_inodes[0].name[1] = 0;
+                mfs_ino_set_name(0, "/");
                 continue;
             }
             int dst_ino = ino;
@@ -572,20 +601,14 @@ int mfs_mount(void) {
                 if (dst_ino < 0) continue;
             }
             inode_clear(dst_ino);
-            g_inodes[dst_ino].used     = 1;
-            g_inodes[dst_ino].type     = sb[off + 1];
-            g_inodes[dst_ino].parent   = sb[off + 2];
-            g_inodes[dst_ino].size     = sb[off + 3];
+            g_inodes[dst_ino].used      = 1;
+            g_inodes[dst_ino].type      = sb[off + 1];
+            g_inodes[dst_ino].parent    = sb[off + 2];
+            g_inodes[dst_ino].size      = sb[off + 3];
             for (k = 0; k < MFS_DIRECT_BLKS; k++) g_inodes[dst_ino].direct[k] = sb[off + 4 + k];
-            g_inodes[dst_ino].indirect = sb[off + 10];
-            for (k = 0; k < 4; k++) {
-                int w = sb[off + 12 + k];
-                g_inodes[dst_ino].name[k * 4 + 0] = (w >> 24) & 255;
-                g_inodes[dst_ino].name[k * 4 + 1] = (w >> 16) & 255;
-                g_inodes[dst_ino].name[k * 4 + 2] = (w >> 8)  & 255;
-                g_inodes[dst_ino].name[k * 4 + 3] = w & 255;
-            }
-            g_inodes[dst_ino].name[MFS_NAME_MAX - 1] = 0;
+            g_inodes[dst_ino].indirect  = sb[off + 9];
+            g_inodes[dst_ino].indirect2 = sb[off + 10];
+            for (k = 0; k < 4; k++) g_inodes[dst_ino].name_w[k] = sb[off + 12 + k];
             loaded++;
         }
     }
@@ -594,24 +617,26 @@ int mfs_mount(void) {
 }
 
 void mfs_init_root(void) {
+    vmm_map_win(SHRAM_WIN, TILE_SHRAM, 0);
+    g_inodes = (mfs_inode_t *)MFS_INO_BASE;
     int i;
     for (i = 0; i < MFS_MAX_INODES; i++) inode_clear(i);
     for (i = 0; i < MFS_BMP_WORDS; i++) g_bmp[i] = 0;
     cache_init();
 
-    /* Try auto-mounting an existing MFS3 filesystem from Block Disk first! */
+    /* Auto-mount pre-formatted or persisted MFS3 volume from Block Disk! */
     if (mfs_mount() >= 0) return;
 
-    /* Otherwise initialize a fresh MFS3 filesystem (disk-backed if BLK present, else RAM-disk) */
+    /* Fallback: initialize fresh MFS3 in RAM-disk mode (for diskless Verilator RTL) */
     g_mfs_disk_mode  = (g_boot_mfs_lba > 0 && (g_boot_tiles & 2)) ? 1 : 0;
-    g_mfs_total_blks = g_mfs_disk_mode ? 1280 : MFS_CACHE_SLOTS;
+    g_mfs_total_blks = g_mfs_disk_mode ? MFS_DISK_BLKS : MFS_CACHE_SLOTS;
     g_mfs_used_blks  = 0;
     if (g_mfs_disk_mode) {
-        for (i = 0; i < 10; i++) bmp_set(i, 1); /* metadata blocks +0..+9 */
+        for (i = 0; i < MFS_DATA_START; i++) bmp_set(i, 1);
     }
 
     g_inodes[0].used = 1; g_inodes[0].type = FT_DIR; g_inodes[0].parent = 0;
-    g_inodes[0].name[0] = '/'; g_inodes[0].name[1] = 0;
+    mfs_ino_set_name(0, "/");
     g_cwd = 0;
 
     mfs_mkdir(0, "/bin");
@@ -657,42 +682,4 @@ void mfs_init_root(void) {
     mfs_append_text(bf, "close(fd);fd=open(\"/tmp/big.dat\",0);\n");
     mfs_append_text(bf, "while((j=read(fd,b,64))>0){n+=j;for(i=0;i<j;i++){s+=b[i];}}\n");
     mfs_append_text(bf, "close(fd);putint(n);putc(32);putint(s);putc(10);return n;}\n");
-
-    /* Import pre-packed standalone /bin MEXE/MEX2 apps from MXAP bundle (LBA 1900) */
-    if (g_mfs_disk_mode) {
-        int dir[MFS_BLK_WORDS];
-        disk_read_sector(1900, dir);
-        if (dir[0] == 0x4D584150) {
-            int napp = dir[1];
-            if (napp > 24) napp = 24;
-            int a;
-            for (a = 0; a < napp; a++) {
-                int off = 8 + a * 8;
-                int alba = dir[off + 0];
-                int awds = dir[off + 1];
-                char path[24];
-                path[0] = '/'; path[1] = 'b'; path[2] = 'i'; path[3] = 'n'; path[4] = '/';
-                int k;
-                for (k = 0; k < 4; k++) {
-                    int w = dir[off + 2 + k];
-                    path[5 + k * 4 + 0] = (w >> 24) & 255;
-                    path[5 + k * 4 + 1] = (w >> 16) & 255;
-                    path[5 + k * 4 + 2] = (w >> 8)  & 255;
-                    path[5 + k * 4 + 3] = w & 255;
-                }
-                path[20] = 0;
-                int aino = mfs_create(0, path, FT_BIN);
-                if (aino > 0 && awds > 0) {
-                    int pos = 0, sec_i = 0, sbuf[MFS_BLK_WORDS];
-                    while (pos < awds) {
-                        int chunk = (awds - pos < MFS_BLK_WORDS) ? (awds - pos) : MFS_BLK_WORDS;
-                        disk_read_sector(alba + sec_i, sbuf);
-                        mfs_write_at(aino, pos, sbuf, chunk);
-                        pos += chunk;
-                        sec_i++;
-                    }
-                }
-            }
-        }
-    }
 }
