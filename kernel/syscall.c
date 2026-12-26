@@ -582,6 +582,61 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
     return 0;
 }
 
+int mexe_slot_sh_off(int slot) {
+    int big_shram = (g_hw.shram_words >= 0x30000);
+    return big_shram ? (0x10000 + slot * 0x8000) : (0x8000 + slot * 0x2000);
+}
+
+void ksys_set_argv(int argc, char **argv) {
+    g_cur_argc = argc;
+    g_cur_argv = argv;
+}
+
+int mexe_load_slot(int ino, int slot, int *out_entry) {
+    if (ino <= 0 || !g_inodes[ino].used || g_inodes[ino].type != FT_BIN) return -1;
+    if (g_inodes[ino].entry_fn != 0) return -1;
+    if (slot < 0 || slot >= MEX2_MAX_SLOTS) return -1;
+    int hdr[MEXE_HDR_WORDS];
+    if (g_inodes[ino].size < MEXE_HDR_WORDS || mfs_read_at(ino, 0, hdr, MEXE_HDR_WORDS) != MEXE_HDR_WORDS) return -1;
+    if (hdr[0] != MEXE_MAGIC_SH) return -1;
+    int want_arch = hw_is_64bit() ? 64 : 32;
+    if (hdr[1] != want_arch) return -1;
+    int entry_off = hdr[2];
+    int nwords    = hdr[3];
+    int big_shram = (g_hw.shram_words >= 0x30000);
+    int slot_cap  = big_shram ? 0x8000 : 0x2000;
+    if (nwords <= 0 || nwords > slot_cap) return -1;
+
+    int prev_tile = g_win_tile[USER_WIN_A];
+    int prev_off  = g_win_off[USER_WIN_A];
+    int sh_off    = mexe_slot_sh_off(slot);
+    vmm_map_win(USER_WIN_A, TILE_SHRAM, sh_off);
+    int off = 0, tmp[64];
+    while (off < nwords) {
+        int chunk = (nwords - off < 64) ? (nwords - off) : 64;
+        if (mfs_read_at(ino, MEXE_HDR_WORDS + off, tmp, chunk) != chunk) {
+            vmm_map_win(USER_WIN_A, prev_tile, prev_off);
+            return -1;
+        }
+        int k;
+        for (k = 0; k < chunk; k++) poke(MEXE_SHRAM_BASE + off + k, tmp[k]);
+        off += chunk;
+    }
+    vmm_map_win(USER_WIN_A, prev_tile, prev_off);
+    g_mex2_pid[slot] = g_next_mex2_pid++;
+    mfs_ino_get_name(ino, &g_mex2_name[slot * 16]);
+    if (slot + 1 > g_mex2_depth) g_mex2_depth = slot + 1;
+    if (out_entry) *out_entry = MEXE_SHRAM_BASE + entry_off;
+    return 0;
+}
+
+void mexe_free_slot(int slot) {
+    if (slot < 0 || slot >= MEX2_MAX_SLOTS) return;
+    g_mex2_pid[slot] = 0;
+    g_mex2_name[slot * 16] = 0;
+    while (g_mex2_depth > 0 && g_mex2_pid[g_mex2_depth - 1] == 0) g_mex2_depth--;
+}
+
 int mexe_exec(int ino, int *out_rc) {
     return mexe_exec_argv(ino, 0, (char **)0, out_rc);
 }

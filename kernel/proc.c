@@ -1,4 +1,5 @@
 #include "proc.h"
+#include "vmm.h"
 
 int  g_proc_state[MAX_PROCS];
 char g_proc_name[64];
@@ -15,11 +16,13 @@ int  g_proc_ticks[MAX_PROCS];
 int  g_proc_prio[MAX_PROCS];
 int  g_proc_slice[MAX_PROCS];
 int  g_proc_wait[MAX_PROCS];
-int  g_proc_stacks[512];
+int  g_proc_sh_off[MAX_PROCS];
+int  g_proc_stacks[1024]; /* MAX_PROCS * PROC_STK_SIZE */
 
 int  g_cur_pid;
 int  g_sched_irqs;
 int  g_sched_switches;
+int  g_preempt_active;
 
 int g_isr_ra;
 int g_isr_rb;
@@ -40,6 +43,7 @@ void proc_init(void) {
         g_proc_prio[i]  = PRIO_NORMAL;
         g_proc_slice[i] = 2;
         g_proc_wait[i]  = 0;
+        g_proc_sh_off[i] = 0;
         g_proc_name[i * 16] = 0;
     }
     g_proc_state[0] = 1;
@@ -48,6 +52,7 @@ void proc_init(void) {
     g_cur_pid = 0;
     g_sched_irqs = 0;
     g_sched_switches = 0;
+    g_preempt_active = 0;
 }
 
 static void proc_exit_current(void) {
@@ -61,7 +66,7 @@ static int prio_quantum(int prio) {
     return 2;
 }
 
-int proc_spawn_prio(const char *name, int entry_addr, int prio) {
+int proc_spawn_ex(const char *name, int entry_addr, int prio, int sh_off) {
     int pid;
     for (pid = 1; pid < MAX_PROCS; pid++) {
         if (g_proc_state[pid] == 0) {
@@ -80,11 +85,16 @@ int proc_spawn_prio(const char *name, int entry_addr, int prio) {
             g_proc_prio[pid]  = prio;
             g_proc_slice[pid] = prio_quantum(prio);
             g_proc_wait[pid]  = 0;
+            g_proc_sh_off[pid] = sh_off;
             g_proc_state[pid] = 1;
             return pid;
         }
     }
     return -1;
+}
+
+int proc_spawn_prio(const char *name, int entry_addr, int prio) {
+    return proc_spawn_ex(name, entry_addr, prio, 0);
 }
 
 int proc_spawn(const char *name, int entry_addr) {
@@ -131,7 +141,13 @@ void sched_tick(void) {
         g_proc_slice[next] = prio_quantum(g_proc_prio[next]);
         g_proc_wait[next]  = 0;
     }
-    if (next != cur) { g_sched_switches++; g_cur_pid = next; }
+    if (next != cur) {
+        g_sched_switches++;
+        g_cur_pid = next;
+        if (g_proc_sh_off[next] != 0) {
+            vmm_map_win(USER_WIN_A, TILE_SHRAM, g_proc_sh_off[next]);
+        }
+    }
 
     g_isr_ip   = g_proc_ip[g_cur_pid];
     g_isr_rp   = g_proc_rp[g_cur_pid];
@@ -175,6 +191,7 @@ void proc_run_preempt(int period) {
     g_sched_switches = 0;
     g_cur_pid = 0;
     g_proc_state[0] = 1;
+    g_preempt_active = 1;
     asm("    _mx_preempt_isr ~> 0x38");
     poke(MMIO_INT_PEND, 1);
     poke(MMIO_INT_PERIOD, period);
@@ -185,6 +202,35 @@ void proc_run_preempt(int period) {
     poke(MMIO_INT_ENABLE, 0);
     poke(MMIO_INT_PERIOD, 0);
     poke(MMIO_INT_PEND, 1);
+    g_preempt_active = 0;
+}
+
+void proc_preempt_start(int period) {
+    if (g_preempt_active) return;
+    g_cur_pid = 0;
+    g_proc_state[0] = 1;
+    g_preempt_active = 1;
+    asm("    _mx_preempt_isr ~> 0x38");
+    poke(MMIO_INT_PEND, 1);
+    poke(MMIO_INT_PERIOD, period);
+    poke(MMIO_INT_ENABLE, 1);
+}
+
+void proc_preempt_stop(void) {
+    if (!g_preempt_active) return;
+    poke(MMIO_INT_ENABLE, 0);
+    poke(MMIO_INT_PERIOD, 0);
+    poke(MMIO_INT_PEND, 1);
+    g_preempt_active = 0;
+    g_cur_pid = 0;
+}
+
+void proc_irq_mask(void) {
+    if (g_preempt_active) poke(MMIO_INT_ENABLE, 0);
+}
+
+void proc_irq_unmask(void) {
+    if (g_preempt_active) poke(MMIO_INT_ENABLE, 1);
 }
 
 int core_is_halted(int cid) {

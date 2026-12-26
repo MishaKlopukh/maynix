@@ -31,6 +31,7 @@
 #define WM_OP_POLL_EV      7 /* a1=wid -> non-blocking poll */
 #define WM_OP_PANEL_RESET  8 /* a1=title_ptr (0 to clear) */
 #define WM_OP_PANEL_ADD    9 /* a1=label_ptr, a2=cmd_ptr */
+#define WM_OP_SPAWN       10 /* a1=cmd_ptr -> spawn cooperative GUI task */
 
 static int g_wmc_x;
 static int g_wmc_y;
@@ -75,6 +76,10 @@ static void wm_panel_reset(const char *title) {
 
 static void wm_panel_add(const char *label, const char *cmd) {
     wm_sys(WM_OP_PANEL_ADD, (int)label, (int)cmd);
+}
+
+static int wm_spawn(const char *cmd) {
+    return wm_sys(WM_OP_SPAWN, (int)cmd, 0);
 }
 
 /* Window-relative clipped drawing primitives */

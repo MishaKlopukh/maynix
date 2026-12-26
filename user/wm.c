@@ -1,14 +1,14 @@
 /* ============================================================================
- * MAYNIX Pure Graphical Window Manager Server (`user/wm.c`)
+ * MAYNIX Pure Preemptive Multi-Window Manager Server (`user/wm.c`)
  *
  *   Zero hardcoded apps, zero hardcoded taskbar launchers!
  *   - Configured solely by `/etc/wm.conf` (resolution + visual theme)
- *   - Serves standalone `<libc/wm.h>` client windows via `SYS_WM = 39`:
- *       * Window creation/destruction (`wm_create`, `wm_destroy`)
- *       * Desktop backdrop + window chrome (`wm_begin_draw`, `wm_end_draw`)
- *       * Titlebar dragging, corner resizing, [X] close, and client-relative
- *         event routing (`wm_wait_event`, `wm_poll_event`)
- *   - Interactive desktop shell & launcher lives in `/bin/mde` (`/etc/mde.conf`)
+ *   - Desktop panels & launchers are registered dynamically by `/bin/mde`
+ *   - Spawns standalone `<libc/wm.h>` MEX2 apps as real preemptive processes
+ *     under `kernel/proc.c` hardware timer-IRQ scheduling, each in its own
+ *     isolated SHRAM bank (`USER_WIN_A` swapped automatically in `sched_tick`)
+ *   - Supports Z-order stacking, cascaded placement, multi-window top-bar
+ *     tabs, and click-to-focus switching on background windows or tabs!
  * ============================================================================ */
 
 #include "wm.h"
@@ -19,6 +19,10 @@
 #include "../include/libc/unistd.h"
 #include "../include/libc/stdlib.h"
 #include "../include/libc/string.h"
+#include "../kernel/fs.h"
+#include "../kernel/proc.h"
+#include "../kernel/syscall.h"
+#include "../kernel/vmm.h"
 #include "../drivers/fb.h"
 
 #define WM_MAX_WINS   8
@@ -40,15 +44,18 @@ static char g_panel_title[16];
 static char g_panel_lbl[WM_MAX_PANEL * 16];
 static char g_panel_cmd[WM_MAX_PANEL * 48];
 
-/* Window Table & Z-Order Stack (managed solely by the WM server) */
+/* Window Table & Z-Order Stack */
 static int  g_win_used[WM_MAX_WINS];
 static int  g_win_x[WM_MAX_WINS];
 static int  g_win_y[WM_MAX_WINS];
 static int  g_win_w[WM_MAX_WINS];
 static int  g_win_h[WM_MAX_WINS];
+static int  g_win_pid[WM_MAX_WINS];
+static int  g_win_pending_ev[WM_MAX_WINS];
 static char g_win_title[WM_MAX_WINS * 20];
 static int  g_zorder[WM_MAX_WINS];
 static int  g_zcount;
+static int  g_wm_focus_wid;
 static int  g_wm_cascade;
 static int  g_wm_dirty_bg;
 static int  g_drag_win;
@@ -59,6 +66,12 @@ static int  g_resize_mx;
 static int  g_resize_my;
 static int  g_resize_ow;
 static int  g_resize_oh;
+
+/* Per-PID launch metadata for preemptive MEX2 GUI processes (PIDs 1..3) */
+static int   g_task_entry[MAX_PROCS];
+static int   g_task_argc[MAX_PROCS];
+static char *g_task_argv[MAX_PROCS * 4];
+static char  g_task_argbuf[MAX_PROCS * 64];
 
 void wm_term_putc(int ch) {
     putc(ch);
@@ -100,8 +113,9 @@ static void wm_ensure_init(void) {
     g_wm_w = drv_fb_width();
     g_wm_h = drv_fb_height();
     int i;
-    for (i = 0; i < WM_MAX_WINS; i++) g_win_used[i] = 0;
+    for (i = 0; i < WM_MAX_WINS; i++) { g_win_used[i] = 0; g_win_pending_ev[i] = 0; }
     g_zcount = 0;
+    g_wm_focus_wid = -1;
     g_wm_cascade = 0;
     g_wm_dirty_bg = 1;
     g_drag_win = -1;
@@ -143,7 +157,6 @@ static void wm_draw_topbar(int active_wid) {
         bx += 48;
     }
 
-    /* Window tabs for ALL open windows in Z-order */
     int tx = bx + 6;
     for (i = 0; i < g_zcount; i++) {
         int w = g_zorder[i];
@@ -201,7 +214,112 @@ static void wm_draw_grip(int wid) {
     drv_fb_rect(gx + 3, gy + 3, 2, 2, gc);
 }
 
-/* Filter raw PS/2 event for a client window: handles drag/resize/[X] transparently */
+static int wm_any_gui_proc(void) {
+    int p;
+    for (p = 1; p < MAX_PROCS; p++) {
+        if (g_proc_state[p] == 1) return 1;
+    }
+    return 0;
+}
+
+static void wm_proc_trampoline(void) {
+    int pid = g_cur_pid;
+    ksys_set_argv(g_task_argc[pid], &g_task_argv[pid * 4]);
+    call_addr(g_task_entry[pid]);
+
+    proc_irq_mask();
+    int i;
+    for (i = 0; i < WM_MAX_WINS; i++) {
+        if (g_win_used[i] && g_win_pid[i] == pid) {
+            g_win_used[i] = 0;
+            g_win_pending_ev[i] = 0;
+            wm_z_remove(i);
+        }
+    }
+    g_proc_sh_off[pid] = 0;
+    mexe_free_slot(pid);
+    g_wm_dirty_bg = 1;
+    if (g_zcount > 0) {
+        int top = g_zorder[g_zcount - 1];
+        g_wm_focus_wid = top;
+        g_win_pending_ev[top] = (8 << 24); /* WM_EV_REDRAW */
+    } else {
+        g_wm_focus_wid = -1;
+    }
+    proc_irq_unmask();
+}
+
+static void wm_focus_window(int target_wid) {
+    if (target_wid < 0 || target_wid >= WM_MAX_WINS || !g_win_used[target_wid]) return;
+    wm_z_push(target_wid);
+    g_wm_focus_wid = target_wid;
+    g_wm_dirty_bg = 1;
+    g_win_pending_ev[target_wid] = (8 << 24); /* WM_EV_REDRAW */
+}
+
+static int wm_spawn_cmd(const char *cmd) {
+    if (!cmd || !cmd[0]) return -1;
+    proc_irq_mask();
+
+    int slot = -1, p;
+    for (p = 1; p < MAX_PROCS; p++) {
+        if (g_proc_state[p] == 0) { slot = p; break; }
+    }
+    if (slot < 0) { proc_irq_unmask(); return -1; }
+
+    char *abuf = &g_task_argbuf[slot * 64];
+    int argc = 0, pi = 0, ap = 0;
+    while (cmd[pi] && argc < 4 && ap < 62) {
+        while (cmd[pi] == ' ' || cmd[pi] == '\t') pi++;
+        if (!cmd[pi]) break;
+        g_task_argv[slot * 4 + argc] = &abuf[ap];
+        while (cmd[pi] && cmd[pi] != ' ' && cmd[pi] != '\t' && ap < 62) abuf[ap++] = cmd[pi++];
+        abuf[ap++] = 0;
+        argc++;
+    }
+    if (argc == 0) { proc_irq_unmask(); return -1; }
+
+    const char *prog = g_task_argv[slot * 4 + 0];
+    int ino = mfs_resolve(g_cwd, prog);
+    if (ino < 0 || g_inodes[ino].type != FT_BIN) {
+        char binp[48];
+        strcpy(binp, "/bin/");
+        strncat(binp, prog, 47);
+        ino = mfs_resolve(0, binp);
+    }
+    int entry = 0;
+    if (ino <= 0 || mexe_load_slot(ino, slot, &entry) < 0) {
+        proc_irq_unmask();
+        sh_exec_line(cmd);
+        return 0;
+    }
+
+    int sh_off = mexe_slot_sh_off(slot);
+    g_proc_sh_off[0] = mexe_slot_sh_off(0);
+    g_task_entry[slot] = entry;
+    g_task_argc[slot] = argc;
+    char pname[16];
+    mfs_ino_get_name(ino, pname);
+    proc_spawn_ex(pname, fn_addr(wm_proc_trampoline), PRIO_NORMAL, sh_off);
+
+    int caller_is_mde = (g_cur_pid == 0 && !g_preempt_active);
+    if (!g_preempt_active) {
+        proc_preempt_start(4000);
+    } else {
+        proc_irq_unmask();
+    }
+
+    /* When launched from MDE (PID 0), let preemptive timer-IRQ scheduler run all GUI apps! */
+    if (caller_is_mde) {
+        while (wm_any_gui_proc()) {}
+        proc_preempt_stop();
+        g_proc_sh_off[0] = 0;
+        vmm_map_win(USER_WIN_A, TILE_SHRAM, mexe_slot_sh_off(0));
+    }
+    return 0;
+}
+
+/* Filter raw PS/2 event for the focused window (called with timer IRQ masked) */
 static int wm_filter_client_event(int wid, int ev) {
     int et = (ev >> 24) & 255;
     if (et == 6) return (6 << 24); /* WM_EV_CLOSE */
@@ -212,15 +330,32 @@ static int wm_filter_client_event(int wid, int ev) {
 
     if (et == 3 || et == 7) { /* MOUSE_DOWN / RCLICK */
         int mx = ev & 4095, my = (ev >> 12) & 4095;
-        if (et == 3 && my < g_wm_bar_h && g_panel_count > 0) {
+        if (et == 3 && my < g_wm_bar_h) {
             int pstart = wm_panel_start_x();
-            if (mx >= pstart && mx < pstart + g_panel_count * 48) {
+            int pend = pstart + g_panel_count * 48;
+            if (g_panel_count > 0 && mx >= pstart && mx < pend) {
                 int bi = (mx - pstart) / 48;
                 if (bi >= 0 && bi < g_panel_count) {
-                    sh_exec_line(&g_panel_cmd[bi * 48]);
-                    return (8 << 24); /* WM_EV_REDRAW */
+                    proc_irq_unmask();
+                    wm_spawn_cmd(&g_panel_cmd[bi * 48]);
+                    proc_irq_mask();
+                    return 0;
                 }
             }
+            /* Click on any window tab in the top bar -> switch focus! */
+            int tx = pend + 6;
+            int ti;
+            for (ti = 0; ti < g_zcount; ti++) {
+                int tw = g_zorder[ti];
+                if (!g_win_used[tw]) continue;
+                if (tx + 68 >= g_wm_w - 68) break;
+                if (mx >= tx && mx < tx + 64) {
+                    if (tw != wid) wm_focus_window(tw);
+                    return 0;
+                }
+                tx += 68;
+            }
+            return 0;
         }
         if (et == 3 && mx >= x && mx < x + w && my >= y && my < y + TITLE_H) {
             if (mx >= x + w - 18) return (6 << 24); /* [X] close clicked */
@@ -235,6 +370,19 @@ static int wm_filter_client_event(int wid, int ev) {
         if (mx >= cx && mx < cx + cw && my >= cy && my < cy + ch) {
             int rmx = mx - cx, rmy = my - cy;
             return (et << 24) | ((rmy & 4095) << 12) | (rmx & 4095);
+        }
+        /* Click on any background window -> switch focus! */
+        if (et == 3) {
+            int zi;
+            for (zi = g_zcount - 1; zi >= 0; zi--) {
+                int bw = g_zorder[zi];
+                if (bw == wid || !g_win_used[bw]) continue;
+                if (mx >= g_win_x[bw] && mx < g_win_x[bw] + g_win_w[bw] &&
+                    my >= g_win_y[bw] && my < g_win_y[bw] + g_win_h[bw]) {
+                    wm_focus_window(bw);
+                    return 0;
+                }
+            }
         }
         return 0;
     }
@@ -277,10 +425,14 @@ static int wm_filter_client_event(int wid, int ev) {
 /* Kernel SYS_WM (39) server dispatcher for standalone <libc/wm.h> apps */
 int wm_server_call(int op, int a1, int a2) {
     wm_ensure_init();
+    if (op == 10) { /* WM_OP_SPAWN */
+        return wm_spawn_cmd((const char *)a1);
+    }
     if (op == 0) { /* WM_OP_CREATE */
+        proc_irq_mask();
         int wid = -1, i;
         for (i = 0; i < WM_MAX_WINS; i++) if (!g_win_used[i]) { wid = i; break; }
-        if (wid < 0) return -1;
+        if (wid < 0) { proc_irq_unmask(); return -1; }
         int req_w = (a2 >> 16) & 0xFFFF;
         int req_h = a2 & 0xFFFF;
         if (req_w < 180) req_w = 180;
@@ -288,7 +440,6 @@ int wm_server_call(int op, int a1, int a2) {
         if (req_w > g_wm_w - 16) req_w = g_wm_w - 16;
         if (req_h > g_wm_h - g_wm_bar_h - 24) req_h = g_wm_h - g_wm_bar_h - 24;
 
-        /* Dim previous top window's titlebar while keeping its live pixels intact! */
         if (g_zcount > 0) {
             int prev = g_zorder[g_zcount - 1];
             if (g_win_used[prev]) wm_draw_titlebar(prev, 0);
@@ -303,40 +454,52 @@ int wm_server_call(int op, int a1, int a2) {
         if (cy < g_wm_bar_h + 2) cy = g_wm_bar_h + 2;
 
         g_win_used[wid] = 1;
+        g_win_pid[wid] = g_cur_pid;
+        g_win_pending_ev[wid] = 0;
         g_win_w[wid] = req_w;
         g_win_h[wid] = req_h;
         g_win_x[wid] = cx;
         g_win_y[wid] = cy;
         strncpy(&g_win_title[wid * 20], a1 ? (const char *)a1 : "App", 20);
         wm_z_push(wid);
-        /* Only wipe backdrop when first window opens; keep existing windows visible! */
+        g_wm_focus_wid = wid;
         if (g_zcount == 1) g_wm_dirty_bg = 1;
         else g_wm_dirty_bg = 0;
         g_drag_win = -1; g_resize_win = -1;
+        proc_irq_unmask();
         return wid;
     }
     if (op == 1) { /* WM_OP_DESTROY */
-        if (a1 >= 0 && a1 < WM_MAX_WINS) g_win_used[a1] = 0;
+        proc_irq_mask();
+        if (a1 >= 0 && a1 < WM_MAX_WINS) { g_win_used[a1] = 0; g_win_pending_ev[a1] = 0; }
         wm_z_remove(a1);
         g_drag_win = -1; g_resize_win = -1;
         g_wm_dirty_bg = 1;
         int top = (g_zcount > 0) ? g_zorder[g_zcount - 1] : -1;
+        g_wm_focus_wid = top;
+        if (top >= 0) g_win_pending_ev[top] = (8 << 24); /* WM_EV_REDRAW */
         wm_draw_desktop_bg(top);
         drv_fb_present();
+        proc_irq_unmask();
         return 0;
     }
     if (op == 8) { /* WM_OP_PANEL_RESET */
+        proc_irq_mask();
         g_panel_count = 0;
         if (a1) strncpy(g_panel_title, (const char *)a1, 16);
         else g_panel_title[0] = 0;
+        proc_irq_unmask();
         return 0;
     }
     if (op == 9) { /* WM_OP_PANEL_ADD */
-        if (g_panel_count >= WM_MAX_PANEL || !a1 || !a2) return -1;
+        proc_irq_mask();
+        if (g_panel_count >= WM_MAX_PANEL || !a1 || !a2) { proc_irq_unmask(); return -1; }
         strncpy(&g_panel_lbl[g_panel_count * 16], (const char *)a1, 16);
         strncpy(&g_panel_cmd[g_panel_count * 48], (const char *)a2, 48);
         g_panel_count++;
-        return g_panel_count;
+        int r = g_panel_count;
+        proc_irq_unmask();
+        return r;
     }
     if (a1 < 0 || a1 >= WM_MAX_WINS || !g_win_used[a1]) return -1;
     if (op == 2) { /* WM_OP_GET_POS */
@@ -348,6 +511,8 @@ int wm_server_call(int op, int a1, int a2) {
         return ((cw & 0xFFFF) << 16) | (ch & 0xFFFF);
     }
     if (op == 4) { /* WM_OP_BEGIN_DRAW */
+        proc_irq_mask();
+        if (g_preempt_active && a1 != g_wm_focus_wid) { return 0; }
         if (g_wm_dirty_bg) {
             wm_draw_desktop_bg(a1);
             g_wm_dirty_bg = 0;
@@ -358,21 +523,54 @@ int wm_server_call(int op, int a1, int a2) {
         return 0;
     }
     if (op == 5) { /* WM_OP_END_DRAW */
-        wm_draw_grip(a1);
-        drv_fb_present();
+        if (!g_preempt_active || a1 == g_wm_focus_wid) {
+            wm_draw_grip(a1);
+            drv_fb_present();
+        }
+        proc_irq_unmask();
         return 0;
     }
     if (op == 6) { /* WM_OP_WAIT_EV */
         while (1) {
-            int out = wm_filter_client_event(a1, drv_ps2_wait());
-            if (out != 0) return out;
+            proc_irq_mask();
+            if (g_win_pending_ev[a1] != 0) {
+                int pev = g_win_pending_ev[a1];
+                g_win_pending_ev[a1] = 0;
+                proc_irq_unmask();
+                return pev;
+            }
+            if (!g_preempt_active) {
+                int out = wm_filter_client_event(a1, drv_ps2_wait());
+                proc_irq_unmask();
+                if (out != 0) return out;
+            } else if (a1 == g_wm_focus_wid) {
+                if (drv_ps2_count() > 0) {
+                    int out = wm_filter_client_event(a1, drv_ps2_pop());
+                    proc_irq_unmask();
+                    if (out != 0) return out;
+                } else {
+                    proc_irq_unmask();
+                }
+            } else {
+                proc_irq_unmask();
+            }
         }
     }
     if (op == 7) { /* WM_OP_POLL_EV */
-        while (drv_ps2_count() > 0) {
-            int out = wm_filter_client_event(a1, drv_ps2_pop());
-            if (out != 0) return out;
+        proc_irq_mask();
+        if (g_win_pending_ev[a1] != 0) {
+            int pev = g_win_pending_ev[a1];
+            g_win_pending_ev[a1] = 0;
+            proc_irq_unmask();
+            return pev;
         }
+        if (!g_preempt_active || a1 == g_wm_focus_wid) {
+            while (drv_ps2_count() > 0) {
+                int out = wm_filter_client_event(a1, drv_ps2_pop());
+                if (out != 0) { proc_irq_unmask(); return out; }
+            }
+        }
+        proc_irq_unmask();
         return 0;
     }
     return -1;
@@ -409,7 +607,6 @@ int cmd_wm(int interactive) {
         printf("wm: %dx%d pure WM server (run 'mde' for desktop environment)\n", g_wm_w, g_wm_h);
         return 0;
     }
-    /* Launch the standalone, config-driven MAYNIX Desktop Environment */
     sh_exec_line("/bin/mde");
     return 0;
 }

@@ -327,7 +327,7 @@ int main(void) {
                 if (mx >= dx && mx < dx + mw && my >= dy && my < dy + mh) {
                     int idx = sdiv(my - dy - 4, 18);
                     if (idx >= 0 && idx < g_nmenu) {
-                        system(&g_menu_cmd[idx * CMD_STRIDE]);
+                        wm_spawn(&g_menu_cmd[idx * CMD_STRIDE]);
                     }
                     m_draw();
                     continue;
@@ -344,7 +344,7 @@ int main(void) {
                 if (mx >= pstart && mx < apps_x) {
                     int bi = sdiv(mx - pstart, 48);
                     if (bi >= 0 && bi < g_npanel) {
-                        system(&g_panel_cmd[bi * CMD_STRIDE]);
+                        wm_spawn(&g_panel_cmd[bi * CMD_STRIDE]);
                         m_draw();
                     }
                 }
