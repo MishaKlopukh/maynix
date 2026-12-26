@@ -63,6 +63,8 @@
 #define SYS_DUP        36
 #define SYS_DUP2       37
 #define SYS_PIPE       38
+#define SYS_WM         39
+#define SYS_SH_EXEC    40
 
 #define SEEK_SET       0
 #define SEEK_CUR       1

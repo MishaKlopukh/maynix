@@ -1,0 +1,34 @@
+WM(3)                      MAYNIX Library Calls                      WM(3)
+
+NAME
+    wm.h - MAYNIX Window Manager client library for standalone GUI apps
+
+SYNOPSIS
+    #include <libc/wm.h>
+    int  wm_create(const char *title, int w, int h);
+    void wm_destroy(int wid);
+    void wm_begin_draw(int wid);
+    void wm_end_draw(int wid);
+    int  wm_width(void);
+    int  wm_height(void);
+    int  wm_wait_event(int wid);
+    int  wm_poll_event(int wid);
+    void wm_clear(int col);
+    void wm_rect(int x, int y, int w, int h, int col);
+    void wm_box(int x, int y, int w, int h, int col);
+    void wm_text(int x, int y, const char *s, int fg, int bg);
+    void wm_char(int x, int y, int ch, int fg, int bg);
+    void wm_int(int x, int y, int v, int fg, int bg);
+
+DESCRIPTION
+    Provides windowed GUI primitives over SYS_WM (39) for standalone MEX2
+    applications (/bin/term, /bin/calc, /bin/edit, /bin/files, /bin/sysmon).
+    All drawing coordinates are client-relative and clipped to the window.
+    Titlebar dragging, corner resizing, and [X] close buttons are handled
+    transparently by the WM server, returning WM_EV_REDRAW or WM_EV_CLOSE.
+
+FILES
+    /include/libc/wm.h
+
+SEE ALSO
+    wm(1), gfx(2), gfx(3)

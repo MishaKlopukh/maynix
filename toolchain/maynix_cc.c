@@ -1960,6 +1960,8 @@ static void gen_call(const expr_t *e, const char *dst) {
         if (strcmp(name, "dup") == 0)        { emit_mexe_sys(36, e, dst); return; }
         if (strcmp(name, "dup2") == 0)       { emit_mexe_sys(37, e, dst); return; }
         if (strcmp(name, "pipe") == 0)       { emit_mexe_sys(38, e, dst); return; }
+        if (strcmp(name, "wm_sys") == 0)     { emit_mexe_sys(39, e, dst); return; }
+        if (strcmp(name, "sh_exec") == 0)    { emit_mexe_sys(40, e, dst); return; }
     }
     if (strcmp(name, "putc") == 0) {
         char s[64];

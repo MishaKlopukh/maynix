@@ -8,6 +8,7 @@
 #include "../drivers/fb.h"
 #include "../toolchain/cc_api.h"
 #include "../user/wm.h"
+#include "../user/sh.h"
 
 int g_exec_buf[768];
 static int g_gfx_x;
@@ -360,6 +361,8 @@ int ksys_dispatch(int num, int a0, int a1, int a2) {
     }
     if (num == SYS_RES_REQ) { return res_acquire_unit(a0, g_cur_pid + 1); }
     if (num == SYS_RES_REL) { res_release_unit(a0, a1, g_cur_pid + 1); return 0; }
+    if (num == SYS_WM)      { return wm_server_call(a0, a1, a2); }
+    if (num == SYS_SH_EXEC) { sh_exec_line((const char *)a0); return 0; }
     return -1;
 }
 
