@@ -72,6 +72,10 @@ static int   g_task_entry[MAX_PROCS];
 static int   g_task_argc[MAX_PROCS];
 static char *g_task_argv[MAX_PROCS * 4];
 static char  g_task_argbuf[MAX_PROCS * 64];
+#define g_wm_cfg_tmp ((char *)(SHRAM_BASE + 0x0400))
+static char  g_wm_cfg_ln[48];
+static char  g_wm_binp[48];
+static char  g_wm_pname[16];
 
 void wm_term_putc(int ch) {
     putc(ch);
@@ -85,21 +89,20 @@ static void wm_load_config(void) {
     g_wm_col_bar = drv_rgb(27, 42, 68);
     g_wm_col_acc = drv_rgb(56, 116, 203);
 
-    char tmp[256];
-    int n = u_read_file("/etc/wm.conf", tmp, 256);
+    int n = u_read_file("/etc/wm.conf", g_wm_cfg_tmp, 256);
     if (n <= 0) return;
     int i = 0;
     while (i < n) {
-        char ln[48]; int k = 0;
-        while (i < n && tmp[i] != '\n' && k < 47) ln[k++] = tmp[i++];
-        if (i < n && tmp[i] == '\n') i++;
-        ln[k] = 0;
-        if (strncmp(ln, "width=", 6) == 0)        g_wm_w = strtol(&ln[6], 0);
-        else if (strncmp(ln, "height=", 7) == 0)  g_wm_h = strtol(&ln[7], 0);
-        else if (strncmp(ln, "taskbar=", 8) == 0) g_wm_bar_h = strtol(&ln[8], 0);
-        else if (strncmp(ln, "bg=", 3) == 0)      g_wm_col_bg = strtol(&ln[3], 0);
-        else if (strncmp(ln, "bar=", 4) == 0)     g_wm_col_bar = strtol(&ln[4], 0);
-        else if (strncmp(ln, "accent=", 7) == 0)  g_wm_col_acc = strtol(&ln[7], 0);
+        int k = 0;
+        while (i < n && g_wm_cfg_tmp[i] != '\n' && k < 47) g_wm_cfg_ln[k++] = g_wm_cfg_tmp[i++];
+        if (i < n && g_wm_cfg_tmp[i] == '\n') i++;
+        g_wm_cfg_ln[k] = 0;
+        if (strncmp(g_wm_cfg_ln, "width=", 6) == 0)        g_wm_w = strtol(&g_wm_cfg_ln[6], 0);
+        else if (strncmp(g_wm_cfg_ln, "height=", 7) == 0)  g_wm_h = strtol(&g_wm_cfg_ln[7], 0);
+        else if (strncmp(g_wm_cfg_ln, "taskbar=", 8) == 0) g_wm_bar_h = strtol(&g_wm_cfg_ln[8], 0);
+        else if (strncmp(g_wm_cfg_ln, "bg=", 3) == 0)      g_wm_col_bg = strtol(&g_wm_cfg_ln[3], 0);
+        else if (strncmp(g_wm_cfg_ln, "bar=", 4) == 0)     g_wm_col_bar = strtol(&g_wm_cfg_ln[4], 0);
+        else if (strncmp(g_wm_cfg_ln, "accent=", 7) == 0)  g_wm_col_acc = strtol(&g_wm_cfg_ln[7], 0);
     }
     if (g_wm_w < 256) g_wm_w = 256;
     if (g_wm_h < 192) g_wm_h = 192;
@@ -282,10 +285,9 @@ static int wm_spawn_cmd(const char *cmd) {
     const char *prog = g_task_argv[slot * 4 + 0];
     int ino = mfs_resolve(g_cwd, prog);
     if (ino < 0 || g_inodes[ino].type != FT_BIN) {
-        char binp[48];
-        strcpy(binp, "/bin/");
-        strncat(binp, prog, 47);
-        ino = mfs_resolve(0, binp);
+        strcpy(g_wm_binp, "/bin/");
+        strncat(g_wm_binp, prog, 47);
+        ino = mfs_resolve(0, g_wm_binp);
     }
     int entry = 0;
     if (ino <= 0 || mexe_load_slot(ino, slot, &entry) < 0) {
@@ -298,9 +300,8 @@ static int wm_spawn_cmd(const char *cmd) {
     g_proc_sh_off[0] = mexe_slot_sh_off(0);
     g_task_entry[slot] = entry;
     g_task_argc[slot] = argc;
-    char pname[16];
-    mfs_ino_get_name(ino, pname);
-    proc_spawn_ex(pname, fn_addr(wm_proc_trampoline), PRIO_NORMAL, sh_off);
+    mfs_ino_get_name(ino, g_wm_pname);
+    proc_spawn_ex(g_wm_pname, fn_addr(wm_proc_trampoline), PRIO_NORMAL, sh_off);
 
     int caller_is_mde = (g_cur_pid == 0 && !g_preempt_active);
     if (!g_preempt_active) {

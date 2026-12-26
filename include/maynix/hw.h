@@ -16,6 +16,7 @@
 #define MMIO_INT_PERIOD   0x003B
 #define MMIO_INT_SAVED_IP 0x003D
 #define MMIO_INT_RETI     0x003E
+#define MMIO_FAULT_VEC    0x003F /* write: fault handler addr; read: faulting addr */
 
 /* Fixed Tile IDs */
 #define TILE_SHRAM        0x100

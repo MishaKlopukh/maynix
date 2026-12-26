@@ -17,7 +17,7 @@ int  g_proc_prio[MAX_PROCS];
 int  g_proc_slice[MAX_PROCS];
 int  g_proc_wait[MAX_PROCS];
 int  g_proc_sh_off[MAX_PROCS];
-int  g_proc_stacks[1024]; /* MAX_PROCS * PROC_STK_SIZE */
+int  g_proc_stacks[768]; /* 3 * 256w for PIDs 1..3 (PID 0 uses main stack 0xFF00) */
 
 int  g_cur_pid;
 int  g_sched_irqs;
@@ -53,11 +53,66 @@ void proc_init(void) {
     g_sched_irqs = 0;
     g_sched_switches = 0;
     g_preempt_active = 0;
+
+    asm("    JMP _mx_fault_end");
+    asm("_mx_fault_isr:");
+    asm("    #0x3D ~> _g_g_isr_ip");
+    asm("    _g_g_isr_stack + 60 ~> SP");
+    asm("    CALL fn_proc_handle_fault");
+    asm("    #_g_g_isr_ip ~> RC");
+    asm("    JMP_IF #RC, _mx_fault_reti");
+    asm("    0xFE00 ~> SP");
+    asm("    0xFE00 ~> FP");
+    asm("    0 ~> 0x3E");
+    asm("    JMP fn_sh_main");
+    asm("_mx_fault_reti:");
+    asm("    #_g_g_isr_alua ~> ALU_A");
+    asm("    #_g_g_isr_alub ~> ALU_B");
+    asm("    #_g_g_isr_sp ~> SP");
+    asm("    #_g_g_isr_fp ~> FP");
+    asm("    #_g_g_isr_rp ~> RP");
+    asm("    #_g_g_isr_ra ~> RA");
+    asm("    #_g_g_isr_rb ~> RB");
+    asm("    #_g_g_isr_rc ~> RC");
+    asm("    #_g_g_isr_ip ~> 0x3E");
+    asm("_mx_fault_end:");
+    asm("    _mx_fault_isr ~> 0x3F");
 }
 
 static void proc_exit_current(void) {
     g_proc_state[g_cur_pid] = 0;
+    if (g_preempt_active) poke(MMIO_INT_ENABLE, 1);
     while (1) {}
+}
+
+static void fault_puts(const char *s) {
+    int i = 0;
+    while (s[i]) { putc(s[i]); i++; }
+}
+
+void proc_handle_fault(void) {
+    int bad = peek(MMIO_FAULT_VEC);
+    int pid = g_cur_pid;
+    fault_puts("\n[fault] pid="); putc('0' + (pid & 7));
+    fault_puts(" ("); fault_puts(&g_proc_name[pid * 16]);
+    fault_puts(") killed: bad addr=0x");
+    int i;
+    for (i = 7; i >= 0; i--) {
+        int d = (bad >> (i * 4)) & 15;
+        putc((d < 10) ? ('0' + d) : ('a' + d - 10));
+    }
+    putc('\n');
+    if (pid > 0 && g_preempt_active) {
+        g_proc_state[pid] = 0;
+        g_proc_sh_off[pid] = 0;
+        sched_tick();
+    } else {
+        /* Foreground process fault: reset stack & return cleanly to sh_main */
+        g_isr_ip = 0;
+        poke(MMIO_INT_ENABLE, 0);
+        g_preempt_active = 0;
+        g_cur_pid = 0;
+    }
 }
 
 static int prio_quantum(int prio) {
@@ -70,7 +125,8 @@ int proc_spawn_ex(const char *name, int entry_addr, int prio, int sh_off) {
     int pid;
     for (pid = 1; pid < MAX_PROCS; pid++) {
         if (g_proc_state[pid] == 0) {
-            int sp_top = (int)g_proc_stacks + pid * PROC_STK_SIZE + PROC_STK_SIZE - 4;
+            /* PID 0 uses main kernel stack (0xFF00); PIDs 1..3 get 256w each */
+            int sp_top = (int)g_proc_stacks + (pid - 1) * 256 + 252;
             k_strncpy(&g_proc_name[pid * 16], name, 16);
             g_proc_ip[pid]    = entry_addr;
             g_proc_rp[pid]    = fn_addr(proc_exit_current);
@@ -145,7 +201,9 @@ void sched_tick(void) {
         g_sched_switches++;
         g_cur_pid = next;
         if (g_proc_sh_off[next] != 0) {
+            int saved_mux_idx = peek(0x0008);
             vmm_map_win(USER_WIN_A, TILE_SHRAM, g_proc_sh_off[next]);
+            poke(0x0008, saved_mux_idx);
         }
     }
 

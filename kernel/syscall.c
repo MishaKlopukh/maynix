@@ -25,7 +25,7 @@ static int g_gfx_bg;
 #define FD_TTY     6
 
 #define MAX_PIPES  2
-#define KPIPE_CAP  512
+#define KPIPE_CAP  320
 
 static int  g_fd_type[MAX_FDS];
 static int  g_fd_ino[MAX_FDS];
@@ -40,7 +40,7 @@ static int  g_pipe_next;
 
 static int    g_cur_argc;
 static char **g_cur_argv;
-static char   g_sys_src[MFS_DATA_CAP];
+#define g_sys_src ((char *)(SHRAM_BASE + 0x0400)) /* 1024w in SHRAM Bank 0 (0 LRAM!) */
 
 static int fd_alloc(int min_fd) {
     int fd;
@@ -306,7 +306,7 @@ int ksys_dispatch(int num, int a0, int a1, int a2) {
         char **in_paths = (char **)a0;
         int n_in = a1;
         const char *out_p = (const char *)a2;
-        int inos[16];
+        static int inos[16];
         int i;
         if (n_in <= 0 || n_in > 16) return -1;
         for (i = 0; i < n_in; i++) {
@@ -362,7 +362,7 @@ int ksys_dispatch(int num, int a0, int a1, int a2) {
     if (num == SYS_RES_REQ) { return res_acquire_unit(a0, g_cur_pid + 1); }
     if (num == SYS_RES_REL) { res_release_unit(a0, a1, g_cur_pid + 1); return 0; }
     if (num == SYS_WM)      { return wm_server_call(a0, a1, a2); }
-    if (num == SYS_SH_EXEC) { sh_exec_line((const char *)a0); return 0; }
+    if (num == SYS_SH_EXEC) { proc_irq_mask(); sh_exec_line((const char *)a0); proc_irq_unmask(); return 0; }
     if (num == SYS_GETENV)  { return (int)kenv_get((const char *)a0); }
     if (num == SYS_SETENV)  { return kenv_set((const char *)a0, (const char *)a1, a2); }
     if (num == SYS_UNSETENV){ return kenv_unset((const char *)a0); }
@@ -471,6 +471,8 @@ void ksys_init(void) {
     poke(MAYNIX_ABI_ARCH_ADDR, hw_is_64bit() ? 64 : 32);
 }
 
+static int g_mexe_io_tmp[64];
+
 int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
     if (ino <= 0 || !g_inodes[ino].used || g_inodes[ino].type != FT_BIN) return -1;
     int prev_argc = g_cur_argc;
@@ -534,10 +536,10 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
         g_mex2_pid[slot] = g_next_mex2_pid++;
         mfs_ino_get_name(ino, &g_mex2_name[slot * 16]);
         vmm_map_win(USER_WIN_A, TILE_SHRAM, sh_off);
-        int off = 0, tmp[64];
+        int off = 0;
         while (off < nwords) {
             int chunk = (nwords - off < 64) ? (nwords - off) : 64;
-            if (mfs_read_at(ino, MEXE_HDR_WORDS + off, tmp, chunk) != chunk) {
+            if (mfs_read_at(ino, MEXE_HDR_WORDS + off, g_mexe_io_tmp, chunk) != chunk) {
                 k_puts("exec: read error\n");
                 g_mex2_pid[slot] = 0;
                 g_mex2_name[slot * 16] = 0;
@@ -548,7 +550,7 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
                 return -1;
             }
             int k;
-            for (k = 0; k < chunk; k++) poke(MEXE_SHRAM_BASE + off + k, tmp[k]);
+            for (k = 0; k < chunk; k++) poke(MEXE_SHRAM_BASE + off + k, g_mexe_io_tmp[k]);
             off += chunk;
         }
         rc = call_addr(MEXE_SHRAM_BASE + entry_off);
@@ -611,15 +613,15 @@ int mexe_load_slot(int ino, int slot, int *out_entry) {
     int prev_off  = g_win_off[USER_WIN_A];
     int sh_off    = mexe_slot_sh_off(slot);
     vmm_map_win(USER_WIN_A, TILE_SHRAM, sh_off);
-    int off = 0, tmp[64];
+    int off = 0;
     while (off < nwords) {
         int chunk = (nwords - off < 64) ? (nwords - off) : 64;
-        if (mfs_read_at(ino, MEXE_HDR_WORDS + off, tmp, chunk) != chunk) {
+        if (mfs_read_at(ino, MEXE_HDR_WORDS + off, g_mexe_io_tmp, chunk) != chunk) {
             vmm_map_win(USER_WIN_A, prev_tile, prev_off);
             return -1;
         }
         int k;
-        for (k = 0; k < chunk; k++) poke(MEXE_SHRAM_BASE + off + k, tmp[k]);
+        for (k = 0; k < chunk; k++) poke(MEXE_SHRAM_BASE + off + k, g_mexe_io_tmp[k]);
         off += chunk;
     }
     vmm_map_win(USER_WIN_A, prev_tile, prev_off);

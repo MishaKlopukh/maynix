@@ -374,7 +374,7 @@ static int mfs_resolve_parent(int start_dir, const char *path, char *leaf_out) {
         k_strncpy(leaf_out, path, MFS_NAME_MAX);
         return start_dir;
     }
-    char dirbuf[64];
+    static char dirbuf[64];
     int dlen = (slash == 0) ? 1 : slash;
     if (dlen > 63) dlen = 63;
     for (i = 0; i < dlen; i++) dirbuf[i] = path[i];

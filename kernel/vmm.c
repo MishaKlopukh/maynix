@@ -7,9 +7,12 @@ int g_bank_owner[VMM_NUM_BANKS];
 
 void vmm_map_win(int win, int tile, int offset) {
     if (win < 0 || win >= VMM_NUM_WINS) return;
+    int irq_en = peek(MMIO_INT_ENABLE);
+    if (irq_en) poke(MMIO_INT_ENABLE, 0);
     mux_map(win, tile, offset);
     g_win_tile[win] = tile;
     g_win_off[win]  = offset;
+    if (irq_en) poke(MMIO_INT_ENABLE, 1);
 }
 
 void vmm_init(void) {

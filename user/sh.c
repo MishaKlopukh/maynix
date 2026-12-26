@@ -21,6 +21,13 @@ int g_sh_halt;
 
 #define SH_MAX_ARGS 12
 char g_argv_buf[384]; /* 12 * 32 */
+static char g_sh_tmp[96];
+static char g_sh_key[24];
+static char g_sh_exp[SH_MAX_ARGS * 32];
+static char g_sh_rc[16];
+static char g_sh_cand[64];
+static char g_sh_redir_out[32];
+static char g_sh_redir_in[32];
 
 static char *sh_arg(int i) {
     return &g_argv_buf[i * 32];
@@ -80,28 +87,26 @@ static int sh_exec_single(int argc) {
         return 0;
     }
     if (k_strcmp(cmd, "env") == 0) {
-        char line[96];
         int ei = 0;
-        while (kenv_at(ei, line, 96) == 0) {
-            k_puts(line); k_putc('\n');
+        while (kenv_at(ei, g_sh_tmp, 96) == 0) {
+            k_puts(g_sh_tmp); k_putc('\n');
             ei++;
         }
         return 0;
     }
     if (k_strcmp(cmd, "export") == 0) {
         if (argc < 2) {
-            char line[96]; int ei = 0;
-            while (kenv_at(ei, line, 96) == 0) { k_puts("export "); k_puts(line); k_putc('\n'); ei++; }
+            int ei = 0;
+            while (kenv_at(ei, g_sh_tmp, 96) == 0) { k_puts("export "); k_puts(g_sh_tmp); k_putc('\n'); ei++; }
             return 0;
         }
         const char *spec = sh_arg(1);
         int eq = k_strchr(spec, '=');
         if (eq <= 0) { k_puts("usage: export KEY=VALUE\n"); return 1; }
-        char key[24];
         int k = 0;
-        while (k < eq && k < 23) { key[k] = spec[k]; k++; }
-        key[k] = 0;
-        if (kenv_set(key, spec + eq + 1, 1) < 0) { k_puts("export: env full\n"); return 1; }
+        while (k < eq && k < 23) { g_sh_key[k] = spec[k]; k++; }
+        g_sh_key[k] = 0;
+        if (kenv_set(g_sh_key, spec + eq + 1, 1) < 0) { k_puts("export: env full\n"); return 1; }
         return 0;
     }
     if (k_strcmp(cmd, "unset") == 0) {
@@ -112,18 +117,17 @@ static int sh_exec_single(int argc) {
     if (argc == 1) {
         int eq = k_strchr(cmd, '=');
         if (eq > 0 && cmd[0] != '/') {
-            char key[24]; int k = 0;
-            while (k < eq && k < 23) { key[k] = cmd[k]; k++; }
-            key[k] = 0;
-            kenv_set(key, cmd + eq + 1, 1);
+            int k = 0;
+            while (k < eq && k < 23) { g_sh_key[k] = cmd[k]; k++; }
+            g_sh_key[k] = 0;
+            kenv_set(g_sh_key, cmd + eq + 1, 1);
             return 0;
         }
     }
     if (k_strcmp(cmd, "uptime") == 0) { k_puts("cycles="); k_putint(hw_cycles()); k_putc('\n'); return 0; }
     if (k_strcmp(cmd, "pwd") == 0) {
-        char p[64];
-        mfs_pwd_str(g_cwd, p);
-        k_puts(p); k_putc('\n');
+        mfs_pwd_str(g_cwd, g_sh_tmp);
+        k_puts(g_sh_tmp); k_putc('\n');
         return 0;
     }
     if (k_strcmp(cmd, "cd") == 0) {
@@ -160,28 +164,26 @@ static int sh_exec_single(int argc) {
 
     /* Expand $? and $VAR environment variables in arguments before exec */
     char *argv_ptrs[SH_MAX_ARGS];
-    static char exp_buf[SH_MAX_ARGS * 64];
-    char rc_str[16];
-    sh_int_to_str(g_last_rc, rc_str);
+    sh_int_to_str(g_last_rc, g_sh_rc);
     int i;
     for (i = 0; i < argc; i++) {
         const char *src = sh_arg(i);
-        char *dst = &exp_buf[i * 64];
+        char *dst = &g_sh_exp[i * 32];
         int si = 0, di = 0;
-        while (src[si] && di < 63) {
+        while (src[si] && di < 31) {
             if (src[si] == '$' && src[si + 1] == '?') {
                 int k = 0;
-                while (rc_str[k] && di < 63) dst[di++] = rc_str[k++];
+                while (g_sh_rc[k] && di < 31) dst[di++] = g_sh_rc[k++];
                 si += 2;
             } else if (src[si] == '$' && (k_isalpha(src[si + 1]) || src[si + 1] == '_')) {
                 si++;
-                char vname[24]; int vk = 0;
-                while ((k_isalnum(src[si]) || src[si] == '_') && vk < 23) vname[vk++] = src[si++];
-                vname[vk] = 0;
-                const char *val = kenv_get(vname);
+                int vk = 0;
+                while ((k_isalnum(src[si]) || src[si] == '_') && vk < 23) g_sh_key[vk++] = src[si++];
+                g_sh_key[vk] = 0;
+                const char *val = kenv_get(g_sh_key);
                 if (val) {
                     int k = 0;
-                    while (val[k] && di < 63) dst[di++] = val[k++];
+                    while (val[k] && di < 31) dst[di++] = val[k++];
                 }
             } else {
                 dst[di++] = src[si++];
@@ -199,15 +201,14 @@ static int sh_exec_single(int argc) {
         if (!path_env || !path_env[0]) path_env = "/bin";
         int pi = 0;
         while (path_env[pi]) {
-            char cand[64];
             int cl = 0;
-            while (path_env[pi] && path_env[pi] != ':' && cl < 40) cand[cl++] = path_env[pi++];
+            while (path_env[pi] && path_env[pi] != ':' && cl < 40) g_sh_cand[cl++] = path_env[pi++];
             if (path_env[pi] == ':') pi++;
-            if (cl > 0 && cand[cl - 1] != '/' && cl < 62) cand[cl++] = '/';
+            if (cl > 0 && g_sh_cand[cl - 1] != '/' && cl < 62) g_sh_cand[cl++] = '/';
             int k = 0;
-            while (cmd[k] && cl < 63) cand[cl++] = cmd[k++];
-            cand[cl] = 0;
-            int t = mfs_resolve(0, cand);
+            while (cmd[k] && cl < 63) g_sh_cand[cl++] = cmd[k++];
+            g_sh_cand[cl] = 0;
+            int t = mfs_resolve(0, g_sh_cand);
             if (t > 0 && g_inodes[t].type == FT_BIN) { ino = t; break; }
         }
     }
@@ -241,26 +242,24 @@ static int sh_run_stage(const char *seg, int seg_len, int in_fd, int out_fd) {
     int raw_argc = sh_tokenize(seg, seg_len);
     int argc = 0;
     int redir_out_mode = 0;
-    char redir_out_path[32];
     int redir_in = 0;
-    char redir_in_path[32];
-    redir_out_path[0] = 0;
-    redir_in_path[0] = 0;
+    g_sh_redir_out[0] = 0;
+    g_sh_redir_in[0] = 0;
 
     int i = 0;
     while (i < raw_argc) {
         char *tok = sh_arg(i);
         if (k_strcmp(tok, ">") == 0 && i + 1 < raw_argc) {
             redir_out_mode = 1;
-            k_strncpy(redir_out_path, sh_arg(i + 1), 32);
+            k_strncpy(g_sh_redir_out, sh_arg(i + 1), 32);
             i += 2;
         } else if (k_strcmp(tok, ">>") == 0 && i + 1 < raw_argc) {
             redir_out_mode = 2;
-            k_strncpy(redir_out_path, sh_arg(i + 1), 32);
+            k_strncpy(g_sh_redir_out, sh_arg(i + 1), 32);
             i += 2;
         } else if (k_strcmp(tok, "<") == 0 && i + 1 < raw_argc) {
             redir_in = 1;
-            k_strncpy(redir_in_path, sh_arg(i + 1), 32);
+            k_strncpy(g_sh_redir_in, sh_arg(i + 1), 32);
             i += 2;
         } else {
             if (argc != i) k_strncpy(sh_arg(argc), tok, 32);
@@ -274,7 +273,7 @@ static int sh_run_stage(const char *seg, int seg_len, int in_fd, int out_fd) {
     int tmp_in = -1, tmp_out = -1;
 
     if (redir_in) {
-        tmp_in = u_open(redir_in_path, O_RDONLY);
+        tmp_in = u_open(g_sh_redir_in, O_RDONLY);
         if (tmp_in < 0) {
             k_puts("sh: cannot open input\n");
             u_close(saved_in); u_close(saved_out);
@@ -289,7 +288,7 @@ static int sh_run_stage(const char *seg, int seg_len, int in_fd, int out_fd) {
         u_dup2(out_fd, STDOUT_FILENO);
     } else if (redir_out_mode) {
         int fl = O_WRONLY | O_CREAT | ((redir_out_mode == 1) ? O_TRUNC : O_APPEND);
-        tmp_out = u_open(redir_out_path, fl);
+        tmp_out = u_open(g_sh_redir_out, fl);
         if (tmp_out < 0) {
             k_puts("sh: cannot open output\n");
             if (tmp_in >= 0) u_close(tmp_in);
