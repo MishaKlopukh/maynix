@@ -23,9 +23,13 @@
  * ============================================================================ */
 
 #define MFS_MAX_INODES   256
-#define MFS_INO_SECS     16  /* 256 inodes * 16 words / 256 = 16 sectors (+2..+17) */
-#define MFS_DATA_START   18  /* first data block relative LBA */
-#define MFS_DISK_BLKS    3072
+#define MFS_BMP_SECS     2   /* 512 words * 32 bits = 16,384 blocks (4M words!) */
+#define MFS_INO_LBA      3   /* inode table starts at rel LBA +3 */
+#define MFS_INO_SECS     16  /* 256 inodes * 16 words / 256 = 16 sectors (+3..+18) */
+#define MFS_DATA_START   19  /* first data block relative LBA */
+#define MFS_DISK_BLKS    16384
+#define MFS_BMP_WORDS    512
+#define MFS_BMP_BASE     (SHRAM_BASE + 0x0800) /* SHRAM Bank 0: 512w bitmap (0 LRAM!) */
 #define MFS_NAME_MAX     16
 #define MFS_BLK_WORDS    256
 #define MFS_DIRECT_BLKS  5

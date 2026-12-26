@@ -6,7 +6,7 @@
 #include "../include/maynix/exec.h"
 #include "fs.h"
 
-extern int g_exec_buf[1024];
+extern int g_exec_buf[768];
 
 void ksys_init(void);
 int  ksys_dispatch(int num, int a0, int a1, int a2);

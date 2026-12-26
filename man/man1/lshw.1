@@ -1,0 +1,20 @@
+LSHW(1)                    MAYNIX General Commands                    LSHW(1)
+
+NAME
+    lshw - display live MAYN SoC hardware topology and resource utilization
+
+SYNOPSIS
+    lshw
+
+DESCRIPTION
+    Queries the kernel SYS_SYSINFO (29) syscall (populated from SoC CoreCtrl
+    discovery registers, magic "MSOC") and displays CPU architecture, core
+    count, LRAM/SHRAM capacity, Divider/FPU/XALU counts and live busy counts,
+    Mailboxes, UARTs, Block Disks, DMA, Display resolution, PS/2, and MFS3
+    storage usage.
+
+    Programs can query the same information via u_hwinfo(hwinfo_t *info) in
+    <libc/unistd.h> or hwinfo(&info) in standalone MEXE binaries.
+
+SEE ALSO
+    tiles(4), syscalls(2), sysadmin(8), unistd(3)

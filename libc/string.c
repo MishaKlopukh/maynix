@@ -54,6 +54,64 @@ void k_strcpy(char *dst, const char *src) {
     dst[i] = 0;
 }
 
+void k_strcat(char *dst, const char *src) {
+    int d = k_strlen(dst), i = 0;
+    while (src[i]) { dst[d++] = src[i++]; }
+    dst[d] = 0;
+}
+
+void k_strncat(char *dst, const char *src, int maxn) {
+    int d = k_strlen(dst), i = 0;
+    while (src[i] && d < maxn - 1) { dst[d++] = src[i++]; }
+    dst[d] = 0;
+}
+
+int k_strchr(const char *s, int ch) {
+    int i = 0;
+    while (s[i]) { if (s[i] == ch) return i; i++; }
+    return (ch == 0) ? i : -1;
+}
+
+int k_strrchr(const char *s, int ch) {
+    int i = 0, last = -1;
+    while (s[i]) { if (s[i] == ch) last = i; i++; }
+    return (ch == 0) ? i : last;
+}
+
+void k_memcpy(void *dst, const void *src, int n) {
+    int *d = (int *)dst;
+    const int *s = (const int *)src;
+    int i;
+    for (i = 0; i < n; i++) d[i] = s[i];
+}
+
+void k_memmove(void *dst, const void *src, int n) {
+    int *d = (int *)dst;
+    const int *s = (const int *)src;
+    int i;
+    if ((int)d < (int)s) {
+        for (i = 0; i < n; i++) d[i] = s[i];
+    } else if ((int)d > (int)s) {
+        for (i = n - 1; i >= 0; i--) d[i] = s[i];
+    }
+}
+
+void k_memset(void *dst, int val, int n) {
+    int *d = (int *)dst;
+    int i;
+    for (i = 0; i < n; i++) d[i] = val;
+}
+
+int k_memcmp(const void *a, const void *b, int n) {
+    const int *pa = (const int *)a;
+    const int *pb = (const int *)b;
+    int i;
+    for (i = 0; i < n; i++) {
+        if (pa[i] != pb[i]) return pa[i] - pb[i];
+    }
+    return 0;
+}
+
 int k_strstr(const char *hay, const char *needle) {
     int hlen = k_strlen(hay);
     int nlen = k_strlen(needle);

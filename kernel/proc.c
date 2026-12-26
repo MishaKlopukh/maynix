@@ -12,6 +12,9 @@ int  g_proc_rc[MAX_PROCS];
 int  g_proc_alua[MAX_PROCS];
 int  g_proc_alub[MAX_PROCS];
 int  g_proc_ticks[MAX_PROCS];
+int  g_proc_prio[MAX_PROCS];
+int  g_proc_slice[MAX_PROCS];
+int  g_proc_wait[MAX_PROCS];
 int  g_proc_stacks[512];
 
 int  g_cur_pid;
@@ -34,9 +37,13 @@ void proc_init(void) {
     for (i = 0; i < MAX_PROCS; i++) {
         g_proc_state[i] = 0;
         g_proc_ticks[i] = 0;
+        g_proc_prio[i]  = PRIO_NORMAL;
+        g_proc_slice[i] = 2;
+        g_proc_wait[i]  = 0;
         g_proc_name[i * 16] = 0;
     }
     g_proc_state[0] = 1;
+    g_proc_prio[0]  = PRIO_LOW;
     k_strncpy(&g_proc_name[0], "init", 16);
     g_cur_pid = 0;
     g_sched_irqs = 0;
@@ -48,7 +55,13 @@ static void proc_exit_current(void) {
     while (1) {}
 }
 
-int proc_spawn(const char *name, int entry_addr) {
+static int prio_quantum(int prio) {
+    if (prio == PRIO_HIGH) return 3;
+    if (prio == PRIO_LOW)  return 1;
+    return 2;
+}
+
+int proc_spawn_prio(const char *name, int entry_addr, int prio) {
     int pid;
     for (pid = 1; pid < MAX_PROCS; pid++) {
         if (g_proc_state[pid] == 0) {
@@ -64,11 +77,18 @@ int proc_spawn(const char *name, int entry_addr) {
             g_proc_alua[pid]  = 0;
             g_proc_alub[pid]  = 0;
             g_proc_ticks[pid] = 0;
+            g_proc_prio[pid]  = prio;
+            g_proc_slice[pid] = prio_quantum(prio);
+            g_proc_wait[pid]  = 0;
             g_proc_state[pid] = 1;
             return pid;
         }
     }
     return -1;
+}
+
+int proc_spawn(const char *name, int entry_addr) {
+    return proc_spawn_prio(name, entry_addr, PRIO_NORMAL);
 }
 
 static int proc_any_user_ready(void) {
@@ -90,11 +110,26 @@ void sched_tick(void) {
     g_proc_alub[cur] = g_isr_alub;
     g_proc_ticks[cur]++;
     g_sched_irqs++;
+    if (g_proc_slice[cur] > 0) g_proc_slice[cur]--;
 
-    int next = cur, tries;
-    for (tries = 1; tries <= MAX_PROCS; tries++) {
-        int cand = (cur + tries) & 3;
-        if (g_proc_state[cand] == 1) { next = cand; break; }
+    /* Priority + anti-starvation aging selection */
+    int i;
+    for (i = 0; i < MAX_PROCS; i++) {
+        if (i != cur && g_proc_state[i] == 1) g_proc_wait[i]++;
+    }
+
+    int next = cur;
+    if (g_proc_state[cur] != 1 || g_proc_slice[cur] <= 0) {
+        int best_eff = 99, tries;
+        for (tries = 1; tries <= MAX_PROCS; tries++) {
+            int cand = (cur + tries) & 3;
+            if (g_proc_state[cand] != 1) continue;
+            int eff = g_proc_prio[cand];
+            if (g_proc_wait[cand] >= 6 && eff > 0) eff--;
+            if (eff < best_eff) { best_eff = eff; next = cand; }
+        }
+        g_proc_slice[next] = prio_quantum(g_proc_prio[next]);
+        g_proc_wait[next]  = 0;
     }
     if (next != cur) { g_sched_switches++; g_cur_pid = next; }
 

@@ -119,3 +119,170 @@ int u_atoi(const char *s) {
 int u_abs(int x) {
     return (x < 0) ? -x : x;
 }
+
+int u_min(int a, int b) { return (a < b) ? a : b; }
+int u_max(int a, int b) { return (a > b) ? a : b; }
+
+int u_lseek(int fd, int off, int whence) { return u_syscall(SYS_LSEEK, fd, off, whence); }
+int u_hwinfo(hwinfo_t *info)             { return u_syscall(SYS_SYSINFO, (int)info, 0, 0); }
+int u_res_req(int kind)                  { return u_syscall(SYS_RES_REQ, kind, 0, 0); }
+void u_res_rel(int kind, int unit_idx)   { u_syscall(SYS_RES_REL, kind, unit_idx, 0); }
+
+void u_sleep_cyc(int cycles) {
+    int t0 = u_ticks();
+    while ((u_ticks() - t0) < cycles) {}
+}
+
+int u_strtol(const char *s, int base) {
+    int i = 0, sign = 1, val = 0;
+    while (k_isspace(s[i])) i++;
+    if (s[i] == '-') { sign = -1; i++; }
+    else if (s[i] == '+') i++;
+    if (base == 0) {
+        if (s[i] == '0' && (s[i + 1] == 'x' || s[i + 1] == 'X')) { base = 16; i += 2; }
+        else base = 10;
+    } else if (base == 16 && s[i] == '0' && (s[i + 1] == 'x' || s[i + 1] == 'X')) {
+        i += 2;
+    }
+    while (s[i]) {
+        int c = s[i], d = -1;
+        if (c >= '0' && c <= '9') d = c - '0';
+        else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
+        else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
+        if (d < 0 || d >= base) break;
+        val = val * base + d;
+        i++;
+    }
+    return val * sign;
+}
+
+void u_itoa(int val, char *buf, int base) {
+    if (base < 2 || base > 16) base = 10;
+    int p = 0;
+    if (val < 0 && base == 10) { buf[p++] = '-'; val = -val; }
+    if (val == 0) { buf[p++] = '0'; buf[p] = 0; return; }
+    char tmp[36];
+    int n = 0;
+    while (val > 0 && n < 35) {
+        int d = u_smod(val, base);
+        tmp[n++] = (d < 10) ? ('0' + d) : ('a' + d - 10);
+        val = u_sdiv(val, base);
+    }
+    while (n > 0) buf[p++] = tmp[--n];
+    buf[p] = 0;
+}
+
+static int g_u_rng = 1234567;
+void u_srand(int seed) { g_u_rng = (seed == 0) ? 1234567 : seed; }
+int  u_rand(void) {
+    g_u_rng = (g_u_rng * 1103515245 + 12345) & 0x7FFFFFFF;
+    return (g_u_rng >> 8) & 0x7FFF;
+}
+
+/* Userspace coalescing first-fit heap backed by a dedicated SHRAM bank (4096w) */
+static int g_uheap_bank = -1;
+static int g_uheap_base = 0;
+
+static int uheap_ensure(void) {
+    if (g_uheap_bank >= 0) return 0;
+    int b = u_bank_alloc();
+    if (b < 0) return -1;
+    int base = u_bank_map(1, b); /* USER_WIN_B = 0x70000 */
+    if (base == 0) { u_bank_free(b); return -1; }
+    g_uheap_bank = b;
+    g_uheap_base = base;
+    int *p = (int *)base;
+    p[0] = 4096; /* total words */
+    p[1] = 1;    /* free */
+    return 0;
+}
+
+void *u_malloc(int words) {
+    if (words <= 0) words = 1;
+    if (uheap_ensure() < 0) return (void *)0;
+    int need = words + 2;
+    int p = g_uheap_base, end = g_uheap_base + 4096;
+    while (p < end) {
+        int *h = (int *)p;
+        int bsz = h[0], bfr = h[1];
+        if (bsz <= 0) break;
+        if (bfr && bsz >= need) {
+            if (bsz >= need + 4) {
+                h[0] = need; h[1] = 0;
+                int *nh = (int *)(p + need);
+                nh[0] = bsz - need; nh[1] = 1;
+            } else {
+                h[1] = 0;
+            }
+            return (void *)(p + 2);
+        }
+        p += bsz;
+    }
+    return (void *)0;
+}
+
+void *u_calloc(int count, int words) {
+    int tot = count * words;
+    void *ptr = u_malloc(tot);
+    if (ptr) k_memset(ptr, 0, tot);
+    return ptr;
+}
+
+void u_free(void *ptr) {
+    if (!ptr || g_uheap_bank < 0) return;
+    int hdr = (int)ptr - 2;
+    int end = g_uheap_base + 4096;
+    if (hdr < g_uheap_base || hdr >= end) return;
+    ((int *)hdr)[1] = 1;
+    int p = g_uheap_base;
+    while (p < end) {
+        int *h = (int *)p;
+        int bsz = h[0];
+        if (bsz <= 0) break;
+        if (h[1]) {
+            int nxt = p + bsz;
+            while (nxt < end && ((int *)nxt)[0] > 0 && ((int *)nxt)[1]) {
+                bsz += ((int *)nxt)[0];
+                h[0] = bsz;
+                nxt = p + bsz;
+            }
+        }
+        p += bsz;
+    }
+}
+
+int u_snprintf(char *buf, int cap, const char *fmt, ...) {
+    if (!buf || cap <= 0) return 0;
+    int *ap = (int *)&fmt;
+    int ai = 1, i = 0, pos = 0;
+    while (fmt[i] && pos < cap - 1) {
+        if (fmt[i] == '%' && fmt[i + 1]) {
+            i++;
+            if (fmt[i] == 'd') {
+                char num[20];
+                u_itoa(ap[ai++], num, 10);
+                int k = 0;
+                while (num[k] && pos < cap - 1) buf[pos++] = num[k++];
+            } else if (fmt[i] == 'x') {
+                char num[20];
+                u_itoa(ap[ai++], num, 16);
+                int k = 0;
+                while (num[k] && pos < cap - 1) buf[pos++] = num[k++];
+            } else if (fmt[i] == 's') {
+                const char *s = (const char *)ap[ai++];
+                if (!s) s = "(null)";
+                int k = 0;
+                while (s[k] && pos < cap - 1) buf[pos++] = s[k++];
+            } else if (fmt[i] == 'c') {
+                buf[pos++] = ap[ai++];
+            } else {
+                buf[pos++] = fmt[i];
+            }
+            i++;
+        } else {
+            buf[pos++] = fmt[i++];
+        }
+    }
+    buf[pos] = 0;
+    return pos;
+}

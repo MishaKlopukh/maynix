@@ -10,9 +10,8 @@ int g_mfs_total_blks;
 int g_mfs_used_blks;
 int g_mfs_disk_mode; /* 1=backed by Block Disk Tile 0x400, 0=96-block SHRAM ramdisk */
 
-/* Block allocation bitmap (3072 blocks -> 192 words of 16 bits each) */
-#define MFS_BMP_WORDS 192
-static int g_bmp[MFS_BMP_WORDS];
+/* Block allocation bitmap in SHRAM Bank 0 (512 words * 32 bits = 16,384 blocks!) */
+static int *g_bmp;
 
 void mfs_ino_get_name(int ino, char *out) {
     int k;
@@ -119,11 +118,11 @@ static int *cache_get(int rel_blk, int mark_dirty, int zero_new) {
 }
 
 static int bmp_is_set(int blk) {
-    return (g_bmp[blk >> 4] >> (blk & 15)) & 1;
+    return (g_bmp[blk >> 5] >> (blk & 31)) & 1;
 }
 
 static void bmp_set(int blk, int v) {
-    int w = blk >> 4, b = 1 << (blk & 15);
+    int w = blk >> 5, b = 1 << (blk & 31);
     if (v) { if (!(g_bmp[w] & b)) { g_bmp[w] |= b; g_mfs_used_blks++; } }
     else   { if (g_bmp[w] & b)    { g_bmp[w] &= ~b; g_mfs_used_blks--; } }
 }
@@ -523,16 +522,20 @@ int mfs_sync(void) {
     sb[0] = MFS3_MAGIC;
     sb[1] = g_mfs_total_blks;
     sb[2] = 1;
-    sb[3] = 2;
+    sb[3] = MFS_INO_LBA;
     sb[4] = MFS_DATA_START;
     sb[5] = MFS_MAX_INODES;
+    sb[6] = MFS_BMP_SECS;
     disk_write_sector(base + 0, sb);
 
-    /* 3. Write Bitmap (sector +1) */
-    for (i = 0; i < MFS_BLK_WORDS; i++) sb[i] = (i < MFS_BMP_WORDS) ? g_bmp[i] : 0;
-    disk_write_sector(base + 1, sb);
+    /* 3. Write 2-Sector Bitmap (sectors +1..+2, 512 words = 16,384 blocks) */
+    int bsec;
+    for (bsec = 0; bsec < MFS_BMP_SECS; bsec++) {
+        for (i = 0; i < MFS_BLK_WORDS; i++) sb[i] = g_bmp[bsec * MFS_BLK_WORDS + i];
+        disk_write_sector(base + 1 + bsec, sb);
+    }
 
-    /* 4. Write Inode Table (256 inodes * 16 words = 16 sectors, +2..+17) */
+    /* 4. Write Inode Table (256 inodes * 16 words = 16 sectors, +3..+18) */
     int saved = 0;
     int sec;
     for (sec = 0; sec < MFS_INO_SECS; sec++) {
@@ -551,7 +554,7 @@ int mfs_sync(void) {
             sb[off + 11] = 0;
             for (k = 0; k < 4; k++) sb[off + 12 + k] = persist ? g_inodes[ino].name_w[k] : 0;
         }
-        disk_write_sector(base + 2 + sec, sb);
+        disk_write_sector(base + MFS_INO_LBA + sec, sb);
     }
     return saved;
 }
@@ -571,11 +574,13 @@ int mfs_mount(void) {
 
     cache_init();
 
-    /* Load Bitmap (sector +1) */
-    disk_read_sector(base + 1, sb);
+    /* Load 2-Sector Bitmap (sectors +1..+2) */
     g_mfs_used_blks = 0;
-    int i, k;
-    for (i = 0; i < MFS_BMP_WORDS; i++) g_bmp[i] = sb[i];
+    int i, k, bsec;
+    for (bsec = 0; bsec < MFS_BMP_SECS; bsec++) {
+        disk_read_sector(base + 1 + bsec, sb);
+        for (i = 0; i < MFS_BLK_WORDS; i++) g_bmp[bsec * MFS_BLK_WORDS + i] = sb[i];
+    }
     for (i = 0; i < g_mfs_total_blks; i++) if (bmp_is_set(i)) g_mfs_used_blks++;
 
     /* Preserve any resident MEXT /bin entries while loading disk inodes */
@@ -585,7 +590,7 @@ int mfs_mount(void) {
 
     int loaded = 0, sec;
     for (sec = 0; sec < MFS_INO_SECS; sec++) {
-        disk_read_sector(base + 2 + sec, sb);
+        disk_read_sector(base + MFS_INO_LBA + sec, sb);
         for (i = 0; i < 16; i++) {
             int ino = sec * 16 + i;
             int off = i * 16;
@@ -619,6 +624,7 @@ int mfs_mount(void) {
 void mfs_init_root(void) {
     vmm_map_win(SHRAM_WIN, TILE_SHRAM, 0);
     g_inodes = (mfs_inode_t *)MFS_INO_BASE;
+    g_bmp    = (int *)MFS_BMP_BASE;
     int i;
     for (i = 0; i < MFS_MAX_INODES; i++) inode_clear(i);
     for (i = 0; i < MFS_BMP_WORDS; i++) g_bmp[i] = 0;

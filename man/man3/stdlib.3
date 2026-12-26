@@ -5,16 +5,22 @@ NAME
 
 SYNOPSIS
     #include <libc/stdlib.h>
-    int u_atoi(const char *s);
-    int u_sdiv(int a, int b);
-    int u_smod(int a, int b);
-    int u_ticks(void);
-    int u_getpid(void);
+    int   u_atoi(const char *s);
+    int   u_strtol(const char *s, int base);
+    void  u_itoa(int val, char *buf, int base);
+    int   u_abs(int x);
+    int   u_min(int a, int b);
+    int   u_max(int a, int b);
+    void  u_srand(int seed);
+    int   u_rand(void);
+    void *u_malloc(int words);
+    void *u_calloc(int count, int words);
+    void  u_free(void *ptr);
 
 DESCRIPTION
-    u_atoi() parses a signed decimal integer string. u_sdiv() and u_smod()
-    invoke the hardware Divider tile (Tile 0x600) via SYS_SDIV / SYS_SMOD.
-    u_ticks() returns the core hardware cycle counter.
+    Provides numeric conversion, PRNG, and a coalescing first-fit userspace
+    heap (u_malloc / u_calloc / u_free) backed by a dedicated SHRAM bank
+    allocated via u_bank_alloc().
 
 FILES
     /include/libc/stdlib.h

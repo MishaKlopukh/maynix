@@ -1,9 +1,9 @@
 #include "kmem.h"
 #include "../include/maynix/hw.h"
 
-/* Kernel heap lives in SHRAM Bank 1 high half (0x11800..0x11FFF = 2048 words)
- * to preserve private LRAM on MAYN32! */
-#define KHEAP_BASE (SHRAM_BASE + 0x1800)
+/* Kernel heap lives in SHRAM Bank 0 top quarter (0x10C00..0x10FFF = 1024 words)
+ * to preserve private LRAM on MAYN32 and leave Bank 1 for MFS3's 256 inodes! */
+#define KHEAP_BASE (SHRAM_BASE + 0x0C00)
 
 int g_kheap_ready;
 

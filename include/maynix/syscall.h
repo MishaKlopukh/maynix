@@ -57,6 +57,13 @@
 #define SYS_RENAME     30
 #define SYS_MFS_READ   31
 #define SYS_GFX        32
+#define SYS_LSEEK      33
+#define SYS_RES_REQ    34
+#define SYS_RES_REL    35
+
+#define SEEK_SET       0
+#define SEEK_CUR       1
+#define SEEK_END       2
 
 typedef struct {
     int type;

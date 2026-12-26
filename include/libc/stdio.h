@@ -9,6 +9,7 @@ void u_putint(int n);
 void u_puthex(int v, int nibs);
 int  u_getc(void);
 int  u_printf(const char *fmt, ...);
+int  u_snprintf(char *buf, int cap, const char *fmt, ...);
 int  u_read_file(const char *path, char *buf, int cap);
 int  u_write_file(const char *path, const char *buf, int len);
 

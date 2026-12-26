@@ -12,8 +12,8 @@
 #include "../include/libc/string.h"
 #include "../include/libc/ctype.h"
 
-static char g_ubuf_a[512];
-static char g_ubuf_b[512];
+static char g_ubuf_a[256];
+static char g_ubuf_b[256];
 
 int bin_ls_main(void) {
     int argc = u_argc();
@@ -490,7 +490,7 @@ int bin_man_main(void) {
                 fp[a++] = '/';
                 while (nm[b] && a < 62) fp[a++] = nm[b++];
                 fp[a] = 0;
-                int n = u_read_file(fp, g_ubuf_a, 511);
+                int n = u_read_file(fp, g_ubuf_a, 255);
                 if (n > 0) {
                     g_ubuf_a[n] = 0;
                     if (man_contains(g_ubuf_a, kw)) {
@@ -538,4 +538,26 @@ int bin_man_main(void) {
     }
     u_printf("man: no manual entry for '%s' (try `man -l` or `man -k <word>`)\n", topic);
     return 1;
+}
+
+/* ---- /bin/lshw (Hardware Topology & Resource Provisioning Inspector) ---- */
+int bin_lshw_main(void) {
+    hwinfo_t hw;
+    if (u_hwinfo(&hw) < 0) { u_puts("lshw: SYS_SYSINFO failed\n"); return 1; }
+    u_printf("MAYN SoC Hardware Topology (MAYN%d)\n", hw.arch_bits);
+    u_printf("  CPU Cores  : %d (LRAM=%dKw/core)\n", hw.n_cores, hw.lram_words >> 10);
+    if (hw.shram_words >= 1048576) {
+        u_printf("  Shared RAM : %dMw (%d words)\n", hw.shram_words >> 20, hw.shram_words);
+    } else {
+        u_printf("  Shared RAM : %dKw (%d words)\n", hw.shram_words >> 10, hw.shram_words);
+    }
+    u_printf("  Compute    : %d DIV (%d busy)  %d FPU (%d busy)  %d XALU (%d busy)\n",
+             hw.n_divs, hw.busy_divs, hw.n_fpus, hw.busy_fpus, hw.n_xalus, hw.busy_xalus);
+    u_printf("  I/O & Sync : %d Mailboxes  %d UARTs  %d Block Disks  DMA=%s\n",
+             hw.n_mailboxes, hw.n_uarts, hw.n_blks, hw.has_dma ? "yes" : "no");
+    u_printf("  Graphics   : Display=%s (%dx%d)  PS/2=%s\n",
+             hw.has_fb ? "yes" : "no", hw.fb_w, hw.fb_h, hw.has_ps2 ? "yes" : "no");
+    u_printf("  Storage    : MFS3 %d/%d blocks (%dKw)\n",
+             hw.mfs_used_blks, hw.mfs_total_blks, hw.mfs_total_blks >> 2);
+    return 0;
 }

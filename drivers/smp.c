@@ -16,12 +16,18 @@
 #include "../kernel/io.h"
 #include "../kernel/syscall.h"
 
-/* Per-core private LRAM arguments for SMP kernel tasks */
+/* Per-core private LRAM arguments & provisioned hardware tile IDs */
 static int g_ap_arg0;
 static int g_ap_arg1;
+static int g_ap_div;
+static int g_ap_fpu;
+static int g_ap_xalu;
 
 int smp_cur_arg0(void) { return g_ap_arg0; }
 int smp_cur_arg1(void) { return g_ap_arg1; }
+int smp_cur_div(void)  { return g_ap_div; }
+int smp_cur_fpu(void)  { return g_ap_fpu; }
+int smp_cur_xalu(void) { return g_ap_xalu; }
 
 int drv_core_is_halted(int cid) {
     vmm_map_win(SCRATCH_WIN, TILE_CORE_CTRL0 + cid, 0);
@@ -129,18 +135,33 @@ void smp_ap_main(void) {
         }
 
         int claimed = -1;
-        res_lock();
+        int best_prio = 99;
+        int c_div = -1, c_fpu = -1, c_xalu = -1;
         int i;
         for (i = 0; i < SMP_RQ_SLOTS; i++) {
             int base = SMP_RQ_BASE + i * 16;
+            if (peek(base + 0) != SMP_TASK_READY) continue;
+            int pr = peek(base + 9) & 3;
+            if (pr >= best_prio) continue;
+            int pid = peek(base + 1);
+            int rmask = (peek(base + 9) >> 4) & 255;
+            res_lock();
             if (peek(base + 0) == SMP_TASK_READY) {
                 poke(base + 0, SMP_TASK_RUNNING);
                 poke(base + 7, cid);
-                claimed = i;
-                break;
+                res_unlock();
+                if (res_acquire_mask(rmask, pid, &c_div, &c_fpu, &c_xalu) == 0) {
+                    claimed = i;
+                    best_prio = pr;
+                    break;
+                } else {
+                    poke(base + 7, -1);
+                    poke(base + 0, SMP_TASK_READY);
+                }
+            } else {
+                res_unlock();
             }
         }
-        res_unlock();
 
         if (claimed < 0) {
             int w;
@@ -154,6 +175,11 @@ void smp_ap_main(void) {
         int target = peek(base + 3);
         int arg0   = peek(base + 4);
         int arg1   = peek(base + 5);
+
+        g_ap_div  = c_div;
+        g_ap_fpu  = c_fpu;
+        g_ap_xalu = c_xalu;
+        poke(base + 10, (c_div & 15) | ((c_fpu & 15) << 4) | ((c_xalu & 15) << 8));
 
         smp_mark_core_state(cid, SMP_CORE_RUN);
         poke(SMP_CORE_TABLE + cid * 8 + 2, pid);
@@ -182,6 +208,7 @@ void smp_ap_main(void) {
             }
         }
 
+        res_release_pid(pid);
         int dt = hw_cycles() - t0;
         poke(base + 6, rc);
         poke(base + 8, dt);
@@ -194,7 +221,7 @@ void smp_ap_main(void) {
     }
 }
 
-static int smp_enqueue(int kind, int target, int arg0, int arg1, const char *name) {
+static int smp_enqueue(int kind, int target, int arg0, int arg1, int prio, int res_mask, const char *name) {
     vmm_map_win(SHRAM_WIN, TILE_SHRAM, 0);
     res_lock();
     int slot = -1, i;
@@ -222,12 +249,14 @@ static int smp_enqueue(int kind, int target, int arg0, int arg1, const char *nam
     poke(base + 6, 0);
     poke(base + 7, -1);
     poke(base + 8, 0);
+    poke(base + 9, (prio & 3) | ((res_mask & 255) << 4));
+    poke(base + 10, 0);
     int k;
-    for (k = 0; k < 7; k++) {
+    for (k = 0; k < 5; k++) {
         int ch = (name && name[k]) ? name[k] : 0;
-        poke(base + 9 + k, ch);
+        poke(base + 11 + k, ch);
         if (!ch) {
-            for (k = k + 1; k < 7; k++) poke(base + 9 + k, 0);
+            for (k = k + 1; k < 5; k++) poke(base + 11 + k, 0);
             break;
         }
     }
@@ -236,16 +265,20 @@ static int smp_enqueue(int kind, int target, int arg0, int arg1, const char *nam
     return slot;
 }
 
+int smp_spawn_fn_ex(int fn_entry, int arg0, int arg1, int prio, int res_mask, const char *name) {
+    return smp_enqueue(SMP_KIND_FN, fn_entry, arg0, arg1, prio, res_mask, name);
+}
+
 int smp_spawn_fn(int fn_entry, int arg0, int arg1, const char *name) {
-    return smp_enqueue(SMP_KIND_FN, fn_entry, arg0, arg1, name);
+    return smp_enqueue(SMP_KIND_FN, fn_entry, arg0, arg1, 1, 0, name);
 }
 
 static int g_smp_stage_next;
 
 int smp_spawn_mexe(int ino, int mfs_size, const char *name) {
     if (ino <= 0 || mfs_size < MEXE_HDR_WORDS || mfs_size > 512) return -1;
-    /* Stage MEXE image in SHRAM Bank 0 [0x10400..0x10FFF] (6 * 512w slots) so APs run lock-free */
-    int sidx = g_smp_stage_next & 3;
+    /* Stage MEXE image in SHRAM Bank 0 [0x10400..0x107FF] (2 * 512w slots) */
+    int sidx = g_smp_stage_next & 1;
     g_smp_stage_next++;
     int stage_addr = SHRAM_BASE + 0x0400 + sidx * 512;
     int off = 0, buf[64];
@@ -257,7 +290,7 @@ int smp_spawn_mexe(int ino, int mfs_size, const char *name) {
         for (i = 0; i < got; i++) poke(stage_addr + off + i, buf[i]);
         off += got;
     }
-    return smp_enqueue(SMP_KIND_MEXE, 0, stage_addr, mfs_size, name);
+    return smp_enqueue(SMP_KIND_MEXE, 0, stage_addr, mfs_size, 1, 0, name);
 }
 
 int smp_wait_slot(int slot, int *out_rc, int *out_cid) {

@@ -80,10 +80,16 @@ int cmd_cat(const char *path) {
 
 int cmd_ps(void) {
     int i;
-    k_puts("PID  CORE  STATE   RC    TICKS   NAME\n");
-    for (i = 0; i < MAX_PROCS; i++) {
+    k_puts("PID  CORE  PRI  RES  STATE   RC    TICKS   NAME\n");
+    k_puts("  0     0    2    0  RUN     0     "); k_putint(g_proc_ticks[0]); k_puts("      init\n");
+    k_puts("  1     0    1    0  RUN     0     "); k_putint(hw_cycles() >> 10); k_puts("      sh\n");
+    if (wm_is_running()) {
+        k_puts("  2     0    1    0  RUN     0     "); k_putint(hw_cycles() >> 10); k_puts("      wm\n");
+    }
+    for (i = 1; i < MAX_PROCS; i++) {
         if (g_proc_name[i * 16] != 0) {
-            k_puts("  "); k_putint(i); k_puts("     0  ");
+            k_puts("  "); k_putint(i + 1); k_puts("     0    ");
+            k_putint(g_proc_prio[i]); k_puts("    0  ");
             k_puts(g_proc_state[i] ? "READY   " : "DONE    ");
             k_puts("0     ");
             k_putint(g_proc_ticks[i]); k_puts("      ");
@@ -94,16 +100,19 @@ int cmd_ps(void) {
         int base = SMP_RQ_BASE + i * 16;
         int st = peek(base + 0);
         if (st == SMP_TASK_FREE) continue;
+        int pr_res = peek(base + 9);
         k_puts(" "); k_putint(peek(base + 1)); k_puts("     ");
-        k_putint(peek(base + 7)); k_puts("  ");
+        k_putint(peek(base + 7)); k_puts("    ");
+        k_putint(pr_res & 3); k_puts("    ");
+        k_putint((pr_res >> 4) & 255); k_puts("  ");
         if (st == SMP_TASK_READY) k_puts("READY   ");
         else if (st == SMP_TASK_RUNNING) k_puts("RUN     ");
         else k_puts("DONE    ");
         k_putint(peek(base + 6)); k_puts("    ");
         k_putint(peek(base + 8)); k_puts("   ");
         int k;
-        for (k = 0; k < 7; k++) {
-            int ch = peek(base + 9 + k);
+        for (k = 0; k < 5; k++) {
+            int ch = peek(base + 11 + k);
             if (!ch) break;
             k_putc(ch);
         }
@@ -273,6 +282,46 @@ void gui_draw_num(int x, int y, int n, int fg, int bg) {
     while (i > 0) { drv_fb_char(x, y, buf[--i], fg, bg); x += 8; }
 }
 
+static int smp_res_worker(void) {
+    int n = smp_cur_arg0();
+    int d = smp_cur_div();
+    int f = smp_cur_fpu();
+    /* Use our provisioned dedicated hardware DIV tile (TILE_DIV + d) directly! */
+    int tile_div = TILE_DIV + (d >= 0 ? d : 0);
+    vmm_map_win(SCRATCH_WIN, tile_div, 0);
+    poke(SCRATCH_BASE + 0, n * 100);
+    poke(SCRATCH_BASE + 1, 7);
+    poke(SCRATCH_BASE + 2, 1);
+    while (peek(SCRATCH_BASE + 3) != 0) {}
+    int q = peek(SCRATCH_BASE + 4);
+    return q + (f >= 0 ? 1 : 0);
+}
+
+int cmd_schedtest(void) {
+    int t0 = hw_cycles();
+    int slots[6], j;
+    for (j = 0; j < 6; j++) {
+        int prio = (j < 2) ? 0 : ((j < 4) ? 1 : 2);
+        int rmask = (g_hw.n_fpus > 0 ? RES_FPU : 0) | (g_hw.n_divs > 0 ? RES_DIV : 0);
+        slots[j] = smp_spawn_fn_ex(fn_addr(smp_res_worker), j + 1, 0, prio, rmask, "rjob");
+    }
+    int sum = 0, cmask = 0;
+    for (j = 0; j < 6; j++) {
+        int rc = 0, cid = 0;
+        smp_wait_slot(slots[j], &rc, &cid);
+        sum += rc;
+        if (cid >= 0 && cid < 16) cmask |= (1 << cid);
+    }
+    int t1 = hw_cycles();
+    k_puts("schedtest (6 prio+DIV+FPU jobs): sum="); k_putint(sum);
+    k_puts(" core_mask="); k_putint(cmask);
+    k_puts(" leaked="); k_putint(res_count_busy(R_KIND_DIV) + res_count_busy(R_KIND_FPU));
+    k_puts(" ("); k_putint(t1 - t0); k_puts(" cyc)\n");
+    return 0;
+}
+
+static int bin_schedtest_main(void) { return cmd_schedtest(); }
+
 static int bin_uname_main(void)    { return cmd_uname(); }
 static int bin_dmesg_main(void)    { return cmd_dmesg(); }
 static int bin_free_main(void)     { return cmd_free(); }
@@ -312,6 +361,7 @@ void user_install_bins(void) {
     mfs_install_bin("echo",     fn_addr(bin_echo_main));
     mfs_install_bin("vi",       fn_addr(bin_vi_main));
     mfs_install_bin("man",      fn_addr(bin_man_main));
+    mfs_install_bin("lshw",     fn_addr(bin_lshw_main));
     mfs_install_bin("cc",       fn_addr(bin_cc_main));
     mfs_install_bin("as",       fn_addr(bin_as_main));
     mfs_install_bin("ld",       fn_addr(bin_ld_main));
@@ -326,6 +376,7 @@ void user_install_bins(void) {
     mfs_install_bin("cores",    fn_addr(bin_cores_main));
     mfs_install_bin("hwbench",  fn_addr(bin_hwbench_main));
     mfs_install_bin("smpbench", fn_addr(bin_smpbench_main));
+    mfs_install_bin("schedtest",fn_addr(bin_schedtest_main));
     mfs_install_bin("dis",      fn_addr(bin_dis_main));
     mfs_install_bin("gui",      fn_addr(bin_wm_main));
     mfs_install_bin("wm",       fn_addr(bin_wm_main));

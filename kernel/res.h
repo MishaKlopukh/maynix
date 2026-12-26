@@ -2,10 +2,21 @@
 #define MAYNIX_RES_H
 
 #include "../include/maynix/hw.h"
+#include "../include/maynix/hwinfo.h"
 #include "vmm.h"
 
 #define MXBI_MAGIC     0x4D584249 /* "MXBI" */
 #define RES_NUM_TILES  8
+#define RES_MAX_UNITS  8
+
+/* SHRAM Bank 0 Hardware Resource Pool Table (0x10A00..0x10AFF)
+ * Layout:
+ *   +0..+7   : DIV[0..7]  owner PID (0=free)
+ *   +8..+15  : FPU[0..7]  owner PID (0=free)
+ *   +16..+23 : XALU[0..7] owner PID (0=free)
+ *   +24      : DMA        owner PID (0=free)
+ */
+#define RES_POOL_BASE  (SHRAM_BASE + 0x0A00)
 
 extern int g_boot_stage;
 extern int g_boot_tiles;
@@ -19,11 +30,19 @@ extern int g_boot_as_secs;
 extern int g_boot_ld_lba;
 extern int g_boot_ld_secs;
 extern int g_tile_owner[RES_NUM_TILES];
+extern hwinfo_t g_hw;
 
 void res_lock(void);
 void res_unlock(void);
 void res_init(void);
 int  res_tile_claim(int tile_idx, int cid);
 void res_tile_release(int tile_idx);
+
+/* Atomic multi-resource provisioning for SMP tasks & userspace */
+int  res_acquire_unit(int kind, int pid);
+void res_release_unit(int kind, int unit_idx, int pid);
+int  res_acquire_mask(int mask, int pid, int *out_div, int *out_fpu, int *out_xalu);
+void res_release_pid(int pid);
+int  res_count_busy(int kind);
 
 #endif

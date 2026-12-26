@@ -1,4 +1,5 @@
 #include "sh.h"
+#include "wm.h"
 #include "coreutils.h"
 #include "wm.h"
 #include "../include/libc/string.h"
@@ -139,8 +140,17 @@ static int sh_exec_single(int argc) {
         ino = mfs_resolve(0, binpath);
     }
     if (ino > 0 && g_inodes[ino].type == FT_BIN) {
-        if (bg && g_inodes[ino].entry_fn == 0) {
-            int slot = smp_spawn_mexe(ino, g_inodes[ino].size, cmd);
+        if (bg) {
+            if (k_strcmp(cmd, "wm") == 0 || k_strcmp(cmd, "gui") == 0) {
+                /* Run WM event-driven on Core 0 alongside UART console (no wasted AP core!) */
+                return wm_start_bg();
+            }
+            int slot = -1;
+            if (g_inodes[ino].entry_fn == 0) {
+                slot = smp_spawn_mexe(ino, g_inodes[ino].size, cmd);
+            } else {
+                slot = smp_spawn_fn_ex(g_inodes[ino].entry_fn, 0, 0, 1, 0, cmd);
+            }
             if (slot >= 0) {
                 k_puts("[smp bg pid="); k_putint(peek(SMP_RQ_BASE + slot * 16 + 1)); k_puts("]\n");
                 return 0;

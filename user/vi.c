@@ -16,16 +16,16 @@
 #define VI_MAX_LINES 24
 #define VI_LINE_CAP  48
 
-static char g_vi_lines[VI_MAX_LINES * VI_LINE_CAP];
-static int  g_vi_nlines;
-static int  g_vi_row;
-static int  g_vi_col;
-static int  g_vi_mode; /* 0=NORMAL, 1=INSERT, 2=COMMAND */
-static char g_vi_path[48];
-static char g_vi_cmd[48];
-static int  g_vi_cmd_len;
-static char g_vi_msg[48];
-static char g_vi_raw[512];
+static char *g_vi_lines;
+static int   g_vi_nlines;
+static int   g_vi_row;
+static int   g_vi_col;
+static int   g_vi_mode; /* 0=NORMAL, 1=INSERT, 2=COMMAND */
+static char  g_vi_path[48];
+static char  g_vi_cmd[48];
+static int   g_vi_cmd_len;
+static char  g_vi_msg[48];
+static char *g_vi_raw;
 
 static char *vi_line(int r) {
     return &g_vi_lines[r * VI_LINE_CAP];
@@ -124,6 +124,12 @@ static void vi_delete_line(void) {
 }
 
 int bin_vi_main(void) {
+    int vi_bank = u_bank_alloc();
+    if (vi_bank < 0) return 1;
+    int vi_base = u_bank_map(1, vi_bank);
+    g_vi_lines = (char *)vi_base;
+    g_vi_raw   = (char *)(vi_base + VI_MAX_LINES * VI_LINE_CAP);
+
     int argc = u_argc();
     vi_load((argc > 1) ? u_argv(1) : "/tmp/untitled.txt");
     g_vi_mode = 0;
@@ -182,5 +188,6 @@ int bin_vi_main(void) {
         }
     }
     u_printf("vi: %s (%d lines) %s\n", g_vi_path, g_vi_nlines, g_vi_msg);
+    u_bank_free(vi_bank);
     return 0;
 }

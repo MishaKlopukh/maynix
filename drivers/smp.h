@@ -43,8 +43,12 @@ int  smp_core_jobs(int cid);
 
 int  smp_cur_arg0(void);
 int  smp_cur_arg1(void);
+int  smp_cur_div(void);
+int  smp_cur_fpu(void);
+int  smp_cur_xalu(void);
 
 int  smp_spawn_fn(int fn_entry, int arg0, int arg1, const char *name);
+int  smp_spawn_fn_ex(int fn_entry, int arg0, int arg1, int prio, int res_mask, const char *name);
 int  smp_spawn_mexe(int mfs_slot, int mfs_size, const char *name);
 int  smp_wait_slot(int slot, int *out_rc, int *out_cid);
 void smp_wait_all(void);

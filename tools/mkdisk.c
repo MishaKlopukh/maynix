@@ -20,13 +20,15 @@
 #define MFS3_MAGIC     0x4D465333ULL
 #define STAGE2_ORG     0xF000
 #define MFS_LBA_START  256
-#define MFS_NUM_BLKS   3072
+#define MFS_NUM_BLKS   7168
 #define MFS_MAX_INODES 256
+#define MFS_BMP_SECS   2
+#define MFS_INO_LBA    3
 #define MFS_INO_SECS   16
-#define MFS_DATA_START 18
+#define MFS_DATA_START 19
 #define MFS_DIRECT     5
-#define TC_LBA_START   3328
-#define TOTAL_SECTORS  4096
+#define TC_LBA_START   7424
+#define TOTAL_SECTORS  8192
 
 #define FT_FREE 0
 #define FT_FILE 1
@@ -49,7 +51,7 @@ typedef struct {
 } host_ino_t;
 
 static host_ino_t g_ino[MFS_MAX_INODES];
-static uint16_t   g_bmp[192];
+static uint32_t   g_bmp[512];
 static uint64_t  *g_mfs_disk;
 static int        g_used_blks;
 
@@ -99,7 +101,7 @@ static void h_mfs_init(uint64_t *disk) {
         g_ino[i].indirect2 = -1;
     }
     for (int b = 0; b < MFS_DATA_START; b++) {
-        g_bmp[b >> 4] |= (uint16_t)(1u << (b & 15));
+        g_bmp[b >> 5] |= (1u << (b & 31));
     }
     g_used_blks = MFS_DATA_START;
     g_ino[0].used = 1;
@@ -110,8 +112,8 @@ static void h_mfs_init(uint64_t *disk) {
 
 static int h_blk_alloc(void) {
     for (int b = MFS_DATA_START; b < MFS_NUM_BLKS; b++) {
-        if (!((g_bmp[b >> 4] >> (b & 15)) & 1u)) {
-            g_bmp[b >> 4] |= (uint16_t)(1u << (b & 15));
+        if (!((g_bmp[b >> 5] >> (b & 31)) & 1u)) {
+            g_bmp[b >> 5] |= (1u << (b & 31));
             g_used_blks++;
             memset(&g_mfs_disk[b * SECTOR_WORDS], 0, SECTOR_WORDS * sizeof(uint64_t));
             return b;
@@ -253,18 +255,21 @@ static int h_mfs_finalize(int is64) {
     sb[0] = MFS3_MAGIC;
     sb[1] = MFS_NUM_BLKS;
     sb[2] = 1;
-    sb[3] = 2;
+    sb[3] = MFS_INO_LBA;
     sb[4] = MFS_DATA_START;
     sb[5] = MFS_MAX_INODES;
+    sb[6] = MFS_BMP_SECS;
 
-    /* Sector +1: Bitmap */
-    uint64_t *bm = &g_mfs_disk[1 * SECTOR_WORDS];
-    for (int i = 0; i < 192; i++) bm[i] = g_bmp[i];
+    /* Sectors +1..+2: 2-Sector Bitmap (512 words * 32 bits = 16,384 blocks) */
+    for (int bsec = 0; bsec < MFS_BMP_SECS; bsec++) {
+        uint64_t *bm = &g_mfs_disk[(1 + bsec) * SECTOR_WORDS];
+        for (int i = 0; i < SECTOR_WORDS; i++) bm[i] = g_bmp[bsec * SECTOR_WORDS + i];
+    }
 
-    /* Sectors +2..+17: 256-Inode Table */
+    /* Sectors +3..+18: 256-Inode Table */
     int n_used = 0;
     for (int sec = 0; sec < MFS_INO_SECS; sec++) {
-        uint64_t *ib = &g_mfs_disk[(2 + sec) * SECTOR_WORDS];
+        uint64_t *ib = &g_mfs_disk[(MFS_INO_LBA + sec) * SECTOR_WORDS];
         for (int i = 0; i < 16; i++) {
             int ino = sec * 16 + i;
             int off = i * 16;

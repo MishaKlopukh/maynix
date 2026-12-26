@@ -8,7 +8,7 @@
 #include "../drivers/fb.h"
 #include "../toolchain/cc_api.h"
 
-int g_exec_buf[1024];
+int g_exec_buf[768];
 static int g_gfx_x;
 static int g_gfx_y;
 static int g_gfx_bg;
@@ -204,6 +204,31 @@ int ksys_dispatch(int num, int a0, int a1, int a2) {
         if (a0 == 13) { return drv_ps2_wait(); }
         return -1;
     }
+    if (num == SYS_SYSINFO) {
+        hwinfo_t *dst = (hwinfo_t *)a0;
+        if (!dst) return -1;
+        k_memcpy(dst, &g_hw, sizeof(hwinfo_t));
+        dst->mfs_total_blks = g_mfs_total_blks;
+        dst->mfs_used_blks  = g_mfs_used_blks;
+        dst->busy_divs      = res_count_busy(R_KIND_DIV);
+        dst->busy_fpus      = res_count_busy(R_KIND_FPU);
+        dst->busy_xalus     = res_count_busy(R_KIND_XALU);
+        return 0;
+    }
+    if (num == SYS_LSEEK) {
+        int fd = a0, off = a1, whence = a2;
+        if (fd < 3 || fd >= MAX_FDS || !g_fd_used[fd]) return -1;
+        int ino = g_fd_ino[fd];
+        int npos = g_fd_pos[fd];
+        if (whence == SEEK_SET) npos = off;
+        else if (whence == SEEK_CUR) npos += off;
+        else if (whence == SEEK_END) npos = g_inodes[ino].size + off;
+        if (npos < 0) npos = 0;
+        g_fd_pos[fd] = npos;
+        return npos;
+    }
+    if (num == SYS_RES_REQ) { return res_acquire_unit(a0, g_cur_pid + 1); }
+    if (num == SYS_RES_REL) { res_release_unit(a0, a1, g_cur_pid + 1); return 0; }
     return -1;
 }
 
