@@ -50,28 +50,29 @@ void drv_core_boot_program(int cid, int *code, int n_words, int entry_addr,
 }
 
 void smp_mark_core_state(int cid, int st) {
-    if (cid < 0 || cid >= 8) return;
+    if (cid < 0 || cid >= SMP_MAX_CORES) return;
     poke(SMP_CORE_TABLE + cid * 8 + 0, st);
 }
 
 int smp_core_state(int cid) {
-    if (cid < 0 || cid >= 8) return SMP_CORE_OFFLINE;
+    if (cid < 0 || cid >= SMP_MAX_CORES) return SMP_CORE_OFFLINE;
     return peek(SMP_CORE_TABLE + cid * 8 + 0);
 }
 
 int smp_core_jobs(int cid) {
-    if (cid < 0 || cid >= 8) return 0;
+    if (cid < 0 || cid >= SMP_MAX_CORES) return 0;
     return peek(SMP_CORE_TABLE + cid * 8 + 1);
 }
 
 /* Boot all secondary cores (1..N-1) with the running MAYNIX kernel image */
 void drv_smp_boot_all(void) {
     int nc = hw_core_count();
+    if (nc > SMP_MAX_CORES) nc = SMP_MAX_CORES;
     int i;
     vmm_map_win(SHRAM_WIN, TILE_SHRAM, 0);
     poke(SMP_SHUTDOWN, 0);
     poke(SMP_NEXT_PID, 10);
-    for (i = 0; i < 8; i++) {
+    for (i = 0; i < SMP_MAX_CORES; i++) {
         poke(SMP_CORE_TABLE + i * 8 + 0, SMP_CORE_OFFLINE);
         poke(SMP_CORE_TABLE + i * 8 + 1, 0);
         poke(SMP_CORE_TABLE + i * 8 + 2, 0);

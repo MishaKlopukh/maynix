@@ -4,9 +4,10 @@
 #include "../include/maynix/hw.h"
 
 /* Shared SHRAM SMP Core Table & Process Run Queue (Bank 0) */
-#define SMP_CORE_TABLE   (SHRAM_BASE + 0x0020) /* 8 cores * 8 words */
-#define SMP_SHUTDOWN     (SHRAM_BASE + 0x0060)
-#define SMP_NEXT_PID     (SHRAM_BASE + 0x0061)
+#define SMP_MAX_CORES    16
+#define SMP_CORE_TABLE   (SHRAM_BASE + 0x0020) /* 16 cores * 8 words = 0x80 */
+#define SMP_SHUTDOWN     (SHRAM_BASE + 0x00E0)
+#define SMP_NEXT_PID     (SHRAM_BASE + 0x00E1)
 #define SMP_RQ_BASE      (SHRAM_BASE + 0x0100) /* 16 slots * 16 words */
 #define SMP_RQ_SLOTS     16
 
