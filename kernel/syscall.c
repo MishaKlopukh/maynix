@@ -494,13 +494,33 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
         if (out_rc) *out_rc = rc;
         return 0;
     }
-    int hdr[MEXE_HDR_WORDS];
+    int hdr[MEXE_RES_HDR_WORDS];
+    mexe_resource_req_t req[MEXE_RES_MAX_REQS];
+    int payload_off = MEXE_HDR_WORDS;
+    int nreq = 0, res_flags = 0;
     if (g_inodes[ino].size < MEXE_HDR_WORDS || mfs_read_at(ino, 0, hdr, MEXE_HDR_WORDS) != MEXE_HDR_WORDS ||
-        (hdr[0] != MEXE_MAGIC && hdr[0] != MEXE_MAGIC_SH)) {
+        (hdr[0] != MEXE_MAGIC && hdr[0] != MEXE_MAGIC_SH && hdr[0] != MEXE_MAGIC_RES)) {
         k_puts("exec: bad MEXE magic\n");
         g_cur_argc = prev_argc;
         g_cur_argv = prev_argv;
         return -1;
+    }
+    if (hdr[0] == MEXE_MAGIC_RES) {
+        if (g_inodes[ino].size < MEXE_RES_HDR_WORDS ||
+            mfs_read_at(ino, MEXE_HDR_WORDS, hdr + MEXE_HDR_WORDS,
+                        MEXE_RES_HDR_WORDS - MEXE_HDR_WORDS) != MEXE_RES_HDR_WORDS - MEXE_HDR_WORDS) {
+            k_puts("exec: truncated resource header\n");
+            g_cur_argc = prev_argc; g_cur_argv = prev_argv; return -1;
+        }
+        payload_off = hdr[4]; nreq = hdr[5]; res_flags = hdr[7];
+        if (nreq < 0 || nreq > MEXE_RES_MAX_REQS || hdr[6] != MEXE_RES_REQ_WORDS ||
+            payload_off < MEXE_RES_HDR_WORDS + nreq * MEXE_RES_REQ_WORDS ||
+            payload_off > g_inodes[ino].size ||
+            (nreq && mfs_read_at(ino, MEXE_RES_HDR_WORDS, (int *)req,
+                                 nreq * MEXE_RES_REQ_WORDS) != nreq * MEXE_RES_REQ_WORDS)) {
+            k_puts("exec: bad resource manifest\n");
+            g_cur_argc = prev_argc; g_cur_argv = prev_argv; return -1;
+        }
     }
     int want_arch = hw_is_64bit() ? 64 : 32;
     if (hdr[1] != want_arch) {
@@ -512,7 +532,7 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
     int entry_off = hdr[2];
     int nwords    = hdr[3];
     int entry_addr = 0;
-    if (hdr[0] == MEXE_MAGIC_SH) {
+    if (hdr[0] == MEXE_MAGIC_SH || (hdr[0] == MEXE_MAGIC_RES && (res_flags & MEXE_RES_F_SHRAM))) {
         if (nwords <= 0 || nwords > MEXE_SHRAM_MAX) {
             k_puts("exec: bad MEX2 size\n");
             g_cur_argc = prev_argc;
@@ -537,6 +557,16 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
             g_cur_argv = prev_argv;
             return -1;
         }
+        int saved_tile[3], saved_off[3], w;
+        int res_owner = 1000 + hw_core_id() * 16 + g_mex2_depth;
+        for (w = USER_WIN_A; w <= GFX_WIN; w++) {
+            saved_tile[w - USER_WIN_A] = g_win_tile[w];
+            saved_off[w - USER_WIN_A] = g_win_off[w];
+        }
+        if (nreq && res_bind_manifest(res_owner, req, nreq, USER_WIN_B, GFX_WIN) != 0) {
+            k_puts("exec: required hardware unavailable\n");
+            g_cur_argc = prev_argc; g_cur_argv = prev_argv; return -1;
+        }
         g_mex2_depth++;
         g_mex2_pid[slot] = g_next_mex2_pid++;
         mfs_ino_get_name(ino, &g_mex2_name[slot * 16]);
@@ -544,12 +574,17 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
         int off = 0;
         while (off < nwords) {
             int chunk = (nwords - off < 64) ? (nwords - off) : 64;
-            if (mfs_read_at(ino, MEXE_HDR_WORDS + off, g_mexe_io_tmp, chunk) != chunk) {
+            if (mfs_read_at(ino, payload_off + off, g_mexe_io_tmp, chunk) != chunk) {
                 k_puts("exec: read error\n");
                 g_mex2_pid[slot] = 0;
                 g_mex2_name[slot * 16] = 0;
                 g_mex2_depth--;
                 vmm_map_win(USER_WIN_A, prev_tile, prev_off);
+                if (nreq) {
+                    res_release_pid(res_owner);
+                    for (w = USER_WIN_B; w <= GFX_WIN; w++)
+                        vmm_map_win(w, saved_tile[w - USER_WIN_A], saved_off[w - USER_WIN_A]);
+                }
                 g_cur_argc = prev_argc;
                 g_cur_argv = prev_argv;
                 return -1;
@@ -563,6 +598,11 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
         g_mex2_name[slot * 16] = 0;
         g_mex2_depth--;
         vmm_map_win(USER_WIN_A, prev_tile, prev_off);
+        if (nreq) {
+            res_release_pid(res_owner);
+            for (w = USER_WIN_B; w <= GFX_WIN; w++)
+                vmm_map_win(w, saved_tile[w - USER_WIN_A], saved_off[w - USER_WIN_A]);
+        }
         g_cur_argc = prev_argc;
         g_cur_argv = prev_argv;
         if (out_rc) *out_rc = rc;
@@ -574,19 +614,40 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
             g_cur_argv = prev_argv;
             return -1;
         }
-        if (mfs_read_at(ino, MEXE_HDR_WORDS, g_exec_buf, nwords) != nwords) {
+        int saved_tile[3], saved_off[3], w;
+        int res_owner = 1000 + hw_core_id() * 16 + g_mex2_depth;
+        for (w = USER_WIN_A; w <= GFX_WIN; w++) {
+            saved_tile[w - USER_WIN_A] = g_win_tile[w];
+            saved_off[w - USER_WIN_A] = g_win_off[w];
+        }
+        if (nreq && res_bind_manifest(res_owner, req, nreq, USER_WIN_A, GFX_WIN) != 0) {
+            k_puts("exec: required hardware unavailable\n");
+            g_cur_argc = prev_argc; g_cur_argv = prev_argv; return -1;
+        }
+        if (mfs_read_at(ino, payload_off, g_exec_buf, nwords) != nwords) {
             k_puts("exec: read error\n");
+            if (nreq) {
+                res_release_pid(res_owner);
+                for (w = USER_WIN_A; w <= GFX_WIN; w++)
+                    vmm_map_win(w, saved_tile[w - USER_WIN_A], saved_off[w - USER_WIN_A]);
+            }
             g_cur_argc = prev_argc;
             g_cur_argv = prev_argv;
             return -1;
         }
         entry_addr = (int)(g_exec_buf + entry_off);
+        rc = call_addr(entry_addr);
+        if (nreq) {
+            res_release_pid(res_owner);
+            for (w = USER_WIN_A; w <= GFX_WIN; w++)
+                vmm_map_win(w, saved_tile[w - USER_WIN_A], saved_off[w - USER_WIN_A]);
+        }
+        g_cur_argc = prev_argc;
+        g_cur_argv = prev_argv;
+        if (out_rc) *out_rc = rc;
+        return 0;
     }
-    rc = call_addr(entry_addr);
-    g_cur_argc = prev_argc;
-    g_cur_argv = prev_argv;
-    if (out_rc) *out_rc = rc;
-    return 0;
+    return -1;
 }
 
 static int mexe_slot_words(void) {

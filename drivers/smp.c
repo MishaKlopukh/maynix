@@ -2,7 +2,7 @@
  * MAYNIX True Symmetric Multiprocessing (SMP) Kernel Driver (drivers/smp.c)
  *
  *   Single-image SMP: Core 0 (BSP) boots Cores 1..N-1 with the EXACT SAME
- *   MAYNIX kernel image from Core 0's LRAM via Tile 0x380+k (CoreCtrl).
+ *   MAYNIX kernel image from Core 0's LRAM via shared System Control.
  *   Every AP core enters `smp_ap_main()`, claims READY tasks/MEXE binaries
  *   from the spinlock-protected SHRAM run queue, and executes them natively
  *   in true hardware parallelism alongside Core 0!
@@ -30,29 +30,29 @@ int smp_cur_fpu(void)  { return g_ap_fpu; }
 int smp_cur_xalu(void) { return g_ap_xalu; }
 
 int drv_core_is_halted(int cid) {
-    vmm_map_win(SCRATCH_WIN, TILE_CORE_CTRL0 + cid, 0);
-    return peek(SCRATCH_BASE + CCTRL_HALTED);
+    vmm_map_win(SCRATCH_WIN, TILE_SYSCTRL, 0);
+    return peek(sys_core_reg(cid, CCTRL_HALTED));
 }
 
 void drv_core_send_ipi(int cid, int mask) {
-    vmm_map_win(SCRATCH_WIN, TILE_CORE_CTRL0 + cid, 0);
-    poke(SCRATCH_BASE + CCTRL_IPI, mask);
+    vmm_map_win(SCRATCH_WIN, TILE_SYSCTRL, 0);
+    poke(sys_core_reg(cid, CCTRL_IPI), mask);
 }
 
 void drv_core_boot_program(int cid, int *code, int n_words, int entry_addr,
                            int irq_vec, int irq_en) {
     int i;
-    vmm_map_win(SCRATCH_WIN, TILE_CORE_CTRL0 + cid, 0);
-    poke(SCRATCH_BASE + CCTRL_RST, 1);
-    poke(SCRATCH_BASE + CCTRL_LOAD_ADDR, 0);
-    poke(SCRATCH_BASE + CCTRL_LOAD_DATA, entry_addr);
-    poke(SCRATCH_BASE + CCTRL_LOAD_ADDR, entry_addr);
-    for (i = 0; i < n_words; i++) poke(SCRATCH_BASE + CCTRL_LOAD_DATA, code[i]);
+    vmm_map_win(SCRATCH_WIN, TILE_SYSCTRL, 0);
+    poke(sys_core_reg(cid, CCTRL_RST), 1);
+    poke(sys_core_reg(cid, CCTRL_LOAD_ADDR), 0);
+    poke(sys_core_reg(cid, CCTRL_LOAD_DATA), entry_addr);
+    poke(sys_core_reg(cid, CCTRL_LOAD_ADDR), entry_addr);
+    for (i = 0; i < n_words; i++) poke(sys_core_reg(cid, CCTRL_LOAD_DATA), code[i]);
     if (irq_vec != 0) {
-        poke(SCRATCH_BASE + CCTRL_INT_VEC, irq_vec);
-        poke(SCRATCH_BASE + CCTRL_INT_EN, irq_en);
+        poke(sys_core_reg(cid, CCTRL_INT_VEC), irq_vec);
+        poke(sys_core_reg(cid, CCTRL_INT_EN), irq_en);
     }
-    poke(SCRATCH_BASE + CCTRL_RST, 0);
+    poke(sys_core_reg(cid, CCTRL_RST), 0);
 }
 
 void smp_mark_core_state(int cid, int st) {
@@ -91,20 +91,20 @@ void drv_smp_boot_all(void) {
     if (nc <= 1 || g_boot_kern_words <= 0) return;
 
     int klen = g_boot_kern_words;
-    if (klen > 0xEF00) klen = 0xEF00;
+    if (klen > 0xF800) klen = 0xF800;
 
     int cid;
     for (cid = 1; cid < nc; cid++) {
-        vmm_map_win(SCRATCH_WIN, TILE_CORE_CTRL0 + cid, 0);
-        poke(SCRATCH_BASE + CCTRL_RST, 1);
-        poke(SCRATCH_BASE + CCTRL_LOAD_ADDR, 0);
-        poke(SCRATCH_BASE + CCTRL_LOAD_DATA, 0x40); /* _start entry */
-        poke(SCRATCH_BASE + CCTRL_LOAD_ADDR, 0x40);
+        vmm_map_win(SCRATCH_WIN, TILE_SYSCTRL, 0);
+        poke(sys_core_reg(cid, CCTRL_RST), 1);
+        poke(sys_core_reg(cid, CCTRL_LOAD_ADDR), 0);
+        poke(sys_core_reg(cid, CCTRL_LOAD_DATA), 0x40); /* _start entry */
+        poke(sys_core_reg(cid, CCTRL_LOAD_ADDR), 0x40);
         int addr;
         for (addr = 0x40; addr < klen; addr++) {
-            poke(SCRATCH_BASE + CCTRL_LOAD_DATA, peek(addr));
+            poke(sys_core_reg(cid, CCTRL_LOAD_DATA), peek(addr));
         }
-        poke(SCRATCH_BASE + CCTRL_RST, 0);
+        poke(sys_core_reg(cid, CCTRL_RST), 0);
     }
 
     /* Wait briefly for APs to come online */

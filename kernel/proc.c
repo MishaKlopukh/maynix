@@ -471,8 +471,8 @@ void proc_irq_unmask(void) {
 }
 
 int core_is_halted(int cid) {
-    mux_map(SCRATCH_WIN, TILE_CORE_CTRL0 + cid, 0);
-    return peek(SCRATCH_BASE + CCTRL_HALTED);
+    mux_map(SCRATCH_WIN, TILE_SYSCTRL, 0);
+    return peek(sys_core_reg(cid, CCTRL_HALTED));
 }
 
 void smp_shutdown_workers(void) {

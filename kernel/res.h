@@ -3,11 +3,13 @@
 
 #include "../include/maynix/hw.h"
 #include "../include/maynix/hwinfo.h"
+#include "../include/maynix/exec.h"
 #include "vmm.h"
 
 #define MXBI_MAGIC     0x4D584249 /* "MXBI" */
 #define RES_NUM_TILES  8
 #define RES_MAX_UNITS  8
+#define RES_MAX_DESCRIPTORS 64
 
 /* SHRAM Bank 0 Hardware Resource Pool Table (0x10A00..0x10AFF)
  * Layout:
@@ -31,6 +33,8 @@ extern int g_boot_ld_lba;
 extern int g_boot_ld_secs;
 extern int g_tile_owner[RES_NUM_TILES];
 extern hwinfo_t g_hw;
+extern hw_resource_t g_hw_resources[RES_MAX_DESCRIPTORS];
+extern int g_hw_resource_count;
 
 void res_lock(void);
 void res_unlock(void);
@@ -44,5 +48,8 @@ void res_release_unit(int kind, int unit_idx, int pid);
 int  res_acquire_mask(int mask, int pid, int *out_div, int *out_fpu, int *out_xalu);
 void res_release_pid(int pid);
 int  res_count_busy(int kind);
+int  res_find_class(int class_id, int instance);
+int  res_bind_manifest(int owner, mexe_resource_req_t *req, int nreq,
+                       int first_window, int last_window);
 
 #endif

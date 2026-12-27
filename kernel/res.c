@@ -13,6 +13,8 @@ int g_boot_ld_lba;
 int g_boot_ld_secs;
 int g_tile_owner[RES_NUM_TILES];
 hwinfo_t g_hw;
+hw_resource_t g_hw_resources[RES_MAX_DESCRIPTORS];
+int g_hw_resource_count;
 
 void res_lock(void) {
     while (peek(SHRAM_LOCK) != 0) {}
@@ -39,37 +41,100 @@ static void res_probe_hw(void) {
     g_hw.fb_w        = 640;
     g_hw.fb_h        = 480;
 
-    /* Probe SoC Discovery Registers on CoreCtrl 0 (Tile 0x380, offsets 8..13) */
-    vmm_map_win(SCRATCH_WIN, TILE_CORE_CTRL0, 0);
-    if (peek(SCRATCH_BASE + 8) == MSOC_MAGIC) {
-        int r9  = peek(SCRATCH_BASE + 9);
-        int r10 = peek(SCRATCH_BASE + 10);
-        int r11 = peek(SCRATCH_BASE + 11);
-        int r12 = peek(SCRATCH_BASE + 12);
-        int r13 = peek(SCRATCH_BASE + 13);
-        g_hw.n_cores     = r9 & 255;
-        g_hw.n_mailboxes = (r9 >> 8) & 255;
-        g_hw.n_uarts     = (r9 >> 16) & 255;
-        g_hw.n_blks      = (r9 >> 24) & 255;
-        g_hw.n_divs      = r10 & 255;
-        g_hw.n_fpus      = (r10 >> 8) & 255;
-        g_hw.n_xalus     = (r10 >> 16) & 255;
-        int flg          = (r10 >> 24) & 255;
-        g_hw.has_dma     = (flg & 1) ? 1 : 0;
-        g_hw.has_fb      = (flg & 2) ? 1 : 0;
-        g_hw.has_ps2     = (flg & 4) ? 1 : 0;
-        if (r11 > 0) g_hw.shram_words = r11;
-        if (r12 > 0) g_hw.lram_words  = r12;
-        if ((r13 & 0xFFFF) > 0) g_hw.fb_w = r13 & 0xFFFF;
-        if (((r13 >> 16) & 0xFFFF) > 0) g_hw.fb_h = (r13 >> 16) & 0xFFFF;
+    /* Enumerate the shared System Control descriptor table. */
+    vmm_map_win(SCRATCH_WIN, TILE_SYSCTRL, 0);
+    g_hw_resource_count = 0;
+    if (peek(SCRATCH_BASE + SYS_MAGIC) == MSYS_MAGIC) {
+        int n = peek(SCRATCH_BASE + SYS_RESOURCE_COUNT);
+        if (n > RES_MAX_DESCRIPTORS) n = RES_MAX_DESCRIPTORS;
+        g_hw.n_cores = peek(SCRATCH_BASE + SYS_CORE_COUNT);
+        g_hw.n_mailboxes = g_hw.n_uarts = g_hw.n_blks = 0;
+        g_hw.n_divs = g_hw.n_fpus = g_hw.n_xalus = 0;
+        g_hw.has_dma = g_hw.has_fb = g_hw.has_ps2 = 0;
+        int i;
+        for (i = 0; i < n; i++) {
+            int b = SCRATCH_BASE + SYS_RESOURCE_BASE + i * SYS_RESOURCE_STRIDE;
+            hw_resource_t *d = &g_hw_resources[g_hw_resource_count++];
+            d->class_id = peek(b + 0); d->instance = peek(b + 1);
+            d->tile = peek(b + 2); d->caps = peek(b + 3);
+            d->capacity = peek(b + 4); d->policy = peek(b + 5);
+            if (d->class_id == MAYN_RES_CORE && d->instance == 0) g_hw.lram_words = d->capacity;
+            else if (d->class_id == MAYN_RES_MEMORY) g_hw.shram_words = d->capacity;
+            else if (d->class_id == MAYN_RES_MBOX) g_hw.n_mailboxes++;
+            else if (d->class_id == MAYN_RES_UART) g_hw.n_uarts++;
+            else if (d->class_id == MAYN_RES_STORAGE) g_hw.n_blks++;
+            else if (d->class_id == MAYN_RES_DMA) g_hw.has_dma = 1;
+            else if (d->class_id == MAYN_RES_DIV) g_hw.n_divs++;
+            else if (d->class_id == MAYN_RES_FPU) g_hw.n_fpus++;
+            else if (d->class_id == MAYN_RES_DISPLAY) { g_hw.has_fb = 1; g_hw.fb_w = d->capacity & 0xFFFF; g_hw.fb_h = (d->capacity >> 16) & 0xFFFF; }
+            else if (d->class_id == MAYN_RES_INPUT) g_hw.has_ps2 = 1;
+            else if (d->class_id == MAYN_RES_XALU) g_hw.n_xalus++;
+        }
     }
+}
+
+int res_find_class(int class_id, int instance) {
+    int i;
+    for (i = 0; i < g_hw_resource_count; i++)
+        if (g_hw_resources[i].class_id == class_id && g_hw_resources[i].instance == instance) return i;
+    return -1;
+}
+
+/* Bind a manifest atomically.  Descriptor ownership lives in SHRAM so all
+ * cores see the same exclusive-resource leases.  Muxer mappings themselves
+ * remain per-core and are restored by the executable loader. */
+int res_bind_manifest(int owner, mexe_resource_req_t *req, int nreq,
+                      int first_window, int last_window) {
+    int map_desc[8], map_win[8], nmap = 0;
+    int r, i, next_auto = first_window, failed = 0;
+    if (owner <= 0 || nreq < 0 || nreq > MEXE_RES_MAX_REQS) return -1;
+    res_lock();
+    for (r = 0; r < nreq; r++) {
+        int got = 0;
+        int want = req[r].preferred;
+        int win = req[r].first_window;
+        if (want < req[r].minimum) want = req[r].minimum;
+        if (want > req[r].maximum) want = req[r].maximum;
+        if (win == MEXE_RES_AUTO_WIN) win = next_auto;
+        if (win < first_window || win > last_window) { failed = 1; break; }
+        for (i = 0; i < g_hw_resource_count && got < want; i++) {
+            hw_resource_t *d = &g_hw_resources[i];
+            int policy, cur_owner;
+            if (d->class_id != req[r].class_id) continue;
+            if ((d->caps & req[r].capabilities) != req[r].capabilities) continue;
+            if (win + got > last_window || nmap >= 8) break;
+            policy = d->policy;
+            cur_owner = peek(RES_POOL_BASE + 32 + i);
+            if ((policy & MAYN_RES_EXCLUSIVE) && cur_owner != 0) continue;
+            if (policy & MAYN_RES_EXCLUSIVE) {
+                poke(RES_POOL_BASE + 32 + i, owner);
+            }
+            map_desc[nmap] = i;
+            map_win[nmap] = win + got;
+            nmap++;
+            got++;
+        }
+        if (got < req[r].minimum) { failed = 1; break; }
+        if (win + got > next_auto) next_auto = win + got;
+    }
+    if (failed) {
+        for (i = 0; i < g_hw_resource_count; i++)
+            if (peek(RES_POOL_BASE + 32 + i) == owner)
+                poke(RES_POOL_BASE + 32 + i, 0);
+        res_unlock();
+        return -1;
+    }
+    res_unlock();
+    for (i = 0; i < nmap; i++)
+        vmm_map_win(map_win[i], g_hw_resources[map_desc[i]].tile, 0);
+    return 0;
 }
 
 void res_init(void) {
     int i;
     for (i = 0; i < RES_NUM_TILES; i++) g_tile_owner[i] = -1;
     vmm_map_win(SHRAM_WIN, TILE_SHRAM, 0);
-    for (i = 0; i < 32; i++) poke(RES_POOL_BASE + i, 0);
+    for (i = 0; i < 32 + RES_MAX_DESCRIPTORS; i++) poke(RES_POOL_BASE + i, 0);
 
     if (peek(SHRAM_BASE + 0) == MXBI_MAGIC) {
         g_boot_tiles      = peek(SHRAM_BASE + 3);
@@ -205,7 +270,7 @@ void res_release_pid(int pid) {
     if (pid <= 0) return;
     res_lock();
     int i;
-    for (i = 0; i < 25; i++) {
+    for (i = 0; i < 32 + RES_MAX_DESCRIPTORS; i++) {
         if (peek(RES_POOL_BASE + i) == pid) poke(RES_POOL_BASE + i, 0);
     }
     res_unlock();

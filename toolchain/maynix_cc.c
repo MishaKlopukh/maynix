@@ -84,13 +84,13 @@ static void sb_putc(sbuf_t *sb, char c) { sb_append(sb, &c, 1); }
 /* Preprocessor (#include, #define, #ifdef/#ifndef/#else/#endif)              */
 /* -------------------------------------------------------------------------- */
 #ifdef __MAYN__
-#define MAX_MACROS   16
+#define MAX_MACROS   128
 #define CC_NAME_LEN  24
 #define CC_BODY_LEN  64
 #define MAX_ARGS     8
 #define MAX_LINITS   16
 #else
-#define MAX_MACROS   256
+#define MAX_MACROS   512
 #define CC_NAME_LEN  64
 #define CC_BODY_LEN  256
 #define MAX_ARGS     16

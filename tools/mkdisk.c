@@ -18,7 +18,7 @@
 #define SECTOR_WORDS   256
 #define MXBT_MAGIC     0x4D584254ULL
 #define MFS3_MAGIC     0x4D465333ULL
-#define STAGE2_ORG     0xF000
+#define STAGE2_ORG     0xF800
 #define MFS_LBA_START  256
 #define MFS_NUM_BLKS   7168
 #define MFS_MAX_INODES 256

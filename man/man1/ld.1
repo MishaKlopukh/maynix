@@ -4,7 +4,7 @@ NAME
     ld - MAYNIX multi-object relocatable linker
 
 SYNOPSIS
-    ld <obj1.mo> [obj2.mo ...] -o <out>
+    ld <obj1.mo> [obj2.mo ...] [--require spec] -o <out>
 
 DESCRIPTION
     ld links one or more MOBJ v2 (.mo) relocatable object files into a
@@ -13,10 +13,19 @@ DESCRIPTION
     `maynix_ld` binary (/src/tools/maynix_ld.c) resolves cross-module symbols and patches ABS_WORD, DWI_DST, SWI64_SRC,
     and SWI64_DST relocations.
 
+    Host/cross-linker option:
+    --require class,min,preferred,max,window,flags,caps
+        Adds a typed hardware-resource requirement and emits an MXR2 header.
+        Up to four requirements may be supplied. Window 255 requests automatic
+        placement. Class and capability values are defined in hwinfo.h. This
+        option is not yet forwarded by the resident /bin/ld wrapper.
+
 EXAMPLE
     cc -c /src/hello.c -o /tmp/hello.mo
     ld /tmp/hello.mo -o /bin/hello
     hello
+
+    ld /tmp/worker.mo --require 11,1,2,2,255,0,1 -o /bin/worker
 
 SEE ALSO
     cc(1), as(1), dis(1), mexe(5)

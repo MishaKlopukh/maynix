@@ -1,6 +1,6 @@
 /* ============================================================================
  * MAYNIX Stage-2 Bootloader (boot/stage2.c)
- *   Linked at high LRAM (0xC000, stack 0xFC00) so it can load the full
+ *   Linked at high LRAM (0xF800, stack 0xFFE0) so it can load the full
  *   MAYNIX Kernel into low LRAM (0x0040..0xBFFF) without self-overwrite!
  *
  *   Responsibilities:
@@ -68,7 +68,7 @@ static int s2_probe_tiles(void) {
     poke(SCRATCH_BASE + 0, f10);
     if (peek(SCRATCH_BASE + 9) == 10) mask |= 16;
 
-    /* Bit 5: FB (0x800), Bit 6: PS2 (0x900), Bit 7: CoreCtrl (0x380) */
+    /* Bit 5: FB (0x800), Bit 6: PS2 (0x900), Bit 7: System Control (0x380) */
     mask |= 32 | 64 | 128;
     return mask;
 }
@@ -108,7 +108,7 @@ int main(void) {
         int w;
         for (w = 0; w < 256; w++) {
             int val = peek(BLK_BUF + w);
-            if (dst >= 0x40 && dst < 0xEF00) {
+            if (dst >= 0x40 && dst < 0xF800) {
                 poke(dst, val);
             }
             dst++;

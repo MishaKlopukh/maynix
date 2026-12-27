@@ -22,6 +22,10 @@
 #define MOBJ_MAGIC      0x4D4F424A
 #define MEXE_MAGIC      0x4D455845
 #define MEXE_MAGIC_SH   0x4D455832
+#define MEXE_MAGIC_RES  0x4D585232
+#define MEXE_RES_HDR_WORDS 8
+#define MEXE_RES_REQ_WORDS 7
+#define MEXE_RES_MAX_REQS  4
 #define RELOC_ABS_WORD  1
 #define RELOC_DWI_DST   2
 #define RELOC_SWI64_SRC 3
@@ -142,6 +146,8 @@ int main(int argc, char **argv) {
     const char *sym_path = NULL;
     const char *inputs[MAX_INPUTS];
     int n_inputs = 0;
+    int resource_reqs[MEXE_RES_MAX_REQS * MEXE_RES_REQ_WORDS];
+    int n_resource_reqs = 0;
 
 #ifdef __MAYN__
     (void)argc; (void)argv; (void)out_path; (void)sym_path;
@@ -172,11 +178,25 @@ int main(int argc, char **argv) {
         }
         else if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) out_path = argv[++i];
         else if (strcmp(argv[i], "-s") == 0 && i + 1 < argc) sym_path = argv[++i];
+        else if (strcmp(argv[i], "--require") == 0 && i + 1 < argc) {
+            int *r;
+            if (n_resource_reqs >= MEXE_RES_MAX_REQS) {
+                fprintf(stderr, "maynix_ld: at most %d resource requirements are supported\n", MEXE_RES_MAX_REQS);
+                return 1;
+            }
+            r = &resource_reqs[n_resource_reqs * MEXE_RES_REQ_WORDS];
+            if (sscanf(argv[++i], "%i,%i,%i,%i,%i,%i,%i",
+                       &r[0], &r[1], &r[2], &r[3], &r[4], &r[5], &r[6]) != 7) {
+                fprintf(stderr, "maynix_ld: --require expects class,min,preferred,max,window,flags,caps\n");
+                return 1;
+            }
+            n_resource_reqs++;
+        }
         else if (n_inputs < MAX_INPUTS) inputs[n_inputs++] = argv[i];
     }
 
     if (!out_path || n_inputs == 0) {
-        fprintf(stderr, "Usage: %s [-64|-32] [--org addr] [--entry sym] [-f bin|mexe] [-s sym] -o out in1.mo ...\n", argv[0]);
+        fprintf(stderr, "Usage: %s [-64|-32] [--org addr] [--entry sym] [-f bin|mexe] [--require c,min,pref,max,win,flags,caps] [-s sym] -o out in1.mo ...\n", argv[0]);
         return 1;
     }
 #endif
@@ -303,10 +323,19 @@ int main(int argc, char **argv) {
     if (!err) {
         FILE *out = (FILE *)0;
         if (fmt_mexe) {
-            write_be(out, (org_addr == 0x600000 || org_addr == 0x300000 || org_addr == 0x60000) ? MEXE_MAGIC_SH : MEXE_MAGIC, is64);
+            int shram_exec = (org_addr == 0x600000 || org_addr == 0x300000 || org_addr == 0x60000);
+            write_be(out, n_resource_reqs ? MEXE_MAGIC_RES : (shram_exec ? MEXE_MAGIC_SH : MEXE_MAGIC), is64);
             write_be(out, is64 ? 64 : 32, is64);
             write_be(out, entry_addr - org_addr, is64);
             write_be(out, n_code, is64);
+            if (n_resource_reqs) {
+                write_be(out, MEXE_RES_HDR_WORDS + n_resource_reqs * MEXE_RES_REQ_WORDS, is64);
+                write_be(out, n_resource_reqs, is64);
+                write_be(out, MEXE_RES_REQ_WORDS, is64);
+                write_be(out, shram_exec ? 1 : 0, is64);
+                for (int r = 0; r < n_resource_reqs; r++)
+                    for (int w = 0; w < MEXE_RES_REQ_WORDS; w++) write_be(out, resource_reqs[r * MEXE_RES_REQ_WORDS + w], is64);
+            }
             for (size_t i = 0; i < n_code; i++) write_be(out, code[i], is64);
         } else {
             if (org_addr > 0) {
@@ -328,10 +357,19 @@ int main(int argc, char **argv) {
     FILE *out = fopen(out_path, "wb");
     if (!out) { perror(out_path); return 1; }
     if (fmt_mexe) {
-        write_be(out, (org_addr == 0x600000 || org_addr == 0x300000 || org_addr == 0x60000) ? MEXE_MAGIC_SH : MEXE_MAGIC, is64);
+        int shram_exec = (org_addr == 0x600000 || org_addr == 0x300000 || org_addr == 0x60000);
+        write_be(out, n_resource_reqs ? MEXE_MAGIC_RES : (shram_exec ? MEXE_MAGIC_SH : MEXE_MAGIC), is64);
         write_be(out, is64 ? 64 : 32, is64);
         write_be(out, entry_addr - org_addr, is64);
         write_be(out, n_code, is64);
+        if (n_resource_reqs) {
+            write_be(out, MEXE_RES_HDR_WORDS + n_resource_reqs * MEXE_RES_REQ_WORDS, is64);
+            write_be(out, n_resource_reqs, is64);
+            write_be(out, MEXE_RES_REQ_WORDS, is64);
+            write_be(out, shram_exec ? 1 : 0, is64);
+            for (int r = 0; r < n_resource_reqs; r++)
+                for (int w = 0; w < MEXE_RES_REQ_WORDS; w++) write_be(out, resource_reqs[r * MEXE_RES_REQ_WORDS + w], is64);
+        }
         for (size_t i = 0; i < n_code; i++) write_be(out, code[i], is64);
     } else {
         if (org_addr > 0) {
@@ -353,7 +391,7 @@ int main(int argc, char **argv) {
     }
 
     printf("maynix_ld: linked %d objects -> %s (%zuw %s, %zu syms, %zu relocs, entry=0x%llx)\n",
-           n_inputs, out_path, n_code + (fmt_mexe ? 4 : (size_t)org_addr),
+           n_inputs, out_path, n_code + (fmt_mexe ? (n_resource_reqs ? MEXE_RES_HDR_WORDS + n_resource_reqs * MEXE_RES_REQ_WORDS : 4) : (size_t)org_addr),
            fmt_mexe ? (is64 ? "MEXE64" : "MEXE32") : (is64 ? "BIN64" : "BIN32"),
            n_syms, n_relocs, (unsigned long long)entry_addr);
 

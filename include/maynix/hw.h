@@ -21,7 +21,8 @@
 /* Fixed Tile IDs */
 #define TILE_SHRAM        0x100
 #define TILE_MBOX0        0x200
-#define TILE_CORE_CTRL0   0x380
+#define TILE_SYSCTRL      0x380
+#define TILE_CORE_CTRL0   TILE_SYSCTRL
 #define TILE_BLK          0x400
 #define TILE_DMA          0x500
 #define TILE_DIV          0x600
@@ -29,14 +30,30 @@
 #define TILE_FB           0x800
 #define TILE_PS2          0x900
 
-/* Core Control Registers (Tile 0x380 + k) */
+/* Shared System Control and per-core register blocks */
+#define SYS_MAGIC          0x0000
+#define SYS_VERSION        0x0001
+#define SYS_CORE_COUNT     0x0002
+#define SYS_RESOURCE_COUNT 0x0003
+#define SYS_WINDOW_COUNT   0x0004
+#define SYS_WINDOW_SIZE    0x0005
+#define SYS_SHRAM_WORDS    0x0006
+#define SYS_CORE_BASE      0x0100
+#define SYS_CORE_STRIDE    0x0020
+#define SYS_RESOURCE_BASE  0x1000
+#define SYS_RESOURCE_STRIDE 8
 #define CCTRL_RST         0
 #define CCTRL_HALTED      1
 #define CCTRL_IPI         2
-#define CCTRL_INT_VEC     3
-#define CCTRL_INT_EN      4
+#define CCTRL_INT_PEND    3
+#define CCTRL_INT_VEC     4
+#define CCTRL_INT_EN      5
 #define CCTRL_LOAD_ADDR   6
 #define CCTRL_LOAD_DATA   7
+#define CCTRL_IMPL_ID     9
+#define CCTRL_CAPS        10
+#define CCTRL_LRAM_WORDS  11
+
 /* Architecture-Scaled Muxer Window Size:
  *   MAYN64: 1M words (0x100000 = 8 MB per window; 8 windows = 64 MB mapped)
  *   MAYN32: 512K words (0x80000 = 2 MB per window; 8 windows = 16 MB mapped)
@@ -50,7 +67,7 @@
 /* Kernel Window Convention:
  *   Window 0 (1 * WIN_SIZE): Shared SRAM (Tile 0x100)
  *   Window 1 (2 * WIN_SIZE): Mailbox 0   (Tile 0x200)
- *   Window 2 (3 * WIN_SIZE): Dynamic scratch (DMA / DIV / FPU / CoreCtrl / MBOX1)
+ *   Window 2 (3 * WIN_SIZE): Dynamic scratch (DMA / DIV / FPU / System Control / MBOX1)
  *   Window 3 (4 * WIN_SIZE): Block Device (Tile 0x400)
  */
 #define SHRAM_WIN         0
@@ -62,6 +79,10 @@
 #define BLK_WIN           3
 #define BLK_BASE          (4 * WIN_SIZE)
 #define SHRAM_LOCK        (SHRAM_BASE + 0xFFFF)
+
+static int sys_core_reg(int cid, int reg) {
+    return SCRATCH_BASE + SYS_CORE_BASE + cid * SYS_CORE_STRIDE + reg;
+}
 
 /* Fixed Kernel Syscall ABI Table in Shared SRAM (accessible to MEXE user programs) */
 #define MAYNIX_ABI_MAGIC      0x4D584142 /* "MXAB" */

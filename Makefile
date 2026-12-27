@@ -114,10 +114,10 @@ $(BUILD)/stage1_32.bin: boot/stage1_32.masm $(AS_MAYN) | $(BUILD)
 	$(AS_MAYN) -32 -o $@ boot/stage1_32.masm
 
 $(BUILD)/stage2_64.masm: boot/stage2.c include/maynix/hw.h $(CC_MAYN) | $(BUILD)
-	$(CC_MAYN) -O2 -D__MAYN64__=1 --org 0xF000 --sp 0xFFE0 --soc ../include/maynix/soc.masm -o $@ boot/stage2.c
+	$(CC_MAYN) -O2 -D__MAYN64__=1 --org 0xF800 --sp 0xFFE0 --soc ../include/maynix/soc.masm -o $@ boot/stage2.c
 
 $(BUILD)/stage2_32.masm: boot/stage2.c include/maynix/hw.h $(CC_MAYN) | $(BUILD)
-	$(CC_MAYN) -O2 -D__MAYN32__=1 --org 0xF000 --sp 0xFFE0 --soc ../include/maynix/soc.masm -o $@ boot/stage2.c
+	$(CC_MAYN) -O2 -D__MAYN32__=1 --org 0xF800 --sp 0xFFE0 --soc ../include/maynix/soc.masm -o $@ boot/stage2.c
 
 $(BUILD)/stage2_64.bin: $(BUILD)/stage2_64.masm $(AS_MAYN)
 	$(AS_MAYN) -O2 -o $@ $(BUILD)/stage2_64.masm

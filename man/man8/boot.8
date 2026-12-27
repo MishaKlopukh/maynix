@@ -8,7 +8,7 @@ DESCRIPTION
 
     Stage 1 (boot/stage1.masm)
         Loaded into Core 0 reset ROM. Reads Sector 0 (MXBT magic 0x4D584254),
-        loads Stage-2 sectors into LRAM 0xF000, and jumps to Stage-2 entry.
+        loads Stage-2 sectors into LRAM 0xF800, and jumps to Stage-2 entry.
 
     Stage 2 (boot/stage2.c)
         Probes CPU width (32/64-bit), SMP core count, and present hardware
@@ -18,7 +18,8 @@ DESCRIPTION
 
     Kernel & Single-Image SMP (kernel/main.c, drivers/smp.c)
         Core 0 (BSP) initializes VMM, locks, syscalls, and copies its live
-        LRAM kernel image into Cores 1..N-1 via CoreCtrl (Tile 0x380+cid).
+        LRAM kernel image into Cores 1..N-1 through their blocks in shared
+        System Control Tile 0x380.
         Secondary cores enter smp_ap_main() and pull tasks from the SHRAM run
         queue. Core 0 auto-mounts MFS3 from disk LBA 256 and launches sh.
 

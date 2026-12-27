@@ -17,9 +17,21 @@ DESCRIPTION
         up to 64Kw/slot) and loaded into isolated SHRAM process slots.
         Used by standalone graphical games and large applications.
 
+    MXR2 ("MXR2", 0x4D585232) — Resource-Aware Executable
+        Words 0..3 retain arch, entry_off, and code_words. Word 4 is the
+        complete header size, Word 5 the requirement count, Word 6 the
+        requirement stride (7), and Word 7 flags (bit 0 selects SHRAM/MEX2
+        loading). Each seven-word record contains class ID, minimum,
+        preferred, maximum, first Muxer window (255 means automatic), flags,
+        and required capability bits. Machine code begins at header_words.
+
+        The loader atomically leases exclusive matching descriptors, maps
+        granted tiles into the requested user windows, and restores mappings
+        and leases after execution. Failure to meet a minimum rejects exec.
+
     MOBJ v2 ("MOBJ", 0x4D4F424A) — Relocatable Object (.mo)
         Produced by `as -c` and `cc -c`; linked by `maynix_ld` with full
         symbol table and relocation records (ABS_WORD, DWI_DST, SWI64_SRC/DST).
 
 SEE ALSO
-    cc(1), as(1), ld(1), dis(1), vmm(2)
+    cc(1), as(1), ld(1), dis(1), vmm(2), tiles(4)

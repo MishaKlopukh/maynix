@@ -7,7 +7,7 @@
  *   Two seamless modes:
  *     1. 2-Stage Disk Boot (Emulator): streams `cc_native` / `as_native` from
  *        Block Disk (`g_boot_cc_lba` / `g_boot_as_lba`) into Core (N-1) via
- *        Tile 0x380+(N-1), caching the loaded binary across repeated invocations.
+ *        the last core's block in shared System Control, caching the binary.
  *     2. Preloaded Daemon Mode (4-Core Verilator RTL): Core 2 runs `cc_native`
  *        and Core 3 runs `as_native` in re-entrant IPC loops — zero disk load!
  * ============================================================================ */
@@ -40,10 +40,10 @@ static void tc_ensure_core(int tool_id, int lba, int secs) {
     if (cid < 1) cid = 1;
 
     vmm_map_win(BLK_WIN, TILE_BLK, 0);
-    vmm_map_win(SCRATCH_WIN, TILE_CORE_CTRL0 + cid, 0);
+    vmm_map_win(SCRATCH_WIN, TILE_SYSCTRL, 0);
 
-    poke(SCRATCH_BASE + CCTRL_RST, 1);
-    poke(SCRATCH_BASE + CCTRL_LOAD_ADDR, 0);
+    poke(sys_core_reg(cid, CCTRL_RST), 1);
+    poke(sys_core_reg(cid, CCTRL_LOAD_ADDR), 0);
 
     int sec, w, dst = 0;
     for (sec = 0; sec < secs; sec++) {
@@ -51,12 +51,12 @@ static void tc_ensure_core(int tool_id, int lba, int secs) {
         poke(BLK_CMD, 1);
         for (w = 0; w < 256; w++) {
             if (dst < 0x9000) {
-                poke(SCRATCH_BASE + CCTRL_LOAD_DATA, peek(BLK_BUF + w));
+                poke(sys_core_reg(cid, CCTRL_LOAD_DATA), peek(BLK_BUF + w));
             }
             dst++;
         }
     }
-    poke(SCRATCH_BASE + CCTRL_RST, 0);
+    poke(sys_core_reg(cid, CCTRL_RST), 0);
     smp_mark_core_state(cid, SMP_CORE_TOOLCHAIN);
     g_tc_loaded_tool = tool_id;
 }

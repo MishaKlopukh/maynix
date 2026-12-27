@@ -3,11 +3,32 @@
 
 /* ============================================================================
  * MAYNIX Hardware Topology & Resource Provisioning Descriptor
- *   Populated by kernel res_init() from SoC CoreCtrl discovery registers
- *   (Tile 0x380 offsets 8..13, magic "MSOC") and exposed via SYS_SYSINFO (29).
+ *   Populated by kernel res_init() from the shared System Control resource
+ *   descriptor table (Tile 0x380, magic "MSYS") and exposed via SYS_SYSINFO.
  * ============================================================================ */
 
-#define MSOC_MAGIC  0x4D534F43 /* "MSOC" */
+#define MSYS_MAGIC  0x4D535953 /* "MSYS" */
+
+#define MAYN_RES_CORE     0x0001
+#define MAYN_RES_MEMORY   0x0002
+#define MAYN_RES_MBOX     0x0003
+#define MAYN_RES_UART     0x0004
+#define MAYN_RES_STORAGE  0x0005
+#define MAYN_RES_DMA      0x0006
+#define MAYN_RES_DIV      0x0007
+#define MAYN_RES_FPU      0x0008
+#define MAYN_RES_DISPLAY  0x0009
+#define MAYN_RES_INPUT    0x000A
+#define MAYN_RES_XALU     0x000B
+#define MAYN_RES_VENDOR_BASE 0x8000
+
+#define MAYN_RES_EXCLUSIVE 1
+#define MAYN_RES_SHARED    2
+#define MAYN_RES_SYSTEM    4
+
+typedef struct {
+    int class_id, instance, tile, caps, capacity, policy;
+} hw_resource_t;
 
 /* Resource request bitmask for tasks & SYS_RES_REQ */
 #define RES_NONE    0
