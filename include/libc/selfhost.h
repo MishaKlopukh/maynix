@@ -38,23 +38,59 @@ typedef int uint32_t;
 #define CC_OUT_BASE  0x8A000
 #endif
 #ifndef CC_HEAP_BASE
-#define CC_HEAP_BASE 0x9000
+#ifdef __MAYN64__
+#define CC_HEAP_BASE 0x10000  /* Above SP=0xF000 on MAYN64 (256Kw LRAM) */
+#else
+#define CC_HEAP_BASE 0x8800   /* LRAM fallback for 64Kw RTL on MAYN32 */
 #endif
-#define CC_HEAP_END  0xE600
+#endif
+#ifdef __MAYN64__
+#define CC_HEAP_END  0x3E000  /* 184Kw (1.47 MB) heap on MAYN64 */
+#else
+#define CC_HEAP_END  0xE600   /* 23.8Kw LRAM fallback (below SP=0xF000) */
+#endif
 
-/* Coalescing first-fit allocator in private LRAM [CC_HEAP_BASE..CC_HEAP_END):
+/* Coalescing first-fit allocator:
+ *   - MAYN64: 184Kw in fast local RAM [0x10000..0x3E000] (above SP=0xF000)
+ *   - MAYN32: 64Kw (256 KB) in SHRAM [0xB0000..0xBFFFF] when SHRAM >= 256Kw
+ *             (leaving 0x8800..0xF000 = 26.6Kw pure stack!), with automatic
+ *             LRAM fallback [0x8800..0xE600] on 64Kw RTL.
  * Block header (2 words at p-2): [0]=size (words incl. header), [1]=free (1/0) */
 int g_sh_heap_init;
+int g_sh_heap_base;
+int g_sh_heap_end;
 
 static void sh_heap_reset(void) {
-    int total = CC_HEAP_END - CC_HEAP_BASE;
-    poke(CC_HEAP_BASE + 0, total);
-    poke(CC_HEAP_BASE + 1, 1);
+    if (!g_sh_heap_base) {
+        g_sh_heap_base = CC_HEAP_BASE;
+        g_sh_heap_end  = CC_HEAP_END;
+    }
+    int total = g_sh_heap_end - g_sh_heap_base;
+    poke(g_sh_heap_base + 0, total);
+    poke(g_sh_heap_base + 1, 1);
     g_sh_heap_init = 1;
 }
 
 static void sh_libc_init(void) {
-    mux_map(0, 0x100, 0); /* Map SHRAM onto Window 0 (0x10000) */
+    mux_map(0, 0x100, 0); /* Map SHRAM onto Window 0 */
+    g_sh_heap_base = CC_HEAP_BASE;
+    g_sh_heap_end  = CC_HEAP_END;
+#ifndef __MAYN64__
+    /* Enumerate System Control (Tile 0x380) on Window 2 (0x180000) for SHRAM size */
+    mux_map(2, 0x380, 0);
+    if (peek(0x180000) == 0x4D535953) {
+        int n = peek(0x180003);
+        int i;
+        for (i = 0; i < n; i++) {
+            int b = 0x181000 + i * 8;
+            if (peek(b + 0) == 2 && peek(b + 4) >= 0x40000) {
+                g_sh_heap_base = 0xB0000; /* SHRAM offset 0x30000 */
+                g_sh_heap_end  = 0xC0000; /* 64Kw (256 KB) heap! */
+                break;
+            }
+        }
+    }
+#endif
     sh_heap_reset();
 }
 
@@ -62,8 +98,8 @@ static void *malloc(size_t n) {
     if (!g_sh_heap_init) sh_heap_reset();
     if (n <= 0) n = 1;
     int need = n + 2;
-    int p = CC_HEAP_BASE;
-    while (p < CC_HEAP_END) {
+    int p = g_sh_heap_base;
+    while (p < g_sh_heap_end) {
         int bsz = peek(p);
         int bfr = peek(p + 1);
         if (bsz <= 0) break;
@@ -86,16 +122,16 @@ static void *malloc(size_t n) {
 static void free(void *ptr) {
     if (!ptr) return;
     int hdr = (int)ptr - 2;
-    if (hdr < CC_HEAP_BASE || hdr >= CC_HEAP_END) return;
+    if (hdr < g_sh_heap_base || hdr >= g_sh_heap_end) return;
     poke(hdr + 1, 1);
     /* Coalesce adjacent free blocks */
-    int p = CC_HEAP_BASE;
-    while (p < CC_HEAP_END) {
+    int p = g_sh_heap_base;
+    while (p < g_sh_heap_end) {
         int bsz = peek(p);
         if (bsz <= 0) break;
         if (peek(p + 1)) {
             int nxt = p + bsz;
-            while (nxt < CC_HEAP_END && peek(nxt) > 0 && peek(nxt + 1)) {
+            while (nxt < g_sh_heap_end && peek(nxt) > 0 && peek(nxt + 1)) {
                 bsz += peek(nxt);
                 poke(p, bsz);
                 nxt = p + bsz;

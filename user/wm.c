@@ -11,6 +11,18 @@
  *     tabs, and click-to-focus switching on background windows or tabs!
  * ============================================================================ */
 
+#ifdef __MAYN32__
+#include "wm.h"
+#include "../kernel/io.h"
+/* Compact stub on MAYN32 to keep kernel well below the 64Kw LRAM ceiling */
+int  cmd_wm(int interactive)            { (void)interactive; k_puts("wm: MAYN64 only\n"); return 1; }
+int  wm_start_bg(void)                  { return -1; }
+void wm_poll(void)                      {}
+int  wm_is_running(void)                { return 0; }
+int  wm_server_call(int op, int a1, int a2) { (void)op; (void)a1; (void)a2; return -1; }
+void wm_on_pid_exit(int pid)            { (void)pid; }
+void wm_term_putc(int ch)               { (void)ch; }
+#else
 #include "wm.h"
 #include "coreutils.h"
 #include "sh.h"
@@ -677,3 +689,4 @@ int cmd_wm(int interactive) {
     sh_exec_line("/bin/mde");
     return 0;
 }
+#endif

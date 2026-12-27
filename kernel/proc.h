@@ -15,6 +15,11 @@
 #define PRIO_NORMAL   1
 #define PRIO_LOW      2
 
+#define PROC_FREE     0
+#define PROC_RUNNABLE 1
+#define PROC_SLEEPING 2
+#define PROC_ZOMBIE   3
+
 extern int  g_cur_pid;
 extern int  g_proc_high_pid;
 extern int  g_sched_irqs;
@@ -31,6 +36,8 @@ int  proc_get_sh_off(int pid);
 void proc_set_sh_off(int pid, int off);
 void proc_get_name(int pid, char *out);
 int  proc_count_active(void);
+int  proc_stk_words(void);
+void proc_sleep_cyc(int cycles);
 
 int  proc_spawn(const char *name, int entry_addr);
 int  proc_spawn_prio(const char *name, int entry_addr, int prio);

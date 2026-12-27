@@ -34,6 +34,10 @@
 #define PCB_SH_OFF     14
 #define PCB_STK_OFF    15
 #define PCB_NAME0      16 /* 4 words = 16 chars */
+#define PCB_PPID       20
+#define PCB_EXIT       21
+#define PCB_WAKE       22
+#define PCB_STK_TOP    23
 
 #define PCB_SHRAM_BASE 0x10000
 
@@ -61,7 +65,11 @@ int g_isr_rp;
 int g_isr_alua;
 int g_isr_alub;
 int g_isr_ip;
+#ifdef __MAYN64__
+int g_isr_stack[96];
+#else
 int g_isr_stack[64];
+#endif
 
 static int proc_use_shram(void) {
     return (g_hw.shram_words >= 0x40000);
@@ -74,24 +82,25 @@ int proc_max(void) {
     return (m < MAX_PROCS) ? m : MAX_PROCS;
 }
 
-static int proc_stk_sh_off(int pid) {
-    if (g_hw.shram_words >= 0x800000) return 0x20000 + pid * 0x1000; /* 4Kw (32KB) stack per proc */
-#ifdef __MAYN32__
-    if (g_hw.shram_words >= 0x140000) return 0x20000 + pid * 0x1000; /* 4Kw (16KB) stack on 32b >=1.25Mw */
+int proc_stk_words(void) {
+#ifdef __MAYN64__
+    if (g_hw.shram_words >= 0x2000000) return 0x2000; /* 8Kw (64 KB) on >=32Mw SHRAM */
+    if (g_hw.shram_words >= 0x800000)  return 0x1000; /* 4Kw (32 KB) on >=8Mw SHRAM */
+    if (g_hw.shram_words >= 0x140000)  return 0x800;  /* 2Kw (16 KB) on >=1.25Mw SHRAM */
 #else
-    if (g_hw.shram_words >= 0x140000) return 0x20000 + pid * 0x400;  /* 1Kw (8KB) stack on 64b 1.25..8Mw */
+    if (g_hw.shram_words >= 0x140000)  return 0x1000; /* 4Kw (16 KB) on >=1.25Mw SHRAM */
 #endif
-    return 0x12000 + pid * 0x200; /* 512w stack on 256Kw SHRAM */
+    if (g_hw.shram_words >= 0x40000)   return 0x200;  /* 512w on 256Kw SHRAM */
+    return LRAM_STK_WORDS;
+}
+
+static int proc_stk_sh_off(int pid) {
+    if (g_hw.shram_words >= 0x140000) return 0x20000 + pid * proc_stk_words();
+    return 0x12000 + pid * 0x200;
 }
 
 static int proc_stk_top_vaddr(void) {
-    if (g_hw.shram_words >= 0x800000) return USER_WIN_B_BASE + 4092;
-#ifdef __MAYN32__
-    if (g_hw.shram_words >= 0x140000) return USER_WIN_B_BASE + 4092;
-#else
-    if (g_hw.shram_words >= 0x140000) return USER_WIN_B_BASE + 1020;
-#endif
-    return USER_WIN_B_BASE + 508;
+    return USER_WIN_B_BASE + proc_stk_words() - 4;
 }
 
 /* Direct PCB access (caller must have SCRATCH_WIN mapped to PCB_SHRAM_BASE when proc_use_shram()) */
@@ -269,9 +278,18 @@ void proc_init(void) {
 }
 
 static int prio_quantum(int prio) {
-    if (prio == PRIO_HIGH) return 3;
-    if (prio == PRIO_LOW)  return 1;
-    return 2;
+    /* Modern MLFQ-style quanta: interactive HIGH gets lowest latency */
+    if (prio == PRIO_HIGH) return 2;
+    if (prio == PRIO_LOW)  return 6;
+    return 4;
+}
+
+void proc_sleep_cyc(int cycles) {
+    if (g_cur_pid <= 0 || !g_preempt_active || cycles <= 0) return;
+    int wake = hw_cycles() + cycles;
+    pcb_wr(g_cur_pid, PCB_WAKE, wake);
+    pcb_wr(g_cur_pid, PCB_STATE, PROC_SLEEPING);
+    poke(MMIO_INT_PEND, 1); /* yield immediately */
 }
 
 int proc_spawn_ex(const char *name, int entry_addr, int prio, int sh_off) {
@@ -309,7 +327,11 @@ int proc_spawn_ex(const char *name, int entry_addr, int prio, int sh_off) {
         pcb_wr_raw(pid, PCB_WAIT,    0);
         pcb_wr_raw(pid, PCB_SH_OFF,  sh_off);
         pcb_wr_raw(pid, PCB_STK_OFF, stk_off);
-        pcb_wr_raw(pid, PCB_STATE,   1);
+        pcb_wr_raw(pid, PCB_PPID,    g_cur_pid);
+        pcb_wr_raw(pid, PCB_EXIT,    0);
+        pcb_wr_raw(pid, PCB_WAKE,    0);
+        pcb_wr_raw(pid, PCB_STK_TOP, sp_top);
+        pcb_wr_raw(pid, PCB_STATE,   PROC_RUNNABLE);
         if (pid > g_proc_high_pid) g_proc_high_pid = pid;
     }
 
@@ -351,22 +373,27 @@ void sched_tick(void) {
     }
 
     int span = g_proc_high_pid + 1;
+    int now = hw_cycles();
     int i;
     for (i = 0; i < span; i++) {
-        if (i != cur && pcb_rd_raw(i, PCB_STATE) == 1) {
+        int st_i = pcb_rd_raw(i, PCB_STATE);
+        if (st_i == PROC_SLEEPING && now >= pcb_rd_raw(i, PCB_WAKE)) {
+            pcb_wr_raw(i, PCB_STATE, PROC_RUNNABLE);
+            pcb_wr_raw(i, PCB_WAIT, 0);
+        } else if (i != cur && st_i == PROC_RUNNABLE) {
             pcb_wr_raw(i, PCB_WAIT, pcb_rd_raw(i, PCB_WAIT) + 1);
         }
     }
 
     int next = cur;
-    if (pcb_rd_raw(cur, PCB_STATE) != 1 || pcb_rd_raw(cur, PCB_SLICE) <= 0) {
+    if (pcb_rd_raw(cur, PCB_STATE) != PROC_RUNNABLE || pcb_rd_raw(cur, PCB_SLICE) <= 0) {
         int best_eff = 99, tries, cand = cur;
         for (tries = 0; tries < span; tries++) {
             cand++;
             if (cand >= span) cand = 0;
-            if (pcb_rd_raw(cand, PCB_STATE) != 1) continue;
+            if (pcb_rd_raw(cand, PCB_STATE) != PROC_RUNNABLE) continue;
             int eff = pcb_rd_raw(cand, PCB_PRIO);
-            if (pcb_rd_raw(cand, PCB_WAIT) >= 6 && eff > 0) eff--;
+            if (pcb_rd_raw(cand, PCB_WAIT) >= 8 && eff > 0) eff--;
             if (eff < best_eff) { best_eff = eff; next = cand; }
         }
         pcb_wr_raw(next, PCB_SLICE, prio_quantum(pcb_rd_raw(next, PCB_PRIO)));
