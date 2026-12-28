@@ -9,6 +9,12 @@
 #define MMIO_CORE_COUNT   0x000D
 #define MMIO_PORTAL_IDX   0x000E
 #define MMIO_PORTAL_CFG   0x000F
+#define PORTAL_BASE(p)    (0x0E00 + ((p) & 7) * 32)
+#define PORTAL_DMA        4
+#define PORTAL_DIV        5
+#define PORTAL_FPU        6
+#define MMIO_PORTAL_IDX   0x000E
+#define MMIO_PORTAL_CFG   0x000F
 #define PORTAL_BASE       0x0E00
 #define PORTAL_WORDS      32
 #define PORTAL_COUNT      8
@@ -110,6 +116,16 @@ static int hw_is_64bit(void) {
 static int hw_core_id(void)    { return peek(MMIO_CORE_ID); }
 static int hw_core_count(void) { return peek(MMIO_CORE_COUNT); }
 static int hw_cycles(void)     { return peek(MMIO_TIMER_CYCLES); }
+
+static void portal_map(int p, int tile, int off) {
+    poke(MMIO_PORTAL_IDX, p & 7);
+    poke(MMIO_PORTAL_CFG, (1 << 31) | ((tile & 0xFFF) << 16) | (off & 0xFFFF));
+}
+
+static void portal_unmap(int p) {
+    poke(MMIO_PORTAL_IDX, p & 7);
+    poke(MMIO_PORTAL_CFG, 0);
+}
 static int portal_addr(int p, int x) { return PORTAL_BASE + p * PORTAL_WORDS + x; }
 static int portal_cfg_get(int p) {
     poke(MMIO_PORTAL_IDX, p);

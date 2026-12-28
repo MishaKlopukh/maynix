@@ -125,6 +125,8 @@ static char *build_builtin_soc_masm(void) {
     soc_add(b, &p, ".const MUX_TILE 0x0009");
     soc_add(b, &p, ".const MUX_OFFSET 0x000A");
     soc_add(b, &p, ".const MUX_CTRL 0x000B");
+    soc_add(b, &p, ".const PORTAL_IDX 0x000E");
+    soc_add(b, &p, ".const PORTAL_CFG 0x000F");
     soc_add(b, &p, ".const ALU_A 0x0010");
     soc_add(b, &p, ".const ALU_B 0x0011");
     soc_add(b, &p, ".const ALU_ADD 0x0014");

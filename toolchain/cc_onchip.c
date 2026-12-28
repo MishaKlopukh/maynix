@@ -27,8 +27,13 @@
 #define TC_IPC_MAGIC_LD  0x4C444950 /* "LDIP" */
 #define TC_IPC_BASE      (SHRAM_BASE + 0x8000)
 #define TC_SRC_BASE      (SHRAM_BASE + 0x8010)
+#ifdef __MAYN64__
+#define TC_OUT_BASE      (SHRAM_BASE + 0x30000)
+#define TC_SRC_CAP       131072
+#else
 #define TC_OUT_BASE      (SHRAM_BASE + 0xA000)
 #define TC_SRC_CAP       8160
+#endif
 
 static int g_tc_loaded_tool = 0; /* 0=none, 1=cc_native, 2=as_native */
 

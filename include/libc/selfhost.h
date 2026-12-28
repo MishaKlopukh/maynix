@@ -31,7 +31,7 @@ typedef int uint32_t;
 #ifdef __MAYN64__
 #define CC_IPC_BASE  0x108000
 #define CC_SRC_BASE  0x108010
-#define CC_OUT_BASE  0x10A000
+#define CC_OUT_BASE  0x130000
 #else
 #define CC_IPC_BASE  0x88000
 #define CC_SRC_BASE  0x88010
