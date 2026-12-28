@@ -532,6 +532,9 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
     int entry_off = hdr[2];
     int nwords    = hdr[3];
     int entry_addr = 0;
+    int saved_portal[PORTAL_COUNT], portal_i;
+    if (nreq) for (portal_i = 0; portal_i < PORTAL_COUNT; portal_i++)
+        saved_portal[portal_i] = portal_cfg_get(portal_i);
     if (hdr[0] == MEXE_MAGIC_SH || (hdr[0] == MEXE_MAGIC_RES && (res_flags & MEXE_RES_F_SHRAM))) {
         if (nwords <= 0 || nwords > MEXE_SHRAM_MAX) {
             k_puts("exec: bad MEX2 size\n");
@@ -582,6 +585,8 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
                 vmm_map_win(USER_WIN_A, prev_tile, prev_off);
                 if (nreq) {
                     res_release_pid(res_owner);
+                    for (portal_i = 0; portal_i < PORTAL_COUNT; portal_i++)
+                        portal_cfg_set(portal_i, saved_portal[portal_i]);
                     for (w = USER_WIN_B; w <= GFX_WIN; w++)
                         vmm_map_win(w, saved_tile[w - USER_WIN_A], saved_off[w - USER_WIN_A]);
                 }
@@ -600,6 +605,8 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
         vmm_map_win(USER_WIN_A, prev_tile, prev_off);
         if (nreq) {
             res_release_pid(res_owner);
+            for (portal_i = 0; portal_i < PORTAL_COUNT; portal_i++)
+                portal_cfg_set(portal_i, saved_portal[portal_i]);
             for (w = USER_WIN_B; w <= GFX_WIN; w++)
                 vmm_map_win(w, saved_tile[w - USER_WIN_A], saved_off[w - USER_WIN_A]);
         }
@@ -628,6 +635,8 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
             k_puts("exec: read error\n");
             if (nreq) {
                 res_release_pid(res_owner);
+                for (portal_i = 0; portal_i < PORTAL_COUNT; portal_i++)
+                    portal_cfg_set(portal_i, saved_portal[portal_i]);
                 for (w = USER_WIN_A; w <= GFX_WIN; w++)
                     vmm_map_win(w, saved_tile[w - USER_WIN_A], saved_off[w - USER_WIN_A]);
             }
@@ -639,6 +648,8 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
         rc = call_addr(entry_addr);
         if (nreq) {
             res_release_pid(res_owner);
+            for (portal_i = 0; portal_i < PORTAL_COUNT; portal_i++)
+                portal_cfg_set(portal_i, saved_portal[portal_i]);
             for (w = USER_WIN_A; w <= GFX_WIN; w++)
                 vmm_map_win(w, saved_tile[w - USER_WIN_A], saved_off[w - USER_WIN_A]);
         }

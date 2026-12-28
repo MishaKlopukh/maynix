@@ -18,6 +18,8 @@ DESCRIPTION
         Adds a typed hardware-resource requirement and emits an MXR2 header.
         Up to four requirements may be supplied. Window 255 requests automatic
         placement. Class and capability values are defined in hwinfo.h. This
+        option uses flags value 2 to request a compact portal 0..7 instead of
+        a window; placement 255 remains automatic. This
         option is not yet forwarded by the resident /bin/ld wrapper.
 
 EXAMPLE

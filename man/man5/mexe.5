@@ -25,8 +25,12 @@ DESCRIPTION
         preferred, maximum, first Muxer window (255 means automatic), flags,
         and required capability bits. Machine code begins at header_words.
 
+        Requirement flag 2 selects a compact portal: the placement field is
+        portal 0..7, or 255 for automatic placement. Each portal provides 32
+        tile words at 0xE00 + portal*0x20 using compact MAYN32 SWIs.
+
         The loader atomically leases exclusive matching descriptors, maps
-        granted tiles into the requested user windows, and restores mappings
+        granted tiles into requested windows or portals, and restores mappings
         and leases after execution. Failure to meet a minimum rejects exec.
 
     MOBJ v2 ("MOBJ", 0x4D4F424A) — Relocatable Object (.mo)

@@ -35,6 +35,7 @@
 #define MEXE_RES_MAX_REQS  4
 #define MEXE_RES_AUTO_WIN  255
 #define MEXE_RES_F_SHRAM   1
+#define MEXE_RES_F_PORTAL  2
 #define MEXE_MAX_WORDS  508
 
 typedef struct {

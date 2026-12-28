@@ -23,6 +23,11 @@ static int g_ap_div;
 static int g_ap_fpu;
 static int g_ap_xalu;
 
+static int core_portal(int cid) {
+    portal_map(3, TILE_SYSCTRL, SYS_CORE_BASE + cid * SYS_CORE_STRIDE);
+    return portal_addr(3, 0);
+}
+
 int smp_cur_arg0(void) { return g_ap_arg0; }
 int smp_cur_arg1(void) { return g_ap_arg1; }
 int smp_cur_div(void)  { return g_ap_div; }
@@ -30,29 +35,27 @@ int smp_cur_fpu(void)  { return g_ap_fpu; }
 int smp_cur_xalu(void) { return g_ap_xalu; }
 
 int drv_core_is_halted(int cid) {
-    vmm_map_win(SCRATCH_WIN, TILE_SYSCTRL, 0);
-    return peek(sys_core_reg(cid, CCTRL_HALTED));
+    return peek(core_portal(cid) + CCTRL_HALTED);
 }
 
 void drv_core_send_ipi(int cid, int mask) {
-    vmm_map_win(SCRATCH_WIN, TILE_SYSCTRL, 0);
-    poke(sys_core_reg(cid, CCTRL_IPI), mask);
+    poke(core_portal(cid) + CCTRL_IPI, mask);
 }
 
 void drv_core_boot_program(int cid, int *code, int n_words, int entry_addr,
                            int irq_vec, int irq_en) {
     int i;
-    vmm_map_win(SCRATCH_WIN, TILE_SYSCTRL, 0);
-    poke(sys_core_reg(cid, CCTRL_RST), 1);
-    poke(sys_core_reg(cid, CCTRL_LOAD_ADDR), 0);
-    poke(sys_core_reg(cid, CCTRL_LOAD_DATA), entry_addr);
-    poke(sys_core_reg(cid, CCTRL_LOAD_ADDR), entry_addr);
-    for (i = 0; i < n_words; i++) poke(sys_core_reg(cid, CCTRL_LOAD_DATA), code[i]);
+    int p = core_portal(cid);
+    poke(p + CCTRL_RST, 1);
+    poke(p + CCTRL_LOAD_ADDR, 0);
+    poke(p + CCTRL_LOAD_DATA, entry_addr);
+    poke(p + CCTRL_LOAD_ADDR, entry_addr);
+    for (i = 0; i < n_words; i++) poke(p + CCTRL_LOAD_DATA, code[i]);
     if (irq_vec != 0) {
-        poke(sys_core_reg(cid, CCTRL_INT_VEC), irq_vec);
-        poke(sys_core_reg(cid, CCTRL_INT_EN), irq_en);
+        poke(p + CCTRL_INT_VEC, irq_vec);
+        poke(p + CCTRL_INT_EN, irq_en);
     }
-    poke(sys_core_reg(cid, CCTRL_RST), 0);
+    poke(p + CCTRL_RST, 0);
 }
 
 void smp_mark_core_state(int cid, int st) {
@@ -95,16 +98,16 @@ void drv_smp_boot_all(void) {
 
     int cid;
     for (cid = 1; cid < nc; cid++) {
-        vmm_map_win(SCRATCH_WIN, TILE_SYSCTRL, 0);
-        poke(sys_core_reg(cid, CCTRL_RST), 1);
-        poke(sys_core_reg(cid, CCTRL_LOAD_ADDR), 0);
-        poke(sys_core_reg(cid, CCTRL_LOAD_DATA), 0x40); /* _start entry */
-        poke(sys_core_reg(cid, CCTRL_LOAD_ADDR), 0x40);
+        int p = core_portal(cid);
+        poke(p + CCTRL_RST, 1);
+        poke(p + CCTRL_LOAD_ADDR, 0);
+        poke(p + CCTRL_LOAD_DATA, 0x40); /* _start entry */
+        poke(p + CCTRL_LOAD_ADDR, 0x40);
         int addr;
         for (addr = 0x40; addr < klen; addr++) {
-            poke(sys_core_reg(cid, CCTRL_LOAD_DATA), peek(addr));
+            poke(p + CCTRL_LOAD_DATA, peek(addr));
         }
-        poke(sys_core_reg(cid, CCTRL_RST), 0);
+        poke(p + CCTRL_RST, 0);
     }
 
     /* Wait briefly for APs to come online */

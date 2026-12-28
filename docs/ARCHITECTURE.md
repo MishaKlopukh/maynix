@@ -11,6 +11,11 @@ Block Disk (maynix64.img / maynix32.img)
 1. **Stage-1 ROM (`boot/stage1_64.masm`, `boot/stage1_32.masm`)** loads at `0x0040`, verifies `MXBT` (`0x4D584254`), copies Stage-2 into `0xF800`, and jumps to `0xF800`.
 2. **Stage-2 (`boot/stage2.c`)** probes arch (`64`/`32`), `core_count`, and hardware tiles, writes `boot_info_t` (`MXBI` = `0x4D584249`) to `SHRAM[0x0000..0x000D]`, loads the kernel into `0x0040..`, and transfers control. The kernel then enumerates the authoritative `MSYS` descriptor table in shared System Control Tile `0x380`.
 
+MAYNIX uses compact portal 3 (`0xE60..0xE7F`) for System Control discovery
+and per-core boot blocks. Resource-aware `MXR2` programs may set requirement
+flag `2` to attach small hardware resources to portals `0..7` instead of
+consuming large mux windows; mappings are restored after execution.
+
 ## Muxer Window & Memory Bank Map (`include/maynix/hw.h`, `kernel/vmm.h`)
 Window size `WIN_SIZE` is architecture-scaled:
 - **MAYN64 (`__MAYN64__`)**: `WIN_SIZE = 0x100000` (**1Mw = 8 MB/window**, 9Mw mapped space `0x000000..0x8FFFFF`, default `LRAM = 256Kw/core`, default `SHRAM = 16Mw`)

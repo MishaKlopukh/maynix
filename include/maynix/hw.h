@@ -7,6 +7,11 @@
 
 #define MMIO_CORE_ID      0x000C
 #define MMIO_CORE_COUNT   0x000D
+#define MMIO_PORTAL_IDX   0x000E
+#define MMIO_PORTAL_CFG   0x000F
+#define PORTAL_BASE       0x0E00
+#define PORTAL_WORDS      32
+#define PORTAL_COUNT      8
 #define MMIO_OUT          0x0010
 #define MMIO_IN           0x0011
 #define MMIO_TIMER_CYCLES 0x0020
@@ -38,6 +43,8 @@
 #define SYS_WINDOW_COUNT   0x0004
 #define SYS_WINDOW_SIZE    0x0005
 #define SYS_SHRAM_WORDS    0x0006
+#define SYS_PORTAL_COUNT   0x0007
+#define SYS_PORTAL_WORDS   0x0008
 #define SYS_CORE_BASE      0x0100
 #define SYS_CORE_STRIDE    0x0020
 #define SYS_RESOURCE_BASE  0x1000
@@ -103,5 +110,17 @@ static int hw_is_64bit(void) {
 static int hw_core_id(void)    { return peek(MMIO_CORE_ID); }
 static int hw_core_count(void) { return peek(MMIO_CORE_COUNT); }
 static int hw_cycles(void)     { return peek(MMIO_TIMER_CYCLES); }
+static int portal_addr(int p, int x) { return PORTAL_BASE + p * PORTAL_WORDS + x; }
+static int portal_cfg_get(int p) {
+    poke(MMIO_PORTAL_IDX, p);
+    return peek(MMIO_PORTAL_CFG);
+}
+static void portal_cfg_set(int p, int cfg) {
+    poke(MMIO_PORTAL_IDX, p);
+    poke(MMIO_PORTAL_CFG, cfg);
+}
+static void portal_map(int p, int tile, int base) {
+    portal_cfg_set(p, (int)0x80000000 | ((tile & 0xFFF) << 16) | (base & 0xFFFF));
+}
 
 #endif

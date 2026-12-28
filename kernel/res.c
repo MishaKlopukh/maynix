@@ -41,19 +41,20 @@ static void res_probe_hw(void) {
     g_hw.fb_w        = 640;
     g_hw.fb_h        = 480;
 
-    /* Enumerate the shared System Control descriptor table. */
-    vmm_map_win(SCRATCH_WIN, TILE_SYSCTRL, 0);
+    /* Enumerate through compact portal 3; each descriptor fits its 32-word aperture. */
+    portal_map(3, TILE_SYSCTRL, 0);
     g_hw_resource_count = 0;
-    if (peek(SCRATCH_BASE + SYS_MAGIC) == MSYS_MAGIC) {
-        int n = peek(SCRATCH_BASE + SYS_RESOURCE_COUNT);
+    if (peek(portal_addr(3, SYS_MAGIC)) == MSYS_MAGIC) {
+        int n = peek(portal_addr(3, SYS_RESOURCE_COUNT));
         if (n > RES_MAX_DESCRIPTORS) n = RES_MAX_DESCRIPTORS;
-        g_hw.n_cores = peek(SCRATCH_BASE + SYS_CORE_COUNT);
+        g_hw.n_cores = peek(portal_addr(3, SYS_CORE_COUNT));
         g_hw.n_mailboxes = g_hw.n_uarts = g_hw.n_blks = 0;
         g_hw.n_divs = g_hw.n_fpus = g_hw.n_xalus = 0;
         g_hw.has_dma = g_hw.has_fb = g_hw.has_ps2 = 0;
         int i;
         for (i = 0; i < n; i++) {
-            int b = SCRATCH_BASE + SYS_RESOURCE_BASE + i * SYS_RESOURCE_STRIDE;
+            portal_map(3, TILE_SYSCTRL, SYS_RESOURCE_BASE + i * SYS_RESOURCE_STRIDE);
+            int b = portal_addr(3, 0);
             hw_resource_t *d = &g_hw_resources[g_hw_resource_count++];
             d->class_id = peek(b + 0); d->instance = peek(b + 1);
             d->tile = peek(b + 2); d->caps = peek(b + 3);
@@ -70,6 +71,7 @@ static void res_probe_hw(void) {
             else if (d->class_id == MAYN_RES_INPUT) g_hw.has_ps2 = 1;
             else if (d->class_id == MAYN_RES_XALU) g_hw.n_xalus++;
         }
+        portal_map(3, TILE_SYSCTRL, 0);
     }
 }
 
@@ -85,24 +87,28 @@ int res_find_class(int class_id, int instance) {
  * remain per-core and are restored by the executable loader. */
 int res_bind_manifest(int owner, mexe_resource_req_t *req, int nreq,
                       int first_window, int last_window) {
-    int map_desc[8], map_win[8], nmap = 0;
-    int r, i, next_auto = first_window, failed = 0;
+    int map_desc[8], map_slot[8], map_portal[8], nmap = 0;
+    int r, i, next_auto = first_window, next_portal = 0, failed = 0;
     if (owner <= 0 || nreq < 0 || nreq > MEXE_RES_MAX_REQS) return -1;
     res_lock();
     for (r = 0; r < nreq; r++) {
         int got = 0;
         int want = req[r].preferred;
+        int use_portal = (req[r].flags & MEXE_RES_F_PORTAL) != 0;
         int win = req[r].first_window;
         if (want < req[r].minimum) want = req[r].minimum;
         if (want > req[r].maximum) want = req[r].maximum;
-        if (win == MEXE_RES_AUTO_WIN) win = next_auto;
-        if (win < first_window || win > last_window) { failed = 1; break; }
+        if (win == MEXE_RES_AUTO_WIN) win = use_portal ? next_portal : next_auto;
+        if (use_portal) {
+            if (win < 0 || win >= PORTAL_COUNT) { failed = 1; break; }
+        } else if (win < first_window || win > last_window) { failed = 1; break; }
         for (i = 0; i < g_hw_resource_count && got < want; i++) {
             hw_resource_t *d = &g_hw_resources[i];
             int policy, cur_owner;
             if (d->class_id != req[r].class_id) continue;
             if ((d->caps & req[r].capabilities) != req[r].capabilities) continue;
-            if (win + got > last_window || nmap >= 8) break;
+            if ((use_portal && win + got >= PORTAL_COUNT) ||
+                (!use_portal && win + got > last_window) || nmap >= 8) break;
             policy = d->policy;
             cur_owner = peek(RES_POOL_BASE + 32 + i);
             if ((policy & MAYN_RES_EXCLUSIVE) && cur_owner != 0) continue;
@@ -110,12 +116,15 @@ int res_bind_manifest(int owner, mexe_resource_req_t *req, int nreq,
                 poke(RES_POOL_BASE + 32 + i, owner);
             }
             map_desc[nmap] = i;
-            map_win[nmap] = win + got;
+            map_slot[nmap] = win + got;
+            map_portal[nmap] = use_portal;
             nmap++;
             got++;
         }
         if (got < req[r].minimum) { failed = 1; break; }
-        if (win + got > next_auto) next_auto = win + got;
+        if (use_portal) {
+            if (win + got > next_portal) next_portal = win + got;
+        } else if (win + got > next_auto) next_auto = win + got;
     }
     if (failed) {
         for (i = 0; i < g_hw_resource_count; i++)
@@ -125,8 +134,10 @@ int res_bind_manifest(int owner, mexe_resource_req_t *req, int nreq,
         return -1;
     }
     res_unlock();
-    for (i = 0; i < nmap; i++)
-        vmm_map_win(map_win[i], g_hw_resources[map_desc[i]].tile, 0);
+    for (i = 0; i < nmap; i++) {
+        if (map_portal[i]) portal_map(map_slot[i], g_hw_resources[map_desc[i]].tile, 0);
+        else vmm_map_win(map_slot[i], g_hw_resources[map_desc[i]].tile, 0);
+    }
     return 0;
 }
 
