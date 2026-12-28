@@ -64,7 +64,7 @@ static void res_probe_hw(void) {
             else if (d->class_id == MAYN_RES_MBOX) g_hw.n_mailboxes++;
             else if (d->class_id == MAYN_RES_UART) g_hw.n_uarts++;
             else if (d->class_id == MAYN_RES_STORAGE) g_hw.n_blks++;
-            else if (d->class_id == MAYN_RES_DMA) g_hw.has_dma = 1;
+            else if (d->class_id == MAYN_RES_DMA) g_hw.has_dma++;
             else if (d->class_id == MAYN_RES_DIV) g_hw.n_divs++;
             else if (d->class_id == MAYN_RES_FPU) g_hw.n_fpus++;
             else if (d->class_id == MAYN_RES_DISPLAY) { g_hw.has_fb = 1; g_hw.fb_w = d->capacity & 0xFFFF; g_hw.fb_h = (d->capacity >> 16) & 0xFFFF; }
@@ -199,7 +199,7 @@ static int res_kind_limit(int kind) {
     if (kind == R_KIND_DIV)       n = g_hw.n_divs;
     else if (kind == R_KIND_FPU)  n = g_hw.n_fpus;
     else if (kind == R_KIND_XALU) n = g_hw.n_xalus;
-    else if (kind == R_KIND_DMA)  n = g_hw.has_dma ? 1 : 0;
+    else if (kind == R_KIND_DMA)  n = g_hw.has_dma;
     if (n > RES_MAX_UNITS) n = RES_MAX_UNITS;
     return n;
 }

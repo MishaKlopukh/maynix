@@ -17,6 +17,9 @@
 #else
 #define CC_HEAP_BASE 0x2400
 #include "../include/libc/selfhost.h"
+#ifndef __MAYN_MEX2__
+#define MAYN_SHRAM_DAEMON 1
+#endif
 #endif
 
 #define MOBJ_MAGIC      0x4D4F424A
@@ -31,7 +34,7 @@
 #define RELOC_SWI64_SRC 3
 #define RELOC_SWI64_DST 4
 
-#ifdef __MAYN__
+#ifdef MAYN_SHRAM_DAEMON
 #define MAX_INPUTS     16
 #define MAX_SYMS       96
 #define MAX_RELOCS     256
@@ -39,16 +42,23 @@
 #define LD_NAME_LEN    36
 #else
 #define MAX_INPUTS     64
-#define MAX_SYMS       2048
-#define MAX_RELOCS     32768
-#define MAX_WORDS      65536
-#define LD_NAME_LEN    64
+#define MAX_SYMS       4096
+#define MAX_RELOCS     65536
+#define MAX_WORDS      131072
+#define LD_NAME_LEN    48
 #endif
 
 typedef struct {
     char     name[LD_NAME_LEN];
     uint64_t addr;
+    int      next_hash;
 } sym_t;
+
+static int ld_sym_hash(const char *s) {
+    int h = 5381;
+    for (int i = 0; s[i]; i++) h = ((h << 5) + h) ^ (unsigned char)s[i];
+    return h & 255;
+}
 
 typedef struct {
     char        name[LD_NAME_LEN];
@@ -59,7 +69,7 @@ typedef struct {
     const char *src_file;
 } reloc_t;
 
-#ifdef __MAYN__
+#ifdef MAYN_SHRAM_DAEMON
 static int g_ld_in_pos = 0;
 static int g_ld_out_pos = 0;
 
@@ -76,6 +86,24 @@ static void write_be(FILE *f, uint64_t v, int is64) {
 static int64_t sign_extend(uint64_t v, int is64) {
     (void)is64;
     return v;
+}
+#else
+#ifdef __MAYN_MEX2__
+static uint64_t read_be(FILE *f, int is64) {
+    (void)is64;
+    uint64_t v = 0;
+    if (fread(&v, 1, 1, f) != 1) return 0;
+    return v;
+}
+
+static void write_be(FILE *f, uint64_t v, int is64) {
+    (void)is64;
+    fwrite(&v, 1, 1, f);
+}
+
+static int64_t sign_extend(uint64_t v, int is64) {
+    (void)is64;
+    return (int64_t)v;
 }
 #else
 static uint64_t read_be(FILE *f, int is64) {
@@ -98,6 +126,7 @@ static int64_t sign_extend(uint64_t v, int is64) {
     if (is64) return (int64_t)v;
     return (int64_t)(int32_t)(uint32_t)v;
 }
+#endif
 #endif
 
 static void read_name8(FILE *f, int is64, char *out) {
@@ -149,7 +178,7 @@ int main(int argc, char **argv) {
     int resource_reqs[MEXE_RES_MAX_REQS * MEXE_RES_REQ_WORDS];
     int n_resource_reqs = 0;
 
-#if defined(__MAYN__) && !defined(__MAYN_MEX2__)
+#ifdef MAYN_SHRAM_DAEMON
     (void)argc; (void)argv; (void)out_path; (void)sym_path;
     sh_libc_init();
     for (;;) {
@@ -166,26 +195,60 @@ int main(int argc, char **argv) {
         entry_sym = fmt_mexe ? "_mexe_entry" : "_start";
         for (int i = 0; i < n_inputs && i < MAX_INPUTS; i++) inputs[i] = "<mobj>";
 #else
+    int explicit_org = 0, explicit_entry = 0;
 #ifdef __MAYN_MEX2__
     sh_libc_init();
     argc = sh_sys3(24, 0, 0, 0);
     char *mex_av[16];
     for (int i = 0; i < argc && i < 16; i++) mex_av[i] = (char *)sh_sys3(25, i, 0, 0);
     argv = mex_av;
+#ifdef __MAYN32__
+    is64 = 0;
+    org_addr = 0x300000;
+#else
+    is64 = 1;
+    org_addr = 0x600000;
+#endif
+    fmt_mexe = 1;
+    entry_sym = "_mexe_entry";
+#else
+    (void)explicit_org; (void)explicit_entry;
 #endif
     for (int i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "-64") == 0) is64 = 1;
-        else if (strcmp(argv[i], "-32") == 0) is64 = 0;
-        else if ((strcmp(argv[i], "--base") == 0 || strcmp(argv[i], "--org") == 0) && i + 1 < argc)
+        if (strcmp(argv[i], "-64") == 0) {
+            is64 = 1;
+#ifdef __MAYN_MEX2__
+            if (!explicit_org && fmt_mexe) org_addr = 0x600000;
+#endif
+        }
+        else if (strcmp(argv[i], "-32") == 0) {
+            is64 = 0;
+#ifdef __MAYN_MEX2__
+            if (!explicit_org && fmt_mexe) org_addr = 0x300000;
+#endif
+        }
+        else if ((strcmp(argv[i], "--base") == 0 || strcmp(argv[i], "--org") == 0) && i + 1 < argc) {
             org_addr = strtoull(argv[++i], NULL, 0);
-        else if (strcmp(argv[i], "--entry") == 0 && i + 1 < argc) entry_sym = argv[++i];
+            explicit_org = 1;
+        }
+        else if (strcmp(argv[i], "--entry") == 0 && i + 1 < argc) {
+            entry_sym = argv[++i];
+            explicit_entry = 1;
+        }
         else if (strcmp(argv[i], "-f") == 0 && i + 1 < argc) {
             i++;
             fmt_mexe = (strcmp(argv[i], "mexe") == 0);
+#ifdef __MAYN_MEX2__
+            if (!fmt_mexe) {
+                if (!explicit_org) org_addr = 0x40;
+                if (!explicit_entry) entry_sym = "_start";
+            }
+#endif
         }
         else if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) out_path = argv[++i];
         else if (strcmp(argv[i], "-s") == 0 && i + 1 < argc) sym_path = argv[++i];
         else if (strcmp(argv[i], "--require") == 0 && i + 1 < argc) {
+#ifndef __MAYN__
             int *r;
             if (n_resource_reqs >= MEXE_RES_MAX_REQS) {
                 fprintf(stderr, "maynix_ld: at most %d resource requirements are supported\n", MEXE_RES_MAX_REQS);
@@ -198,6 +261,9 @@ int main(int argc, char **argv) {
                 return 1;
             }
             n_resource_reqs++;
+#else
+            i++;
+#endif
         }
         else if (n_inputs < MAX_INPUTS) inputs[n_inputs++] = argv[i];
     }
@@ -208,14 +274,17 @@ int main(int argc, char **argv) {
     }
 #endif
 
-    uint64_t *code   = calloc(MAX_WORDS, sizeof(uint64_t));
-    sym_t    *syms   = calloc(MAX_SYMS, sizeof(sym_t));
-    reloc_t  *relocs = calloc(MAX_RELOCS, sizeof(reloc_t));
+    int sym_buckets[256];
+    for (int b = 0; b < 256; b++) sym_buckets[b] = -1;
+    size_t cap_code = 256, cap_syms = 64, cap_relocs = 128;
+    uint64_t *code   = calloc(cap_code, sizeof(uint64_t));
+    sym_t    *syms   = calloc(cap_syms, sizeof(sym_t));
+    reloc_t  *relocs = calloc(cap_relocs, sizeof(reloc_t));
     size_t n_code = 0, n_syms = 0, n_relocs = 0;
     int err = (!code || !syms || !relocs) ? 1 : 0;
 
     for (int fidx = 0; fidx < n_inputs && !err; fidx++) {
-#ifdef __MAYN__
+#ifdef MAYN_SHRAM_DAEMON
         FILE *f = (FILE *)0;
 #else
         FILE *f = fopen(inputs[fidx], "rb");
@@ -245,13 +314,29 @@ int main(int argc, char **argv) {
             fprintf(stderr, "maynix_ld: linked output exceeds %d words\n", MAX_WORDS);
             err = 1;
         }
+        if (!err && n_code + (size_t)obj_code > cap_code) {
+            while (cap_code < n_code + (size_t)obj_code) cap_code *= 2;
+            code = realloc(code, cap_code * sizeof(uint64_t));
+            if (!code) { fprintf(stderr, "maynix_ld: out of memory\n"); err = 1; }
+        }
+        if (!err && n_syms + (size_t)obj_syms > cap_syms) {
+            while (cap_syms < n_syms + (size_t)obj_syms) cap_syms *= 2;
+            syms = realloc(syms, cap_syms * sizeof(sym_t));
+            if (!syms) { fprintf(stderr, "maynix_ld: out of memory\n"); err = 1; }
+        }
+        if (!err && n_relocs + (size_t)obj_relocs > cap_relocs) {
+            while (cap_relocs < n_relocs + (size_t)obj_relocs) cap_relocs *= 2;
+            relocs = realloc(relocs, cap_relocs * sizeof(reloc_t));
+            if (!relocs) { fprintf(stderr, "maynix_ld: out of memory\n"); err = 1; }
+        }
         for (uint64_t i = 0; !err && i < obj_code; i++) code[n_code++] = read_be(f, is64);
 
         for (uint64_t i = 0; !err && i < obj_syms; i++) {
             char nm[LD_NAME_LEN];
             read_name8(f, is64, nm);
             uint64_t off = read_be(f, is64);
-            for (size_t s = 0; s < n_syms; s++) {
+            int hb = ld_sym_hash(nm);
+            for (int s = sym_buckets[hb]; s >= 0; s = syms[s].next_hash) {
                 if (strcmp(syms[s].name, nm) == 0) {
                     fprintf(stderr, "maynix_ld: duplicate symbol '%s'\n", nm);
                     err = 1; break;
@@ -261,6 +346,8 @@ int main(int argc, char **argv) {
             if (!err) {
                 strcpy(syms[n_syms].name, nm);
                 syms[n_syms].addr = org_addr + sec_base + off;
+                syms[n_syms].next_hash = sym_buckets[hb];
+                sym_buckets[hb] = (int)n_syms;
                 n_syms++;
             }
         }
@@ -280,7 +367,7 @@ int main(int argc, char **argv) {
             relocs[n_relocs].src_file  = inputs[fidx];
             n_relocs++;
         }
-#ifndef __MAYN__
+#ifndef MAYN_SHRAM_DAEMON
         fclose(f);
 #endif
     }
@@ -291,8 +378,9 @@ int main(int argc, char **argv) {
             sym_addr = relocs[r].sec_base;
         } else {
             int found = -1;
-            for (size_t s = 0; s < n_syms; s++) {
-                if (strcmp(relocs[r].name, syms[s].name) == 0) { found = (int)s; break; }
+            int hb = ld_sym_hash(relocs[r].name);
+            for (int s = sym_buckets[hb]; s >= 0; s = syms[s].next_hash) {
+                if (strcmp(relocs[r].name, syms[s].name) == 0) { found = s; break; }
             }
             if (found < 0) {
                 fprintf(stderr, "maynix_ld: undefined symbol '%s'\n", relocs[r].name);
@@ -326,7 +414,7 @@ int main(int argc, char **argv) {
         }
     }
 
-#if defined(__MAYN__) && !defined(__MAYN_MEX2__)
+#ifdef MAYN_SHRAM_DAEMON
     if (!err) {
         FILE *out = (FILE *)0;
         if (fmt_mexe) {

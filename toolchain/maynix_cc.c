@@ -27,6 +27,9 @@
 #include <string.h>
 #else
 #include "../include/libc/selfhost.h"
+#ifndef __MAYN_MEX2__
+#define MAYN_SHRAM_DAEMON 1
+#endif
 #endif
 
 /* -------------------------------------------------------------------------- */
@@ -78,12 +81,19 @@ static void sb_append(sbuf_t *sb, const char *s, size_t n) {
     sb->data[sb->len] = '\0';
 }
 
-static void sb_putc(sbuf_t *sb, char c) { sb_append(sb, &c, 1); }
+static void sb_putc(sbuf_t *sb, char c) {
+    if (sb->len + 2 <= sb->cap) {
+        sb->data[sb->len++] = c;
+        sb->data[sb->len] = '\0';
+        return;
+    }
+    sb_append(sb, &c, 1);
+}
 
 /* -------------------------------------------------------------------------- */
 /* Preprocessor (#include, #define, #ifdef/#ifndef/#else/#endif)              */
 /* -------------------------------------------------------------------------- */
-#ifdef __MAYN__
+#ifdef MAYN_SHRAM_DAEMON
 #define MAX_MACROS   128
 #define CC_NAME_LEN  24
 #define CC_BODY_LEN  64
@@ -91,7 +101,7 @@ static void sb_putc(sbuf_t *sb, char c) { sb_append(sb, &c, 1); }
 #define MAX_LINITS   16
 #else
 #define MAX_MACROS   512
-#define CC_NAME_LEN  64
+#define CC_NAME_LEN  48
 #define CC_BODY_LEN  256
 #define MAX_ARGS     16
 #define MAX_LINITS   64
@@ -104,9 +114,15 @@ typedef struct {
 static macro_t *pp_macros = NULL;
 static int      n_pp_macros = 0;
 
+#ifdef __MAYN_MEX2__
+static char mex_abuf[16 * 64];
+static char *mex_av[16];
+#endif
+
 static macro_t *pp_find(const char *name) {
+    char c0 = name[0];
     for (int i = n_pp_macros - 1; i >= 0; i--) {
-        if (strcmp(pp_macros[i].name, name) == 0) return &pp_macros[i];
+        if (pp_macros[i].name[0] == c0 && strcmp(pp_macros[i].name, name) == 0) return &pp_macros[i];
     }
     return NULL;
 }
@@ -122,7 +138,7 @@ static void pp_define(const char *name, const char *body) {
 }
 
 static char *read_file_text(const char *path) {
-#ifdef __MAYN__
+#ifdef MAYN_SHRAM_DAEMON
     (void)path;
     int len = peek(CC_IPC_BASE + 3);
     char *buf = (char *)malloc(len + 2);
@@ -172,6 +188,86 @@ static void pp_expand_line(sbuf_t *out, const char *line, int depth) {
     sb_putc(out, '\n');
 }
 
+static int pp_eval_or(const char **ps);
+
+static int pp_eval_prim(const char **ps) {
+    const char *s = *ps;
+    while (*s == ' ' || *s == '\t') s++;
+    if (*s == '!') {
+        s++;
+        *ps = s;
+        return !pp_eval_prim(ps);
+    }
+    if (*s == '(') {
+        s++;
+        *ps = s;
+        int v = pp_eval_or(ps);
+        s = *ps;
+        while (*s == ' ' || *s == '\t') s++;
+        if (*s == ')') s++;
+        *ps = s;
+        return v;
+    }
+    if (strncmp(s, "defined", 7) == 0 && !isalnum((unsigned char)s[7]) && s[7] != '_') {
+        s += 7;
+        while (*s == ' ' || *s == '\t') s++;
+        int paren = 0;
+        if (*s == '(') { paren = 1; s++; while (*s == ' ' || *s == '\t') s++; }
+        char name[64]; int k = 0;
+        while ((isalnum((unsigned char)*s) || *s == '_') && k < 63) name[k++] = *s++;
+        name[k] = '\0';
+        if (paren) { while (*s == ' ' || *s == '\t') s++; if (*s == ')') s++; }
+        *ps = s;
+        return pp_find(name) != NULL;
+    }
+    if (isdigit((unsigned char)*s)) {
+        char *endp = NULL;
+        int64_t v = strtoll(s, &endp, 0);
+        *ps = (endp && endp > s) ? endp : (s + 1);
+        return v != 0;
+    }
+    if (isalpha((unsigned char)*s) || *s == '_') {
+        char name[64]; int k = 0;
+        while ((isalnum((unsigned char)*s) || *s == '_') && k < 63) name[k++] = *s++;
+        name[k] = '\0';
+        *ps = s;
+        macro_t *m = pp_find(name);
+        if (!m) return 0;
+        if (!m->body[0]) return 1;
+        return strtoll(m->body, NULL, 0) != 0;
+    }
+    *ps = s;
+    return 0;
+}
+
+static int pp_eval_and(const char **ps) {
+    int v = pp_eval_prim(ps);
+    for (;;) {
+        const char *s = *ps;
+        while (*s == ' ' || *s == '\t') s++;
+        if (s[0] == '&' && s[1] == '&') {
+            s += 2; *ps = s;
+            int r = pp_eval_prim(ps);
+            v = (v && r) ? 1 : 0;
+        } else { *ps = s; break; }
+    }
+    return v;
+}
+
+static int pp_eval_or(const char **ps) {
+    int v = pp_eval_and(ps);
+    for (;;) {
+        const char *s = *ps;
+        while (*s == ' ' || *s == '\t') s++;
+        if (s[0] == '|' && s[1] == '|') {
+            s += 2; *ps = s;
+            int r = pp_eval_and(ps);
+            v = (v || r) ? 1 : 0;
+        } else { *ps = s; break; }
+    }
+    return v;
+}
+
 static void preprocess_file(sbuf_t *out, const char *path, int inc_depth) {
     if (inc_depth > 16) die("#include recursion too deep");
     char *txt = read_file_text(path);
@@ -206,19 +302,9 @@ static void preprocess_file(sbuf_t *out, const char *path, int inc_depth) {
                 cond_stack[cond_sp++] = active;
                 active = active && (pp_find(name) == NULL);
             } else if (strncmp(s, "if", 2) == 0 && (isspace((unsigned char)s[2]) || s[2] == '(')) {
-                s += 2; while (*s == ' ' || *s == '\t') s++;
-                int cond = 0;
-                if (active) {
-                    if (strncmp(s, "defined", 7) == 0) {
-                        s += 7; while (*s == ' ' || *s == '\t' || *s == '(') s++;
-                        char name[64]; int k = 0;
-                        while ((isalnum((unsigned char)*s) || *s == '_') && k < 63) name[k++] = *s++;
-                        name[k] = '\0';
-                        cond = (pp_find(name) != NULL);
-                    } else if (isdigit((unsigned char)*s)) {
-                        cond = (strtoll(s, NULL, 0) != 0);
-                    }
-                }
+                s += 2;
+                const char *es = s;
+                int cond = active ? pp_eval_or(&es) : 0;
                 cond_stack[cond_sp++] = active;
                 active = active && cond;
             } else if (strncmp(s, "else", 4) == 0 && (s[4] == '\0' || isspace((unsigned char)s[4]))) {
@@ -243,7 +329,7 @@ static void preprocess_file(sbuf_t *out, const char *path, int inc_depth) {
                 while (bl > 0 && isspace((unsigned char)body[bl - 1])) body[--bl] = '\0';
                 pp_define(name, body);
             } else if (active && strncmp(s, "include", 7) == 0 && isspace((unsigned char)s[7])) {
-#ifndef __MAYN__
+#ifndef MAYN_SHRAM_DAEMON
                 s += 7; while (*s == ' ' || *s == '\t') s++;
                 if (*s == '"' || *s == '<') {
                     char endc = (*s == '"') ? '"' : '>';
@@ -275,6 +361,11 @@ static void preprocess_file(sbuf_t *out, const char *path, int inc_depth) {
                                 ep = col ? (col + 1) : (ep + dlen);
                             }
                         }
+                    }
+                    if (!found) {
+                        snprintf(try_path, sizeof(try_path), "/include/%s", inc);
+                        FILE *tf = fopen(try_path, "rb");
+                        if (tf) { fclose(tf); preprocess_file(out, try_path, inc_depth + 1); found = 1; }
                     }
                     if (!found) {
                         snprintf(try_path, sizeof(try_path), "include/%s", inc);
@@ -533,7 +624,7 @@ typedef struct {
     int     arr_sz; /* 0 if not array */
 } field_t;
 
-#ifdef __MAYN__
+#ifdef MAYN_SHRAM_DAEMON
 #define MAX_STRUCTS  8
 #define MAX_FIELDS   8
 #define MAX_TYPEDEFS 16
@@ -577,15 +668,17 @@ static int find_struct(const char *name) {
 }
 
 static int find_typedef(const char *name) {
+    char c0 = name[0];
     for (int i = 0; i < n_typedefs; i++) {
-        if (strcmp(typedefs[i].name, name) == 0) return i;
+        if (typedefs[i].name[0] == c0 && strcmp(typedefs[i].name, name) == 0) return i;
     }
     return -1;
 }
 
 static int find_enum(const char *name, int64_t *val) {
+    char c0 = name[0];
     for (int i = n_enums - 1; i >= 0; i--) {
-        if (strcmp(enum_consts[i].name, name) == 0) { *val = enum_consts[i].val; return 1; }
+        if (enum_consts[i].name[0] == c0 && strcmp(enum_consts[i].name, name) == 0) { *val = enum_consts[i].val; return 1; }
     }
     return 0;
 }
@@ -640,49 +733,50 @@ static void emit(const char *fmt, ...) {
     asm_lines[n_asm_lines++] = strdup(buf);
 }
 
+static void peephole_backtrack(int *pi) {
+    int p = *pi - 1;
+    while (p >= 0 && !asm_lines[p]) p--;
+    *pi = (p >= 0) ? (p - 1) : -1;
+}
+
 static void peephole_optimize(void) {
     if (opt_level < 2) return;
-    int changed = 1;
-    while (changed) {
-        changed = 0;
-        for (int i = 0; i < n_asm_lines; i++) {
-            if (!asm_lines[i]) continue;
-            int j = i + 1;
-            while (j < n_asm_lines && !asm_lines[j]) j++;
-            if (j >= n_asm_lines) break;
+    for (int i = 0; i < n_asm_lines; i++) {
+        if (!asm_lines[i]) continue;
+        const char *a = asm_lines[i];
+        if (strcmp(a, "    SP+0 ~> SP") == 0 || strcmp(a, "    #RA ~> RA") == 0) {
+            free(asm_lines[i]); asm_lines[i] = NULL;
+            peephole_backtrack(&i); continue;
+        }
+        int j = i + 1;
+        while (j < n_asm_lines && !asm_lines[j]) j++;
+        if (j >= n_asm_lines) break;
+        const char *b = asm_lines[j];
 
-            const char *a = asm_lines[i];
-            const char *b = asm_lines[j];
-
-            if (strcmp(a, "    PUSH #RA") == 0 && strcmp(b, "    POP RB") == 0) {
-                free(asm_lines[i]); free(asm_lines[j]);
-                asm_lines[i] = strdup("    #RA ~> RB"); asm_lines[j] = NULL;
-                changed = 1; continue;
-            }
-            if (strcmp(a, "    PUSH #RA") == 0 && strcmp(b, "    POP RA") == 0) {
-                free(asm_lines[i]); free(asm_lines[j]);
-                asm_lines[i] = NULL; asm_lines[j] = NULL;
-                changed = 1; continue;
-            }
-            if (strncmp(a, "    JMP _L", 10) == 0) {
-                char expected[64];
-                snprintf(expected, sizeof(expected), "%s:", a + 8);
-                if (strcmp(b, expected) == 0) {
-                    free(asm_lines[i]); asm_lines[i] = NULL;
-                    changed = 1; continue;
-                }
-            }
-            if (strncmp(a, "    #RA ~> ", 11) == 0 && strncmp(b, "    #", 5) == 0) {
-                char expected[128];
-                snprintf(expected, sizeof(expected), "    #%s ~> RA", a + 11);
-                if (strcmp(b, expected) == 0) {
-                    free(asm_lines[j]); asm_lines[j] = NULL;
-                    changed = 1; continue;
-                }
-            }
-            if (strcmp(a, "    SP+0 ~> SP") == 0 || strcmp(a, "    #RA ~> RA") == 0) {
+        if (strcmp(a, "    PUSH #RA") == 0 && strcmp(b, "    POP RB") == 0) {
+            free(asm_lines[i]); free(asm_lines[j]);
+            asm_lines[i] = strdup("    #RA ~> RB"); asm_lines[j] = NULL;
+            peephole_backtrack(&i); continue;
+        }
+        if (strcmp(a, "    PUSH #RA") == 0 && strcmp(b, "    POP RA") == 0) {
+            free(asm_lines[i]); free(asm_lines[j]);
+            asm_lines[i] = NULL; asm_lines[j] = NULL;
+            peephole_backtrack(&i); continue;
+        }
+        if (strncmp(a, "    JMP _L", 10) == 0) {
+            char expected[64];
+            snprintf(expected, sizeof(expected), "%s:", a + 8);
+            if (strcmp(b, expected) == 0) {
                 free(asm_lines[i]); asm_lines[i] = NULL;
-                changed = 1; continue;
+                peephole_backtrack(&i); continue;
+            }
+        }
+        if (strncmp(a, "    #RA ~> ", 11) == 0 && strncmp(b, "    #", 5) == 0) {
+            char expected[128];
+            snprintf(expected, sizeof(expected), "    #%s ~> RA", a + 11);
+            if (strcmp(b, expected) == 0) {
+                free(asm_lines[j]); asm_lines[j] = NULL;
+                peephole_backtrack(&i); continue;
             }
         }
     }
@@ -701,11 +795,11 @@ struct expr {
     expr_kind_t kind;
     tok_kind_t  op;
     int64_t     num;
-    char        name[CC_NAME_LEN];
+    char       *name;
     expr_t     *lhs;
     expr_t     *rhs;
     expr_t     *third;   /* ternary else */
-    expr_t     *args[MAX_ARGS];
+    expr_t    **args;
     int         nargs;
 };
 
@@ -723,12 +817,12 @@ struct stmt {
     stmt_t     *s1;
     stmt_t     *s2;
     stmt_t     *next;
-    char        name[CC_NAME_LEN];
+    char       *name;
     ctype_t     ctype;
     int         arr_sz;
     int64_t     case_val;
     int         case_lbl;
-    expr_t     *inits[MAX_LINITS];
+    expr_t    **inits;
     int         n_inits;
 };
 
@@ -743,7 +837,7 @@ typedef struct {
     stmt_t *body;
 } func_t;
 
-#ifdef __MAYN__
+#ifdef MAYN_SHRAM_DAEMON
 #define MAX_LOCALS  32
 #define MAX_GLOBALS 32
 #define MAX_FUNCS   32
@@ -764,7 +858,7 @@ typedef struct {
     int     is_static;
     int     is_extern;
     int     size;      /* element count */
-    int64_t inits[MAX_GINITS];
+    int64_t *inits;
     int     n_inits;
 } global_t;
 
@@ -794,6 +888,33 @@ static stmt_t *new_stmt(stmt_kind_t k) {
     if (!s) die("out of memory");
     s->kind = k;
     return s;
+}
+
+static void free_expr(expr_t *e) {
+    if (!e) return;
+    free_expr(e->lhs);
+    free_expr(e->rhs);
+    free_expr(e->third);
+    for (int i = 0; i < e->nargs; i++) free_expr(e->args[i]);
+    if (e->args) free(e->args);
+    if (e->name) free(e->name);
+    free(e);
+}
+
+static void free_stmt(stmt_t *s) {
+    while (s) {
+        stmt_t *nx = s->next;
+        free_expr(s->e1);
+        free_expr(s->e2);
+        free_expr(s->e3);
+        for (int i = 0; i < s->n_inits; i++) free_expr(s->inits[i]);
+        if (s->inits) free(s->inits);
+        if (s->name) free(s->name);
+        free_stmt(s->s1);
+        free_stmt(s->s2);
+        free(s);
+        s = nx;
+    }
 }
 
 static const char *add_string(const char *s) {
@@ -944,7 +1065,7 @@ static expr_t *parse_primary(void) {
     }
     if (cur_tok.kind == TK_STR) {
         expr_t *e = new_expr(EX_STR);
-        snprintf(e->name, sizeof(e->name), "%s", add_string(cur_tok.text));
+        e->name = strdup(add_string(cur_tok.text));
         next_tok();
         return e;
     }
@@ -989,8 +1110,10 @@ static expr_t *parse_primary(void) {
         next_tok();
         if (accept(TK_LPAREN)) {
             expr_t *e = new_expr(EX_CALL);
-            snprintf(e->name, sizeof(e->name), "%s", name);
+            e->name = strdup(name);
             if (cur_tok.kind != TK_RPAREN) {
+                e->args = calloc(MAX_ARGS, sizeof(expr_t *));
+                if (!e->args) die("out of memory");
                 for (;;) {
                     if (e->nargs >= MAX_ARGS) die("too many call args");
                     e->args[e->nargs++] = parse_assign();
@@ -1001,7 +1124,7 @@ static expr_t *parse_primary(void) {
             return e;
         }
         expr_t *e = new_expr(EX_VAR);
-        snprintf(e->name, sizeof(e->name), "%s", name);
+        e->name = strdup(name);
         return e;
     }
     die("unexpected token in expression");
@@ -1021,7 +1144,7 @@ static expr_t *parse_postfix(void) {
             if (cur_tok.kind != TK_IDENT) die("expected field name");
             expr_t *n = new_expr(EX_MEMBER);
             n->op = op; n->lhs = e;
-            snprintf(n->name, sizeof(n->name), "%s", cur_tok.text);
+            n->name = strdup(cur_tok.text);
             next_tok();
             e = n;
         } else if (cur_tok.kind == TK_INC || cur_tok.kind == TK_DEC) {
@@ -1190,7 +1313,7 @@ static stmt_t *parse_decl_list(ctype_t base) {
         while (accept(TK_STAR)) ct = ct_inc(ct);
         if (cur_tok.kind != TK_IDENT) die("expected variable name");
         stmt_t *d = new_stmt(ST_DECL);
-        snprintf(d->name, sizeof(d->name), "%s", cur_tok.text);
+        d->name = strdup(cur_tok.text);
         d->ctype = ct;
         next_tok();
         if (accept(TK_LBRACK)) {
@@ -1201,6 +1324,8 @@ static stmt_t *parse_decl_list(ctype_t base) {
             }
             expect(TK_RBRACK, "']'");
             if (accept(TK_ASSIGN)) {
+                d->inits = calloc(MAX_LINITS, sizeof(expr_t *));
+                if (!d->inits) die("out of memory");
                 if (cur_tok.kind == TK_STR) {
                     size_t slen = strlen(cur_tok.text);
                     for (size_t k = 0; k <= slen && d->n_inits < MAX_LINITS; k++) {
@@ -1408,6 +1533,10 @@ static void parse_top(void) {
                 else g->size = (int)parse_const_int();
                 expect(TK_RBRACK, "']'");
                 if (accept(TK_ASSIGN)) {
+                    if (!g->inits) {
+                        g->inits = calloc(MAX_GINITS, sizeof(int64_t));
+                        if (!g->inits) die("out of memory");
+                    }
                     if (cur_tok.kind == TK_STR) {
                         size_t slen = strlen(cur_tok.text);
                         for (size_t k = 0; k <= slen && g->n_inits < MAX_GINITS; k++)
@@ -1425,6 +1554,10 @@ static void parse_top(void) {
                 }
                 if (g->size < 0) g->size = g->n_inits > 0 ? g->n_inits : 1;
             } else if (accept(TK_ASSIGN)) {
+                if (!g->inits) {
+                    g->inits = calloc(1, sizeof(int64_t));
+                    if (!g->inits) die("out of memory");
+                }
                 g->inits[0] = parse_const_int();
                 g->n_inits = 1;
             }
@@ -1552,15 +1685,17 @@ static int     loop_depth;
 static int new_lbl(void) { return lbl_seq++; }
 
 static local_t *find_local(const char *name) {
+    char c0 = name[0];
     for (int i = n_locals - 1; i >= 0; i--) {
-        if (strcmp(locals[i].name, name) == 0) return &locals[i];
+        if (locals[i].name[0] == c0 && strcmp(locals[i].name, name) == 0) return &locals[i];
     }
     return NULL;
 }
 
 static global_t *find_global(const char *name) {
+    char c0 = name[0];
     for (int i = 0; i < n_globals; i++) {
-        if (strcmp(globals[i].name, name) == 0) return &globals[i];
+        if (globals[i].name[0] == c0 && strcmp(globals[i].name, name) == 0) return &globals[i];
     }
     return NULL;
 }
@@ -2071,8 +2206,8 @@ static void gen_call(const expr_t *e, const char *dst) {
     if (strcmp(dst, "RA") != 0 && strcmp(dst, "DROP") != 0) emit("    #RA ~> %s", dst);
 }
 
-static void gen_expr(const expr_t *e, const char *dst) {
-    char s[64], sa[64], sb[64], sd[64];
+static void gen_expr_impl(const expr_t *e, const char *dst, char *scratch) {
+    char *s = scratch, *sa = scratch + 64, *sb = scratch + 128, *sd = scratch + 192;
 
     if (e->kind == EX_NUM) {
         if (strcmp(dst, "DROP") != 0) emit("    %lld ~> %s", (long long)e->num, dst);
@@ -2091,7 +2226,7 @@ static void gen_expr(const expr_t *e, const char *dst) {
         if (strcmp(dst, "DROP") == 0) return;
         local_t *l = find_local(e->name);
         if (l) {
-            fmt_fp_slot(s, sizeof(s), l->offset);
+            fmt_fp_slot(s, 64, l->offset);
             if (l->is_array || (ct_sid(l->ctype) >= 0 && ct_ptr(l->ctype) == 0))
                 emit("    %s ~> %s", s, dst);
             else
@@ -2110,7 +2245,7 @@ static void gen_expr(const expr_t *e, const char *dst) {
     }
     if (e->kind == EX_CALL) { gen_call(e, dst); return; }
     if (e->kind == EX_INDEX || e->kind == EX_MEMBER) {
-        if (opt_level >= 2 && strcmp(dst, "DROP") != 0 && fmt_simple_src(e, s, sizeof(s))) {
+        if (opt_level >= 2 && strcmp(dst, "DROP") != 0 && fmt_simple_src(e, s, 64)) {
             emit("    %s ~> %s", s, dst);
             return;
         }
@@ -2145,7 +2280,7 @@ static void gen_expr(const expr_t *e, const char *dst) {
     }
     if (e->kind == EX_POSTINC) {
         int delta = (e->op == TK_INC) ? 1 : -1;
-        if (fmt_simple_dst(e->lhs, sd, sizeof(sd))) {
+        if (fmt_simple_dst(e->lhs, sd, 64)) {
             if (strcmp(dst, "DROP") == 0) {
                 emit("    #%s ~> RA", sd);
                 if (delta > 0) emit("    RA+1 ~> %s", sd);
@@ -2183,7 +2318,7 @@ static void gen_expr(const expr_t *e, const char *dst) {
         }
         if (e->op == TK_INC || e->op == TK_DEC) {
             int delta = (e->op == TK_INC) ? 1 : -1;
-            if (fmt_simple_dst(e->lhs, sd, sizeof(sd))) {
+            if (fmt_simple_dst(e->lhs, sd, 64)) {
                 emit("    #%s ~> RA", sd);
                 if (delta > 0) emit("    RA+1 ~> %s", sd);
                 else           emit("    RA-1 ~> %s", sd);
@@ -2198,7 +2333,7 @@ static void gen_expr(const expr_t *e, const char *dst) {
             return;
         }
         const char *op_a = "#RA";
-        if (fmt_simple_src(e->lhs, sa, sizeof(sa))) op_a = sa;
+        if (fmt_simple_src(e->lhs, sa, 64)) op_a = sa;
         else gen_expr(e->lhs, "RA");
         if (e->op == TK_MINUS)      emit("    SUB 0, %s, %s", op_a, dst);
         else if (e->op == TK_PLUS)  { if (strcmp(dst, "DROP") != 0) emit("    %s ~> %s", op_a, dst); }
@@ -2207,7 +2342,7 @@ static void gen_expr(const expr_t *e, const char *dst) {
         return;
     }
     if (e->kind == EX_ASSIGN) {
-        if (fmt_simple_dst(e->lhs, sd, sizeof(sd))) {
+        if (fmt_simple_dst(e->lhs, sd, 64)) {
             if (e->op == TK_ASSIGN) {
                 gen_expr(e->rhs, sd);
                 if (strcmp(dst, sd) != 0 && strcmp(dst, "DROP") != 0) emit("    #%s ~> %s", sd, dst);
@@ -2245,7 +2380,7 @@ static void gen_expr(const expr_t *e, const char *dst) {
                              (e->op == TK_PIPEEQ) ? TK_PIPE : TK_CARET;
             char cur_src[64];
             snprintf(cur_src, sizeof(cur_src), "#%s", sd);
-            if (fmt_simple_src(e->rhs, sb, sizeof(sb))) emit_alu_binop(bop, cur_src, sb, sd);
+            if (fmt_simple_src(e->rhs, sb, 64)) emit_alu_binop(bop, cur_src, sb, sd);
             else { gen_expr(e->rhs, "RA"); emit_alu_binop(bop, cur_src, "#RA", sd); }
             if (strcmp(dst, "DROP") != 0) emit("    #%s ~> %s", sd, dst);
             return;
@@ -2313,11 +2448,11 @@ static void gen_expr(const expr_t *e, const char *dst) {
         if (e->op == TK_SLASH || e->op == TK_PERCENT) {
             int sh = 0;
             if (opt_level >= 2 && e->op == TK_SLASH && e->rhs->kind == EX_NUM && is_pow2(e->rhs->num, &sh)) {
-                if (fmt_simple_src(e->lhs, sa, sizeof(sa))) emit_signed_pow2_div(sa, sh, dst);
+                if (fmt_simple_src(e->lhs, sa, 64)) emit_signed_pow2_div(sa, sh, dst);
                 else { gen_expr(e->lhs, "RA"); emit_signed_pow2_div("#RA", sh, dst); }
                 return;
             }
-            if (fmt_simple_src(e->lhs, sa, sizeof(sa)) && fmt_simple_src(e->rhs, sb, sizeof(sb))) {
+            if (fmt_simple_src(e->lhs, sa, 64) && fmt_simple_src(e->rhs, sb, 64)) {
                 emit("    PUSH %s", sa);
                 emit("    PUSH %s", sb);
             } else {
@@ -2333,8 +2468,8 @@ static void gen_expr(const expr_t *e, const char *dst) {
             return;
         }
 
-        int simple_a = fmt_simple_src(e->lhs, sa, sizeof(sa));
-        int simple_b = fmt_simple_src(e->rhs, sb, sizeof(sb));
+        int simple_a = fmt_simple_src(e->lhs, sa, 64);
+        int simple_b = fmt_simple_src(e->rhs, sb, 64);
         if (simple_a && simple_b) { emit_alu_binop(e->op, sa, sb, dst); return; }
         if (!simple_a && simple_b) {
             if (opt_level >= 2 && (e->op == TK_PLUS || e->op == TK_MINUS || e->op == TK_STAR ||
@@ -2391,6 +2526,22 @@ static void gen_expr(const expr_t *e, const char *dst) {
         emit_alu_binop(e->op, "#RB", "#RA", dst);
         return;
     }
+}
+
+#ifdef __MAYN__
+static char gen_expr_scratch[256 * 128];
+static int gen_expr_depth;
+#endif
+static void gen_expr(const expr_t *e, const char *dst) {
+#ifdef __MAYN__
+    if (gen_expr_depth >= 128) die("expression nesting too deep");
+    char *scratch = gen_expr_scratch + 256 * gen_expr_depth++;
+    gen_expr_impl(e, dst, scratch);
+    gen_expr_depth--;
+#else
+    char scratch[256];
+    gen_expr_impl(e, dst, scratch);
+#endif
 }
 
 static void gen_stmt(stmt_t *s) {
@@ -2667,8 +2818,11 @@ int main(int argc, char **argv) {
     uint64_t org_addr = 0x40;
     uint64_t sp_addr  = 0xF000;
     int compile_only = 0;
-#if defined(__MAYN__) && !defined(__MAYN_MEX2__)
-    (void)argc; (void)argv;
+    int asm_only = 0;
+    int explicit_org = 0;
+
+#ifdef MAYN_SHRAM_DAEMON
+    (void)argc; (void)argv; (void)asm_only; (void)explicit_org;
     sh_libc_init();
     for (;;) {
     int magic = peek(CC_IPC_BASE);
@@ -2688,19 +2842,28 @@ int main(int argc, char **argv) {
 #ifdef __MAYN_MEX2__
     sh_libc_init();
     argc = sh_sys3(24, 0, 0, 0);
-    char *mex_av[16];
-    for (int i = 0; i < argc && i < 16; i++) mex_av[i] = (char *)sh_sys3(25, i, 0, 0);
+
+    for (int i = 0; i < argc && i < 16; i++) {
+        const char * raw = (const char *)sh_sys3(25, i, 0, 0);
+        char *dst = &mex_abuf[i * 64];
+        if (raw) { strncpy(dst, raw, 63); dst[63] = '\0'; }
+        else dst[0] = '\0';
+        mex_av[i] = dst;
+    }
     argv = mex_av;
+    soc_path = "/include/maynix/soc.masm";
+#else
+    (void)explicit_org;
+    (void)asm_only;
 #endif
-#ifndef __MAYN__
     const char *cli_defs[16];
     int n_cli_defs = 0;
-#endif
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) out_path = argv[++i];
         else if (strcmp(argv[i], "-c") == 0) compile_only = 1;
+        else if (strcmp(argv[i], "-S") == 0) asm_only = 1;
         else if (strcmp(argv[i], "--mexe") == 0) mexe_mode = 1;
-        else if (strcmp(argv[i], "--org") == 0 && i + 1 < argc) org_addr = strtoull(argv[++i], NULL, 0);
+        else if (strcmp(argv[i], "--org") == 0 && i + 1 < argc) { org_addr = strtoull(argv[++i], NULL, 0); explicit_org = 1; }
         else if (strcmp(argv[i], "--sp") == 0 && i + 1 < argc) sp_addr = strtoull(argv[++i], NULL, 0);
         else if (strcmp(argv[i], "--soc") == 0 && i + 1 < argc) soc_path = argv[++i];
         else if (argv[i][0] == '-' && argv[i][1] == 'D' && argv[i][2] != '\0') {
@@ -2710,15 +2873,35 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "-O1") == 0) opt_level = 1;
         else if (strcmp(argv[i], "-O2") == 0) opt_level = 2;
         else if (argv[i][0] == '-') {
-            fprintf(stderr, "Usage: %s [-c] [--mexe] [-O0|-O2] [--org addr] [--sp addr] [--soc path] [-o out.masm] input.c\n", argv[0]);
+            fprintf(stderr, "Usage: %s [-c] [-S] [--mexe] [-O0|-O2] [--org addr] [--sp addr] [--soc path] [-o out] input.c\n", argv[0]);
             return 1;
         } else {
             in_path = argv[i];
         }
     }
     if (!in_path) {
-        fprintf(stderr, "Usage: %s [-c] [--mexe] [-O0|-O2] [--org addr] [--sp addr] [--soc path] [-o out.masm] input.c\n", argv[0]);
+        fprintf(stderr, "Usage: %s [-c] [-S] [--mexe] [-O0|-O2] [--org addr] [--sp addr] [--soc path] [-o out] input.c\n", argv[0]);
         return 1;
+    }
+#endif
+
+#ifdef __MAYN_MEX2__
+    int mex2_driver = 0;
+    const char *final_out = out_path;
+    const char *masm_out = out_path;
+    if (!asm_only) {
+        int is_asm_ext = 0;
+        if (out_path) {
+            size_t ol = strlen(out_path);
+            if ((ol > 5 && strcmp(out_path + ol - 5, ".masm") == 0) ||
+                (ol > 2 && strcmp(out_path + ol - 2, ".s") == 0)) is_asm_ext = 1;
+        }
+        if (!is_asm_ext) {
+            mex2_driver = 1;
+            if (!explicit_org) mexe_mode = 1;
+            if (!final_out) final_out = compile_only ? "out.mo" : "a.out";
+            masm_out = "/tmp/_cc_tmp.masm";
+        }
     }
 #endif
 
@@ -2730,7 +2913,10 @@ int main(int argc, char **argv) {
 #ifdef __MAYN64__
     pp_define("__MAYN64__", "1");
 #endif
-#ifndef __MAYN__
+#ifdef __MAYN_MEX2__
+    if (mex2_driver && !explicit_org) pp_define("__MAYN_MEX2__", "1");
+#endif
+#ifndef MAYN_SHRAM_DAEMON
     for (int i = 0; i < n_cli_defs; i++) {
         char dname[64];
         const char *eq = strchr(cli_defs[i], '=');
@@ -2763,6 +2949,8 @@ int main(int argc, char **argv) {
     src_pos = 0; src_line = 1;
     next_tok();
     while (cur_tok.kind != TK_EOF) parse_top();
+    free(pp.data);
+    pp.data = NULL;
 
     for (int i = 0; i < n_funcs; i++) if (!funcs[i].is_proto) opt_stmt(funcs[i].body);
 
@@ -2776,7 +2964,10 @@ int main(int argc, char **argv) {
         emit(".org 0x%llx", (unsigned long long)org_addr);
         emit("_mexe_entry:");
         emit("    PUSH #RP");
+        emit("    PUSH 0");
+        emit("    PUSH 0");
         emit("    CALL fn_main");
+        emit("    SP+2 ~> SP");
         emit("    POP RP");
         emit("    RET");
     } else if (!compile_only) {
@@ -2784,6 +2975,8 @@ int main(int argc, char **argv) {
         emit("_start:");
         emit("    0x%llx ~> SP", (unsigned long long)sp_addr);
         emit("    0x%llx ~> FP", (unsigned long long)sp_addr);
+        emit("    PUSH 0");
+        emit("    PUSH 0");
         emit("    CALL fn_main");
         emit("    HALT");
     }
@@ -2809,6 +3002,8 @@ int main(int argc, char **argv) {
         emit("    #SP ~> FP");
         if (max_local_words > 0) emit("    SP-%d ~> SP", max_local_words);
         gen_stmt(fn->body);
+        free_stmt(fn->body);
+        fn->body = NULL;
         emit("_L%d:", cur_ret_lbl);
         emit("    #FP ~> SP");
         emit("    POP FP");
@@ -2821,22 +3016,22 @@ int main(int argc, char **argv) {
             emit("__rt_sdiv:");
             emit("    PUSH #RP");
             emit("    PUSH 19");
-            emit("    PUSH #SP+3");
-            emit("    PUSH #SP+3");
+            emit("    PUSH #SP+4");
+            emit("    PUSH #SP+4");
             emit("    PUSH 0");
             if (pp_find("__MAYN32__") != NULL) emit("    #0x80011 ~> IP");
-    else emit("    #0x100011 ~> IP");
+            else emit("    #0x100011 ~> IP");
             emit("    SP+4 ~> SP");
             emit("    POP RP");
             emit("    RET");
             emit("__rt_smod:");
             emit("    PUSH #RP");
             emit("    PUSH 20");
-            emit("    PUSH #SP+3");
-            emit("    PUSH #SP+3");
+            emit("    PUSH #SP+4");
+            emit("    PUSH #SP+4");
             emit("    PUSH 0");
             if (pp_find("__MAYN32__") != NULL) emit("    #0x80011 ~> IP");
-    else emit("    #0x100011 ~> IP");
+            else emit("    #0x100011 ~> IP");
             emit("    SP+4 ~> SP");
             emit("    POP RP");
             emit("    RET");
@@ -2875,7 +3070,7 @@ int main(int argc, char **argv) {
 
     peephole_optimize();
 
-#if defined(__MAYN__) && !defined(__MAYN_MEX2__)
+#ifdef MAYN_SHRAM_DAEMON
     int out_pos = 0;
     for (int i = 0; i < n_asm_lines; i++) {
         if (asm_lines[i]) {
@@ -2891,8 +3086,13 @@ int main(int argc, char **argv) {
     } /* daemon loop */
     return 0;
 #else
-    FILE *out = out_path ? fopen(out_path, "wb") : stdout;
-    if (!out) { perror(out_path); return 1; }
+#ifdef __MAYN_MEX2__
+    const char *write_target = masm_out;
+#else
+    const char *write_target = out_path;
+#endif
+    FILE *out = write_target ? fopen(write_target, "wb") : stdout;
+    if (!out) { perror(write_target); return 1; }
     for (int i = 0; i < n_asm_lines; i++) {
         if (asm_lines[i]) {
             fputs(asm_lines[i], out);
@@ -2900,8 +3100,40 @@ int main(int argc, char **argv) {
             free(asm_lines[i]);
         }
     }
-    if (out_path) fclose(out);
-    free(pp.data);
+    if (write_target) fclose(out);
+    free(asm_lines);
+    if (pp.data) free(pp.data);
+
+#ifdef __MAYN_MEX2__
+    if (mex2_driver) {
+        sh_heap_reset();
+        char cmd[192];
+        int st[4];
+        int as_opt = (opt_level > 0) ? 2 : 0;
+        if (compile_only) {
+            sh_sys3(6, (int)final_out, 0, 0);
+            snprintf(cmd, sizeof(cmd), "/bin/as -c -O%d -o %s %s", as_opt, final_out, masm_out);
+            sh_sys3(40, (int)cmd, 0, 0);
+            sh_sys3(6, (int)masm_out, 0, 0);
+            if (sh_sys3(21, (int)final_out, (int)st, 0) < 0) return 1;
+            return 0;
+        }
+        sh_sys3(6, (int)"/tmp/_cc_tmp.mo", 0, 0);
+        snprintf(cmd, sizeof(cmd), "/bin/as -c -O%d -o /tmp/_cc_tmp.mo %s", as_opt, masm_out);
+        sh_sys3(40, (int)cmd, 0, 0);
+        sh_sys3(6, (int)masm_out, 0, 0);
+        if (sh_sys3(21, (int)"/tmp/_cc_tmp.mo", (int)st, 0) < 0) return 1;
+        sh_sys3(6, (int)final_out, 0, 0);
+        if (explicit_org) {
+            snprintf(cmd, sizeof(cmd), "/bin/ld -f bin --org 0x%x --entry _start -o %s /tmp/_cc_tmp.mo", (int)org_addr, final_out);
+        } else {
+            snprintf(cmd, sizeof(cmd), "/bin/ld -o %s /tmp/_cc_tmp.mo", final_out);
+        }
+        sh_sys3(40, (int)cmd, 0, 0);
+        sh_sys3(6, (int)"/tmp/_cc_tmp.mo", 0, 0);
+        if (sh_sys3(21, (int)final_out, (int)st, 0) < 0) return 1;
+    }
+#endif
     return 0;
 #endif
 }

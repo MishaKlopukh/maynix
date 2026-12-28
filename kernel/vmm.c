@@ -42,6 +42,7 @@ int vmm_bank_alloc(int owner_pid) {
     int i;
     if (owner_pid <= 0) owner_pid = 1;
     for (i = VMM_USER_FIRST; i < VMM_NUM_BANKS; i++) {
+        if (g_hw.shram_words > 0 && vmm_bank_sh_off(i) + VMM_BANK_WORDS > g_hw.shram_words) break;
         if (g_bank_owner[i] == 0) {
             g_bank_owner[i] = owner_pid;
             return i;
@@ -57,6 +58,10 @@ int vmm_bank_free(int bank_id) {
 }
 
 int vmm_bank_sh_off(int bank_id) {
+    if (bank_id >= VMM_USER_FIRST && g_hw.shram_words >= 0x1000000) {
+        /* 64Kw user banks above 10Mw MEX2 region (0x420000..0xE20000) */
+        return 0xE20000 + (bank_id - VMM_USER_FIRST) * 0x10000;
+    }
     if (bank_id >= VMM_USER_FIRST && g_hw.shram_words >= 0x800000) {
         /* 64Kw (512 KB) user banks above 128Kw*64 MEX2 region */
         return 0xC20000 + (bank_id - VMM_USER_FIRST) * 0x10000;

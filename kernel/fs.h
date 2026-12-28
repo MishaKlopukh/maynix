@@ -33,8 +33,8 @@
 #define MFS_NAME_MAX     16
 #define MFS_BLK_WORDS    256
 #define MFS_DIRECT_BLKS  5
-#define MFS_MAX_FILE_BLK (MFS_DIRECT_BLKS + 2 * MFS_BLK_WORDS) /* 517 blks = 132,352w! */
-#define MFS_CACHE_SLOTS  96  /* 96 * 256w = 24,576w = SHRAM Banks 2..7 */
+#define MFS_MAX_FILE_BLK (MFS_DIRECT_BLKS + MFS_BLK_WORDS + MFS_BLK_WORDS * MFS_BLK_WORDS) /* 65,797 blks! */
+#define MFS_CACHE_SLOTS  256 /* 256 * 256w = 65,536w (0x2000..0x12000 in SHRAM) */
 #define MFS_INO_BASE     (SHRAM_BASE + 0x1000) /* SHRAM Bank 1: 4096w */
 #define MFS_DATA_CAP     1024
 

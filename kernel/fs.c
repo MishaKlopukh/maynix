@@ -3,6 +3,7 @@
  * ============================================================================ */
 
 #include "fs.h"
+#include "../drivers/dma.h"
 
 mfs_inode_t *g_inodes;
 int g_cwd;
@@ -53,14 +54,24 @@ static void disk_read_sector(int lba, int *dst) {
     vmm_map_win(BLK_WIN, TILE_BLK, 0);
     poke(BLK_LBA, lba);
     poke(BLK_CMD, 1);
+    int d = (int)dst;
+    if (d >= MFS_WIN_BASE && d < MFS_WIN_BASE + MFS_CACHE_SLOTS * MFS_BLK_WORDS) {
+        drv_dma_tile_copy(TILE_BLK, 0x100, TILE_SHRAM, 0x2000 + (d - MFS_WIN_BASE), MFS_BLK_WORDS);
+        return;
+    }
     int i;
     for (i = 0; i < MFS_BLK_WORDS; i++) dst[i] = peek(BLK_BUF + i);
 }
 
 static void disk_write_sector(int lba, const int *src) {
     vmm_map_win(BLK_WIN, TILE_BLK, 0);
-    int i;
-    for (i = 0; i < MFS_BLK_WORDS; i++) poke(BLK_BUF + i, src[i]);
+    int s = (int)src;
+    if (s >= MFS_WIN_BASE && s < MFS_WIN_BASE + MFS_CACHE_SLOTS * MFS_BLK_WORDS) {
+        drv_dma_tile_copy(TILE_SHRAM, 0x2000 + (s - MFS_WIN_BASE), TILE_BLK, 0x100, MFS_BLK_WORDS);
+    } else {
+        int i;
+        for (i = 0; i < MFS_BLK_WORDS; i++) poke(BLK_BUF + i, src[i]);
+    }
     poke(BLK_LBA, lba);
     poke(BLK_CMD, 2);
 }
@@ -127,26 +138,42 @@ static void bmp_set(int blk, int v) {
     else   { if (g_bmp[w] & b)    { g_bmp[w] &= ~b; g_mfs_used_blks--; } }
 }
 
+static int g_blk_hint;
+
 static int blk_alloc(void) {
     int start = g_mfs_disk_mode ? MFS_DATA_START : 0;
     int lim   = g_mfs_disk_mode ? g_mfs_total_blks : MFS_CACHE_SLOTS;
-    int b;
-    for (b = start; b < lim; b++) {
-        if (!bmp_is_set(b)) {
-            bmp_set(b, 1);
-            cache_get(b, 1, 1);
-            return b;
+    if (g_blk_hint < start || g_blk_hint >= lim) g_blk_hint = start;
+    int pass, b = g_blk_hint, end = lim;
+    for (pass = 0; pass < 2; pass++) {
+        while (b < end) {
+            if ((b & 31) == 0 && b + 32 <= end && (g_bmp[b >> 5] & 0xFFFFFFFF) == 0xFFFFFFFF) {
+                b += 32;
+                continue;
+            }
+            if (!bmp_is_set(b)) {
+                bmp_set(b, 1);
+                g_blk_hint = b + 1;
+                cache_get(b, 1, 1);
+                return b;
+            }
+            b++;
         }
+        end = g_blk_hint;
+        b = start;
     }
     return -1;
 }
 
 static void blk_free(int b) {
     int start = g_mfs_disk_mode ? MFS_DATA_START : 0;
-    if (b >= start && b < g_mfs_total_blks) bmp_set(b, 0);
+    if (b >= start && b < g_mfs_total_blks) {
+        bmp_set(b, 0);
+        if (b < g_blk_hint) g_blk_hint = b;
+    }
 }
 
-/* Map logical block index `bidx` (0..516) of inode `ino` to relative block number */
+/* Map logical block index `bidx` (0..65796) of inode `ino` to relative block number */
 static int mfs_inode_get_blk(int ino, int bidx, int create) {
     if (bidx < 0 || bidx >= MFS_MAX_FILE_BLK) return -1;
     if (bidx < MFS_DIRECT_BLKS) {
@@ -159,27 +186,62 @@ static int mfs_inode_get_blk(int ino, int bidx, int create) {
         return b;
     }
     int rel = bidx - MFS_DIRECT_BLKS;
-    int use2 = (rel >= MFS_BLK_WORDS);
-    int idx = use2 ? (rel - MFS_BLK_WORDS) : rel;
-    int ind = use2 ? g_inodes[ino].indirect2 : g_inodes[ino].indirect;
-    if (ind < 0) {
-        if (!create) return -1;
-        ind = blk_alloc();
-        if (ind < 0) return -1;
-        int *ip = cache_get(ind, 1, 1);
-        int i;
-        for (i = 0; i < MFS_BLK_WORDS; i++) ip[i] = -1;
-        if (use2) g_inodes[ino].indirect2 = ind;
-        else      g_inodes[ino].indirect  = ind;
+    if (rel < MFS_BLK_WORDS) {
+        int ind = g_inodes[ino].indirect;
+        if (ind < 0) {
+            if (!create) return -1;
+            ind = blk_alloc();
+            if (ind < 0) return -1;
+            int *ip = cache_get(ind, 1, 1);
+            int i;
+            for (i = 0; i < MFS_BLK_WORDS; i++) ip[i] = -1;
+            g_inodes[ino].indirect = ind;
+        }
+        int *ip = cache_get(ind, 0, 0);
+        if (!ip) return -1;
+        int b = ip[rel];
+        if (b < 0 && create) {
+            b = blk_alloc();
+            if (b < 0) return -1;
+            ip = cache_get(ind, 1, 0);
+            ip[rel] = b;
+        }
+        return b;
     }
-    int *ip = cache_get(ind, 0, 0);
-    if (!ip) return -1;
-    int b = ip[idx];
+    int rel2 = rel - MFS_BLK_WORDS;
+    int l1 = rel2 >> 8;
+    int l2 = rel2 & 255;
+    int ind2 = g_inodes[ino].indirect2;
+    if (ind2 < 0) {
+        if (!create) return -1;
+        ind2 = blk_alloc();
+        if (ind2 < 0) return -1;
+        int *ip2 = cache_get(ind2, 1, 1);
+        int i;
+        for (i = 0; i < MFS_BLK_WORDS; i++) ip2[i] = -1;
+        g_inodes[ino].indirect2 = ind2;
+    }
+    int *ip2 = cache_get(ind2, 0, 0);
+    if (!ip2) return -1;
+    int ind1 = ip2[l1];
+    if (ind1 < 0) {
+        if (!create) return -1;
+        ind1 = blk_alloc();
+        if (ind1 < 0) return -1;
+        int *ip1_init = cache_get(ind1, 1, 1);
+        int i;
+        for (i = 0; i < MFS_BLK_WORDS; i++) ip1_init[i] = -1;
+        ip2 = cache_get(ind2, 1, 0);
+        ip2[l1] = ind1;
+    }
+    int *ip1 = cache_get(ind1, 0, 0);
+    if (!ip1) return -1;
+    int b = ip1[l2];
     if (b < 0 && create) {
         b = blk_alloc();
         if (b < 0) return -1;
-        ip = cache_get(ind, 1, 0);
-        ip[idx] = b;
+        ip1 = cache_get(ind1, 1, 0);
+        ip1[l2] = b;
     }
     return b;
 }
@@ -196,6 +258,18 @@ static void free_ind_blk(int ind) {
     blk_free(ind);
 }
 
+static void free_ind2_blk(int ind2) {
+    if (ind2 < 0) return;
+    int i;
+    for (i = 0; i < MFS_BLK_WORDS; i++) {
+        int *ip2 = cache_get(ind2, 0, 0);
+        if (!ip2) break;
+        int sub = ip2[i];
+        if (sub >= 0) free_ind_blk(sub);
+    }
+    blk_free(ind2);
+}
+
 int mfs_truncate(int ino) {
     if (ino <= 0 || ino >= MFS_MAX_INODES || !g_inodes[ino].used) return -1;
     int i;
@@ -207,7 +281,7 @@ int mfs_truncate(int ino) {
     }
     free_ind_blk(g_inodes[ino].indirect);
     g_inodes[ino].indirect = -1;
-    free_ind_blk(g_inodes[ino].indirect2);
+    free_ind2_blk(g_inodes[ino].indirect2);
     g_inodes[ino].indirect2 = -1;
     g_inodes[ino].size = 0;
     return 0;

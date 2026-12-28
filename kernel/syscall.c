@@ -15,7 +15,7 @@ static int g_gfx_x;
 static int g_gfx_y;
 static int g_gfx_bg;
 
-#define MAX_FDS    16
+#define MAX_FDS    64
 #define FD_NONE    0
 #define FD_CONSOLE 1
 #define FD_FILE    2
@@ -25,11 +25,11 @@ static int g_gfx_bg;
 #define FD_TTY     6
 
 #ifdef __MAYN64__
-#define MAX_PIPES  2
-#define KPIPE_CAP  512
+#define MAX_PIPES  16
+#define KPIPE_CAP  4096
 #else
-#define MAX_PIPES  2
-#define KPIPE_CAP  128
+#define MAX_PIPES  8
+#define KPIPE_CAP  1024
 #endif
 
 static int  g_fd_type[MAX_FDS];
@@ -38,10 +38,22 @@ static int  g_fd_pos[MAX_FDS];
 static int  g_fd_flags[MAX_FDS];
 static int  g_fd_pipe[MAX_FDS];
 
-static char g_pipe_buf[MAX_PIPES * KPIPE_CAP];
+/* Pipe ring buffers in kernel SHRAM block (0x12000..0x1FFFF when >=1.25Mw, else LRAM) */
+static char g_pipe_lram[2 * 128];
 static int  g_pipe_head[MAX_PIPES];
 static int  g_pipe_tail[MAX_PIPES];
 static int  g_pipe_next;
+
+static char *pipe_buf_ptr(int pid) {
+    if (g_hw.shram_words >= 0x140000) {
+        return (char *)(SHRAM_BASE + 0x12000 + (pid % MAX_PIPES) * KPIPE_CAP);
+    }
+    return &g_pipe_lram[(pid & 1) * 128];
+}
+
+static int pipe_cap(void) {
+    return (g_hw.shram_words >= 0x140000) ? KPIPE_CAP : 128;
+}
 
 static int    g_cur_argc;
 static char **g_cur_argv;
@@ -86,7 +98,7 @@ static int ksys_pipe(int *fds) {
     g_fd_type[rfd] = FD_PIPE_R;
     int wfd = fd_alloc(3);
     if (wfd < 0) { g_fd_type[rfd] = FD_NONE; return -1; }
-    int pid = g_pipe_next & 1;
+    int pid = g_pipe_next % MAX_PIPES;
     g_pipe_next++;
     g_pipe_head[pid] = 0;
     g_pipe_tail[pid] = 0;
@@ -160,10 +172,10 @@ int ksys_read_fd(int fd, char *buf, int len) {
     }
     if (t == FD_PIPE_R) {
         int pid = g_fd_pipe[fd];
-        int base = pid * KPIPE_CAP;
+        char *pbuf = pipe_buf_ptr(pid);
         int got = 0;
         while (got < len && g_pipe_head[pid] < g_pipe_tail[pid]) {
-            buf[got++] = g_pipe_buf[base + g_pipe_head[pid]++];
+            buf[got++] = pbuf[g_pipe_head[pid]++];
         }
         return got;
     }
@@ -194,10 +206,11 @@ int ksys_write_fd(int fd, const char *buf, int len) {
     }
     if (t == FD_PIPE_W) {
         int pid = g_fd_pipe[fd];
-        int base = pid * KPIPE_CAP;
+        char *pbuf = pipe_buf_ptr(pid);
+        int cap = pipe_cap();
         int put = 0;
-        while (put < len && g_pipe_tail[pid] < KPIPE_CAP - 1) {
-            g_pipe_buf[base + g_pipe_tail[pid]++] = buf[put++];
+        while (put < len && g_pipe_tail[pid] < cap - 1) {
+            pbuf[g_pipe_tail[pid]++] = buf[put++];
         }
         return put;
     }
@@ -205,6 +218,10 @@ int ksys_write_fd(int fd, const char *buf, int len) {
         int ino = g_fd_ino[fd];
         if (g_inodes[ino].type == FT_DEV) return len;
         if (g_inodes[ino].entry_fn != 0) return -1;
+        if (g_fd_pos[fd] == 0 && len >= 1 &&
+            (buf[0] == MEXE_MAGIC || buf[0] == MEXE_MAGIC_SH || buf[0] == MEXE_MAGIC_RES)) {
+            g_inodes[ino].type = FT_BIN;
+        }
         int put = mfs_write_bytes(ino, g_fd_pos[fd], buf, len);
         if (put > 0) g_fd_pos[fd] += put;
         return put;
@@ -248,7 +265,31 @@ static int ksys_read_src_cstr(const char *path) {
     return got;
 }
 
+int g_exit_fp_cur;
+
+static int call_mexe_unwindable(int addr) {
+    int prev_fp = g_exit_fp_cur;
+    asm("    #FP ~> _g_g_exit_fp_cur");
+    int rc = call_addr(addr);
+    g_exit_fp_cur = prev_fp;
+    return rc;
+}
+
+static void ksys_do_exit(int code) {
+    if (g_exit_fp_cur) {
+        asm("    #FP+2 ~> RA");
+        asm("    #_g_g_exit_fp_cur ~> FP");
+        asm("    #FP-1 ~> _g_g_exit_fp_cur");
+        asm("    #FP ~> SP");
+        asm("    POP FP");
+        asm("    POP RP");
+        asm("    RET");
+    }
+    (void)code;
+}
+
 int ksys_dispatch(int num, int a0, int a1, int a2) {
+    if (num == SYS_EXIT)       { ksys_do_exit(a0); return a0; }
     if (num == SYS_PUTC)       { k_putc(a0); return 0; }
     if (num == SYS_PUTINT)     { k_putint(a0); return 0; }
     if (num == SYS_PUTS)       { k_puts((char *)a0); return 0; }
@@ -308,6 +349,7 @@ int ksys_dispatch(int num, int a0, int a1, int a2) {
         dst->busy_divs      = res_count_busy(R_KIND_DIV);
         dst->busy_fpus      = res_count_busy(R_KIND_FPU);
         dst->busy_xalus     = res_count_busy(R_KIND_XALU);
+        dst->busy_dmas      = res_count_busy(R_KIND_DMA);
         return 0;
     }
     if (num == SYS_LSEEK) {
@@ -506,12 +548,36 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
             g_cur_argv = prev_argv;
             return -1;
         }
-        int prev_tile = g_win_tile[USER_WIN_A];
-        int prev_off  = g_win_off[USER_WIN_A];
+        int prev_tile   = g_win_tile[USER_WIN_A];
+        int prev_off    = g_win_off[USER_WIN_A];
+        int prev_tile_b = g_win_tile[USER_WIN_B];
+        int prev_off_b  = g_win_off[USER_WIN_B];
         int slot = g_mex2_depth;
         int sh_off   = mexe_slot_sh_off(slot);
         int slot_cap = mexe_slot_words();
         int max_s    = mexe_max_slots();
+        int map_2win = 0;
+        int map_3win = 0;
+        char exec_name[16];
+        mfs_ino_get_name(ino, exec_name);
+        if (!g_preempt_active && nreq == 0 && hw_is_64bit() &&
+            g_hw.shram_words >= 0x1000000 && slot < 3 &&
+            strcmp(exec_name, "as") == 0) {
+            sh_off = 0x420000 + slot * 0x300000;
+            slot_cap = 0x300000;
+            max_s = 3;
+            map_2win = 1;
+            map_3win = 1;
+        } else if (!g_preempt_active && nreq == 0 && g_hw.shram_words >= 0x1000000 && slot < 4) {
+            sh_off   = 0x420000 + slot * 0x200000;
+            slot_cap = 0x200000;
+            max_s    = 4;
+            map_2win = 1;
+        } else if (!g_preempt_active && nreq == 0 && !hw_is_64bit() && g_hw.shram_words >= 0x200000 && slot < 3) {
+            sh_off   = 0x40000 + slot * 0x80000;
+            slot_cap = 0x80000;
+            max_s    = 3;
+        }
         if (slot >= max_s || nwords > slot_cap) {
             k_puts("exec: MEX2 exceeds SHRAM slot\n");
             g_cur_argc = prev_argc;
@@ -532,6 +598,8 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
         g_mex2_pid[slot] = g_next_mex2_pid++;
         mfs_ino_get_name(ino, &g_mex2_name[slot * 16]);
         vmm_map_win(USER_WIN_A, TILE_SHRAM, sh_off);
+        if (map_2win) vmm_map_win(USER_WIN_B, TILE_SHRAM, sh_off + WIN_SIZE);
+        if (map_3win) vmm_map_win(GFX_WIN, TILE_SHRAM, sh_off + 2 * WIN_SIZE);
         int off = 0;
         while (off < nwords) {
             int chunk = (nwords - off < 64) ? (nwords - off) : 64;
@@ -541,6 +609,8 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
                 g_mex2_name[slot * 16] = 0;
                 g_mex2_depth--;
                 vmm_map_win(USER_WIN_A, prev_tile, prev_off);
+                if (map_2win) vmm_map_win(USER_WIN_B, prev_tile_b, prev_off_b);
+                if (map_3win) vmm_map_win(GFX_WIN, saved_tile[GFX_WIN - USER_WIN_A], saved_off[GFX_WIN - USER_WIN_A]);
                 if (nreq) {
                     res_release_pid(res_owner);
                     for (portal_i = 0; portal_i < PORTAL_COUNT; portal_i++)
@@ -556,11 +626,22 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
             for (k = 0; k < chunk; k++) poke(MEXE_SHRAM_BASE + off + k, g_mexe_io_tmp[k]);
             off += chunk;
         }
-        rc = call_addr(MEXE_SHRAM_BASE + entry_off);
+        if (entry_off >= 0x40) {
+            int hbase = (MEXE_SHRAM_BASE + nwords + 255) & ~255;
+            int hend  = MEXE_SHRAM_BASE + slot_cap;
+            if (hbase < hend) {
+                poke(MEXE_SHRAM_BASE + 0x3D, hbase);
+                poke(MEXE_SHRAM_BASE + 0x3E, 0x4D484550);
+                poke(MEXE_SHRAM_BASE + 0x3F, hend);
+            }
+        }
+        rc = call_mexe_unwindable(MEXE_SHRAM_BASE + entry_off);
         g_mex2_pid[slot] = 0;
         g_mex2_name[slot * 16] = 0;
         g_mex2_depth--;
         vmm_map_win(USER_WIN_A, prev_tile, prev_off);
+        if (map_2win) vmm_map_win(USER_WIN_B, prev_tile_b, prev_off_b);
+        if (map_3win) vmm_map_win(GFX_WIN, saved_tile[GFX_WIN - USER_WIN_A], saved_off[GFX_WIN - USER_WIN_A]);
         if (nreq) {
             res_release_pid(res_owner);
             for (portal_i = 0; portal_i < PORTAL_COUNT; portal_i++)
@@ -603,7 +684,7 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
             return -1;
         }
         entry_addr = (int)(g_exec_buf + entry_off);
-        rc = call_addr(entry_addr);
+        rc = call_mexe_unwindable(entry_addr);
         if (nreq) {
             res_release_pid(res_owner);
             for (portal_i = 0; portal_i < PORTAL_COUNT; portal_i++)
@@ -620,24 +701,30 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
 }
 
 static int mexe_slot_words(void) {
-    if (g_hw.shram_words >= 0x800000) return 0x20000; /* 128Kw (1 MB on 64b) per process! */
-    if (g_hw.shram_words >= 0x140000) return 0x10000; /*  64Kw (512 KB 64b / 256 KB 32b) */
-    if (g_hw.shram_words >= 0x40000)  return 0x4000;  /*  16Kw on 256Kw SHRAM */
-    return 0x2000;                                    /*   8Kw on 64Kw SHRAM */
+    if (g_hw.shram_words >= 0x1000000) return 0x100000; /*   1Mw (8 MB on 64b) per process! */
+    if (g_hw.shram_words >= 0x800000)  return 0x20000;  /* 128Kw (1 MB on 64b) per process! */
+    if (g_hw.shram_words >= 0x140000)  return 0x10000;  /*  64Kw (512 KB 64b / 256 KB 32b) */
+    if (g_hw.shram_words >= 0x40000)   return 0x4000;   /*  16Kw on 256Kw SHRAM */
+    return 0x2000;                                      /*   8Kw on 64Kw SHRAM */
 }
 
 int mexe_slot_sh_off(int slot) {
-    /* >=8Mw SHRAM:    128Kw slots starting at 0x420000 (PCBs 0x10000, 1024*4Kw stacks 0x20000)
+    /* >=16Mw SHRAM:   1Mw slots starting at 0x420000 (10 slots -> 0x420000..0xE20000)
+     * >=8Mw SHRAM:    128Kw slots starting at 0x420000 (PCBs 0x10000, 1024*4Kw stacks 0x20000)
      * >=1.25Mw SHRAM:  64Kw slots starting at 0x120000 (PCBs 0x10000, stacks 0x20000)
      * 256Kw SHRAM:     16Kw slots starting at 0x14000  (PCBs 0x10000, 16*512w stacks 0x12000)
      * 64Kw SHRAM:       8Kw slots starting at 0x8000 */
-    if (g_hw.shram_words >= 0x800000) return 0x420000 + slot * 0x20000;
-    if (g_hw.shram_words >= 0x140000) return 0x120000 + slot * 0x10000;
-    if (g_hw.shram_words >= 0x40000)  return 0x14000  + slot * 0x4000;
+    if (g_hw.shram_words >= 0x1000000) return 0x420000 + slot * 0x100000;
+    if (g_hw.shram_words >= 0x800000)  return 0x420000 + slot * 0x20000;
+    if (g_hw.shram_words >= 0x140000)  return 0x120000 + slot * 0x10000;
+    if (g_hw.shram_words >= 0x40000)   return 0x14000  + slot * 0x4000;
     return 0x8000 + slot * 0x2000;
 }
 
 static int mexe_max_slots(void) {
+    if (g_hw.shram_words >= 0x1000000) {
+        return (9 < MEX2_MAX_SLOTS) ? 9 : MEX2_MAX_SLOTS;
+    }
     if (g_hw.shram_words >= 0x800000) {
         int m = (g_hw.shram_words - 0x420000) >> 17;
         return (m < MEX2_MAX_SLOTS) ? m : MEX2_MAX_SLOTS;
@@ -688,6 +775,15 @@ int mexe_load_slot(int ino, int slot, int *out_entry) {
         int k;
         for (k = 0; k < chunk; k++) poke(MEXE_SHRAM_BASE + off + k, g_mexe_io_tmp[k]);
         off += chunk;
+    }
+    if (entry_off >= 0x40) {
+        int hbase = (MEXE_SHRAM_BASE + nwords + 255) & ~255;
+        int hend  = MEXE_SHRAM_BASE + slot_cap;
+        if (hbase < hend) {
+            poke(MEXE_SHRAM_BASE + 0x3D, hbase);
+            poke(MEXE_SHRAM_BASE + 0x3E, 0x4D484550);
+            poke(MEXE_SHRAM_BASE + 0x3F, hend);
+        }
     }
     vmm_map_win(USER_WIN_A, prev_tile, prev_off);
     g_mex2_pid[slot] = g_next_mex2_pid++;

@@ -497,8 +497,8 @@ int bin_lshw_main(void) {
     }
     u_printf("  Compute    : %d DIV (%d busy)  %d FPU (%d busy)  %d XALU (%d busy)\n",
              hw.n_divs, hw.busy_divs, hw.n_fpus, hw.busy_fpus, hw.n_xalus, hw.busy_xalus);
-    u_printf("  I/O & Sync : %d Mailboxes  %d UARTs  %d Block Disks  DMA=%s\n",
-             hw.n_mailboxes, hw.n_uarts, hw.n_blks, hw.has_dma ? "yes" : "no");
+    u_printf("  I/O & Sync : %d Mailboxes  %d UARTs  %d Block Disks  %d DMA (%d busy)\n",
+             hw.n_mailboxes, hw.n_uarts, hw.n_blks, hw.has_dma, hw.busy_dmas);
     u_printf("  Graphics   : Display=%s (%dx%d)  PS/2=%s\n",
              hw.has_fb ? "yes" : "no", hw.fb_w, hw.fb_h, hw.has_ps2 ? "yes" : "no");
     u_printf("  Storage    : MFS3 %d/%d blocks (%dKw)\n",

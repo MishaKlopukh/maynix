@@ -194,21 +194,38 @@ static int h_get_blk(int ino, int bidx) {
         return g_ino[ino].direct[bidx];
     }
     int rel = bidx - MFS_DIRECT;
-    int use2 = (rel >= SECTOR_WORDS);
-    int idx = use2 ? (rel - SECTOR_WORDS) : rel;
-    if (idx >= SECTOR_WORDS) {
-        fprintf(stderr, "mkdisk: file '%s' exceeds MFS3 max size (%d blocks)\n", g_ino[ino].name, MFS_DIRECT + 2 * SECTOR_WORDS);
+    if (rel < SECTOR_WORDS) {
+        if (g_ino[ino].indirect < 0) {
+            g_ino[ino].indirect = h_blk_alloc();
+            uint64_t *ib = &g_mfs_disk[g_ino[ino].indirect * SECTOR_WORDS];
+            for (int i = 0; i < SECTOR_WORDS; i++) ib[i] = (uint64_t)-1LL;
+        }
+        uint64_t *ib = &g_mfs_disk[g_ino[ino].indirect * SECTOR_WORDS];
+        if ((int64_t)ib[rel] < 0) ib[rel] = (uint64_t)h_blk_alloc();
+        return (int)ib[rel];
+    }
+    int rel2 = rel - SECTOR_WORDS;
+    int l1 = rel2 / SECTOR_WORDS;
+    int l2 = rel2 % SECTOR_WORDS;
+    if (l1 >= SECTOR_WORDS) {
+        fprintf(stderr, "mkdisk: file '%s' exceeds MFS3 max size\n", g_ino[ino].name);
         exit(1);
     }
-    int *indp = use2 ? &g_ino[ino].indirect2 : &g_ino[ino].indirect;
-    if (*indp < 0) {
-        *indp = h_blk_alloc();
-        uint64_t *ib = &g_mfs_disk[*indp * SECTOR_WORDS];
-        for (int i = 0; i < SECTOR_WORDS; i++) ib[i] = (uint64_t)-1LL;
+    if (g_ino[ino].indirect2 < 0) {
+        g_ino[ino].indirect2 = h_blk_alloc();
+        uint64_t *ib2 = &g_mfs_disk[g_ino[ino].indirect2 * SECTOR_WORDS];
+        for (int i = 0; i < SECTOR_WORDS; i++) ib2[i] = (uint64_t)-1LL;
     }
-    uint64_t *ib = &g_mfs_disk[*indp * SECTOR_WORDS];
-    if ((int64_t)ib[idx] < 0) ib[idx] = (uint64_t)h_blk_alloc();
-    return (int)ib[idx];
+    uint64_t *ib2 = &g_mfs_disk[g_ino[ino].indirect2 * SECTOR_WORDS];
+    if ((int64_t)ib2[l1] < 0) {
+        int sub = h_blk_alloc();
+        uint64_t *ib1 = &g_mfs_disk[sub * SECTOR_WORDS];
+        for (int i = 0; i < SECTOR_WORDS; i++) ib1[i] = (uint64_t)-1LL;
+        ib2[l1] = (uint64_t)sub;
+    }
+    uint64_t *ib1 = &g_mfs_disk[(int)ib2[l1] * SECTOR_WORDS];
+    if ((int64_t)ib1[l2] < 0) ib1[l2] = (uint64_t)h_blk_alloc();
+    return (int)ib1[l2];
 }
 
 static void h_write_words(int ino, const uint64_t *words, size_t n) {

@@ -65,6 +65,7 @@ typedef struct {
     int busy_divs;
     int busy_fpus;
     int busy_xalus;
+    int busy_dmas;
 } hwinfo_t;
 
 #endif

@@ -212,6 +212,12 @@ void proc_handle_fault(void) {
         int d = (bad >> (i * 4)) & 15;
         putc((d < 10) ? ('0' + d) : ('a' + d - 10));
     }
+    int fip = peek(MMIO_INT_SAVED_IP);
+    fault_puts(" ip=0x");
+    for (i = 7; i >= 0; i--) {
+        int d = (fip >> (i * 4)) & 15;
+        putc((d < 10) ? ('0' + d) : ('a' + d - 10));
+    }
     putc('\n');
     if (pid > 0 && g_preempt_active) {
         pcb_wr(pid, PCB_STATE, 0);

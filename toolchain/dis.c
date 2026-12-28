@@ -29,7 +29,7 @@ int cmd_dis(const char *path) {
     }
     int img[28];
     int rd = mfs_read_at(ino, 0, img, 28);
-    if (rd < MEXE_HDR_WORDS || img[0] != MEXE_MAGIC) { k_puts("dis: bad magic\n"); return 1; }
+    if (rd < MEXE_HDR_WORDS || (img[0] != MEXE_MAGIC && img[0] != MEXE_MAGIC_SH)) { k_puts("dis: bad magic\n"); return 1; }
     int arch = img[1];
     int entry = img[2];
     int nwords = img[3];

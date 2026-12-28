@@ -7,13 +7,20 @@
 #else
 #define CC_HEAP_BASE 0x5200
 #include "../include/libc/selfhost.h"
+#ifndef __MAYN_MEX2__
+#define MAYN_SHRAM_DAEMON 1
+#endif
 #endif
 
 /* -------------------------------------------------------------------------- */
 /* Endianness & Globals                                                       */
 /* -------------------------------------------------------------------------- */
 
+#ifdef __MAYN32__
+static int g_bits = 32;
+#else
 static int g_bits = 64;
+#endif
 static int g_opt  = 0;
 static int g_verb = 0;
 static int g_obj_mode = 0;
@@ -204,7 +211,7 @@ static char *build_builtin_soc_masm(void) {
 #endif
 
 static char *read_file_all(const char *path) {
-#ifdef __MAYN__
+#ifdef MAYN_SHRAM_DAEMON
     if (path && strstr(path, "soc.masm")) return build_builtin_soc_masm();
     int len = peek(CC_IPC_BASE + 3);
     char *buf = (char *)malloc(len + 2);
@@ -214,6 +221,12 @@ static char *read_file_all(const char *path) {
     return buf;
 #else
     FILE *f = fopen(path, "rb");
+#ifdef __MAYN_MEX2__
+    if (!f && path && strstr(path, "soc.masm")) {
+        f = fopen("/include/maynix/soc.masm", "rb");
+        if (!f) return build_builtin_soc_masm();
+    }
+#endif
     if (!f) return NULL;
     fseek(f, 0, SEEK_END);
     long sz = ftell(f);
@@ -255,14 +268,31 @@ typedef struct {
     int     is_label;
     int     defined;
     int     is_local;
+    int     next_hash;
 } Symbol;
 
+#define SYM_HASH_BUCKETS 1024
 static Symbol *g_syms = NULL;
 static size_t  g_sym_count = 0, g_sym_cap = 0;
+static int     g_sym_buckets[SYM_HASH_BUCKETS];
+static int     g_sym_hash_init = 0;
+
+static void sym_hash_reset(void) {
+    for (int i = 0; i < SYM_HASH_BUCKETS; i++) g_sym_buckets[i] = -1;
+    g_sym_hash_init = 1;
+}
+
+static int sym_hash_str(const char *s) {
+    int h = 5381;
+    for (int i = 0; s[i]; i++) h = ((h << 5) + h) ^ (unsigned char)s[i];
+    return h & (SYM_HASH_BUCKETS - 1);
+}
 
 static Symbol *sym_find(const char *name) {
-    for (size_t i = 0; i < g_sym_count; i++) {
-        if (strcmp(g_syms[i].name, name) == 0) return &g_syms[i];
+    if (!g_sym_hash_init) sym_hash_reset();
+    int b = sym_hash_str(name);
+    for (int idx = g_sym_buckets[b]; idx >= 0; idx = g_syms[idx].next_hash) {
+        if (strcmp(g_syms[idx].name, name) == 0) return &g_syms[idx];
     }
     return NULL;
 }
@@ -281,13 +311,17 @@ static void sym_set(const char *name, int64_t val, int is_label, const char *fil
     if (g_sym_count == g_sym_cap) {
         g_sym_cap = g_sym_cap ? g_sym_cap * 2 : 64;
         g_syms = realloc(g_syms, g_sym_cap * sizeof(Symbol));
-        if (!g_syms) { perror("realloc"); exit(1); }
+        if (!g_syms) { perror("symbols realloc"); exit(1); }
     }
-    g_syms[g_sym_count].name = xstrdup(name);
-    g_syms[g_sym_count].val = val;
-    g_syms[g_sym_count].is_label = is_label;
-    g_syms[g_sym_count].defined = 1;
-    g_syms[g_sym_count].is_local = 0;
+    int b = sym_hash_str(name);
+    int idx = (int)g_sym_count;
+    g_syms[idx].name = xstrdup(name);
+    g_syms[idx].val = val;
+    g_syms[idx].is_label = is_label;
+    g_syms[idx].defined = 1;
+    g_syms[idx].is_local = 0;
+    g_syms[idx].next_hash = g_sym_buckets[b];
+    g_sym_buckets[b] = idx;
     g_sym_count++;
 }
 
@@ -297,13 +331,17 @@ static void sym_mark_local(const char *name) {
     if (g_sym_count == g_sym_cap) {
         g_sym_cap = g_sym_cap ? g_sym_cap * 2 : 64;
         g_syms = realloc(g_syms, g_sym_cap * sizeof(Symbol));
-        if (!g_syms) { perror("realloc"); exit(1); }
+        if (!g_syms) { perror("symbols realloc"); exit(1); }
     }
-    g_syms[g_sym_count].name = xstrdup(name);
-    g_syms[g_sym_count].val = 0;
-    g_syms[g_sym_count].is_label = 1;
-    g_syms[g_sym_count].defined = 0;
-    g_syms[g_sym_count].is_local = 1;
+    int b = sym_hash_str(name);
+    int idx = (int)g_sym_count;
+    g_syms[idx].name = xstrdup(name);
+    g_syms[idx].val = 0;
+    g_syms[idx].is_label = 1;
+    g_syms[idx].defined = 0;
+    g_syms[idx].is_local = 1;
+    g_syms[idx].next_hash = g_sym_buckets[b];
+    g_sym_buckets[b] = idx;
     g_sym_count++;
 }
 
@@ -687,6 +725,7 @@ typedef struct {
     int       dead;       /* 1 if eliminated by optimizer */
     /* For IR_LABEL */
     char     *label;
+    int       next_lbl_hash;
     /* For IR_WORD, IR_ORG, IR_SPACE */
     char     *expr;
     int64_t   val;
@@ -706,18 +745,25 @@ typedef struct {
 static IRItem *g_ir = NULL;
 static size_t  g_ir_count = 0, g_ir_cap = 0;
 
+static char *g_ir_last_file;
+static char *g_ir_last_scope;
+
 static IRItem *ir_push(ir_kind_t kind, const char *file, int line) {
     if (g_ir_count == g_ir_cap) {
         g_ir_cap = g_ir_cap ? g_ir_cap * 2 : 256;
         g_ir = realloc(g_ir, g_ir_cap * sizeof(IRItem));
-        if (!g_ir) { perror("realloc"); exit(1); }
+        if (!g_ir) { perror("IR realloc"); exit(1); }
     }
     IRItem *it = &g_ir[g_ir_count++];
     memset(it, 0, sizeof(*it));
     it->kind = kind;
-    it->file = xstrdup(file);
+    if (!g_ir_last_file || strcmp(g_ir_last_file, file) != 0)
+        g_ir_last_file = xstrdup(file);
+    if (!g_ir_last_scope || strcmp(g_ir_last_scope, g_scope) != 0)
+        g_ir_last_scope = xstrdup(g_scope);
+    it->file = g_ir_last_file;
     it->line = line;
-    it->scope = xstrdup(g_scope);
+    it->scope = g_ir_last_scope;
     return it;
 }
 
@@ -794,7 +840,7 @@ static int find_arrow(const char *s, int *out_dir, int *out_swi, int *out_auto) 
     return -1;
 }
 
-static void process_source(const char *src, const char *file, int base_line, int depth);
+static void process_source(char *src, const char *file, int base_line, int depth);
 
 static void process_statement(char *stmt, const char *file, int line, int depth) {
     char *s = (char *)skip_ws(stmt);
@@ -1017,9 +1063,8 @@ static void process_statement(char *stmt, const char *file, int line, int depth)
     free(right);
 }
 
-static void process_source(const char *src, const char *file, int base_line, int depth) {
-    char *buf = xstrdup(src);
-    char *p = buf;
+static void process_source(char *src, const char *file, int base_line, int depth) {
+    char *p = src;
     int line = base_line;
     Macro *cur_macro = NULL;
 
@@ -1079,7 +1124,6 @@ static void process_source(const char *src, const char *file, int base_line, int
     }
 
     if (cur_macro) fail_at(file, line, "unterminated .macro (missing .endm)");
-    free(buf);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1145,10 +1189,14 @@ static char *resolve_item_label(const char *raw, const char *scope) {
     return xstrdup(raw);
 }
 
+static int g_lbl_ir_head[SYM_HASH_BUCKETS];
+
 /* Jump-threading: if label L1 is immediately followed by an unconditional `L2 ~> IP`
  * (NOT a CALL, which would have a live instruction immediately following it!), return L2 */
 static const char *find_jump_thread_target(const char *label_name) {
-    for (size_t i = 0; i < g_ir_count; i++) {
+    int b = sym_hash_str(label_name);
+    for (int idx = g_lbl_ir_head[b]; idx >= 0; idx = g_ir[idx].next_lbl_hash) {
+        size_t i = (size_t)idx;
         if (g_ir[i].dead || g_ir[i].kind != IR_LABEL) continue;
         if (strcmp(g_ir[i].label, label_name) != 0) continue;
         size_t j = next_live(i);
@@ -1168,6 +1216,14 @@ static const char *find_jump_thread_target(const char *label_name) {
 }
 
 static void optimize_ir(void) {
+    for (int b = 0; b < SYM_HASH_BUCKETS; b++) g_lbl_ir_head[b] = -1;
+    for (size_t i = 0; i < g_ir_count; i++) {
+        if (!g_ir[i].dead && g_ir[i].kind == IR_LABEL && g_ir[i].label) {
+            int b = sym_hash_str(g_ir[i].label);
+            g_ir[i].next_lbl_hash = g_lbl_ir_head[b];
+            g_lbl_ir_head[b] = (int)i;
+        }
+    }
     int changed = 1;
     while (changed) {
         changed = 0;
@@ -1372,16 +1428,22 @@ static void optimize_ir(void) {
 /* Relaxation & Code Emission                                                 */
 /* -------------------------------------------------------------------------- */
 
-#ifdef __MAYN__
+#ifdef MAYN_SHRAM_DAEMON
 int g_sh_out_len;
 #endif
 
 static void emit_cell(FILE *out, uint64_t cell) {
-#ifdef __MAYN__
+#ifdef MAYN_SHRAM_DAEMON
     (void)out;
     poke(CC_OUT_BASE + g_sh_out_len, cell);
     g_sh_out_len++;
 #else
+#ifdef __MAYN_MEX2__
+    if (!out) return;
+    uint64_t w = (g_bits == 32) ? (cell & 0xFFFFFFFF) : cell;
+    if (fwrite(&w, 1, 1, out) != 1) { perror("fwrite"); exit(1); }
+#else
+    if (!out) return;
     if (g_bits == 32) {
         uint32_t be = bswap32_be((uint32_t)cell);
         if (fwrite(&be, sizeof(uint32_t), 1, out) != 1) { perror("fwrite"); exit(1); }
@@ -1389,6 +1451,7 @@ static void emit_cell(FILE *out, uint64_t cell) {
         uint64_t be = bswap64_be(cell);
         if (fwrite(&be, sizeof(uint64_t), 1, out) != 1) { perror("fwrite"); exit(1); }
     }
+#endif
 #endif
 }
 
@@ -1568,7 +1631,7 @@ static void emit_name8(FILE *out, const char *name) {
 }
 
 typedef struct {
-    char    name[64];
+    char   *name;
     int64_t patch_idx;
     int     type;
     int64_t addend;
@@ -1591,6 +1654,7 @@ static void mobj_push_code(uint64_t v) {
     if (g_mobj_ncode == g_mobj_cap_code) {
         g_mobj_cap_code = g_mobj_cap_code ? g_mobj_cap_code * 2 : 256;
         g_mobj_code = realloc(g_mobj_code, g_mobj_cap_code * sizeof(uint64_t));
+        if (!g_mobj_code) { perror("object code allocation"); exit(1); }
     }
     g_mobj_code[g_mobj_ncode++] = v;
 }
@@ -1599,8 +1663,9 @@ static void mobj_push_reloc(const char *nm, int64_t pidx, int rtype, int64_t add
     if (g_mobj_nrelocs == g_mobj_cap_relocs) {
         g_mobj_cap_relocs = g_mobj_cap_relocs ? g_mobj_cap_relocs * 2 : 64;
         g_mobj_relocs = realloc(g_mobj_relocs, g_mobj_cap_relocs * sizeof(ObjReloc));
+        if (!g_mobj_relocs) { perror("object relocation allocation"); exit(1); }
     }
-    snprintf(g_mobj_relocs[g_mobj_nrelocs].name, sizeof(g_mobj_relocs[g_mobj_nrelocs].name), "%s", nm);
+    g_mobj_relocs[g_mobj_nrelocs].name = xstrdup(nm);
     g_mobj_relocs[g_mobj_nrelocs].patch_idx = pidx;
     g_mobj_relocs[g_mobj_nrelocs].type = rtype;
     g_mobj_relocs[g_mobj_nrelocs].addend = add;
@@ -1700,11 +1765,13 @@ static void emit_mobj(FILE *out) {
     }
 
     free(g_mobj_code);
+    for (size_t i = 0; i < g_mobj_nrelocs; i++) free(g_mobj_relocs[i].name);
     free(g_mobj_relocs);
 }
 
-static void emit_all(FILE *out) {
+static int64_t emit_all(FILE *out) {
     int64_t addr = 0;
+    int64_t emitted = 0;
     for (size_t i = 0; i < g_ir_count; i++) {
         IRItem *it = &g_ir[i];
         if (it->dead) continue;
@@ -1712,13 +1779,16 @@ static void emit_all(FILE *out) {
             case IR_LABEL:
                 break;
             case IR_ORG:
-                while (addr < it->val) { if (addr >= g_strip_org) emit_cell(out, 0); addr++; }
+                if (addr < it->val && addr < g_strip_org) {
+                    addr = (it->val < g_strip_org) ? it->val : g_strip_org;
+                }
+                while (addr < it->val) { emit_cell(out, 0); emitted++; addr++; }
                 break;
             case IR_SPACE:
-                for (int64_t k = 0; k < it->val; k++) { if (addr >= g_strip_org) emit_cell(out, 0); addr++; }
+                for (int64_t k = 0; k < it->val; k++) { if (addr >= g_strip_org) { emit_cell(out, 0); emitted++; } addr++; }
                 break;
             case IR_WORD:
-                if (addr >= g_strip_org) emit_cell(out, (uint64_t)it->val);
+                if (addr >= g_strip_org) { emit_cell(out, (uint64_t)it->val); emitted++; }
                 addr++;
                 break;
             case IR_INSTR:
@@ -1729,11 +1799,11 @@ static void emit_all(FILE *out) {
                                    ((uint32_t)(it->lit & 1) << 24);
                     if (it->swi) {
                         uint32_t w = hdr | (((uint32_t)it->dst_val & 0xFFFU) << 12) | ((uint32_t)it->src_val & 0xFFFU);
-                        if (addr >= g_strip_org) emit_cell(out, w);
+                        if (addr >= g_strip_org) { emit_cell(out, w); emitted++; }
                         addr += 1;
                     } else {
-                        if (addr >= g_strip_org) emit_cell(out, hdr | ((uint32_t)it->dst_val & 0xFFFFFFU));
-                        if (addr + 1 >= g_strip_org) emit_cell(out, (uint32_t)it->src_val);
+                        if (addr >= g_strip_org) { emit_cell(out, hdr | ((uint32_t)it->dst_val & 0xFFFFFFU)); emitted++; }
+                        if (addr + 1 >= g_strip_org) { emit_cell(out, (uint32_t)it->src_val); emitted++; }
                         addr += 2;
                     }
                 } else {
@@ -1743,20 +1813,21 @@ static void emit_all(FILE *out) {
                                    ((uint64_t)(it->lit & 1) << 56);
                     if (it->swi) {
                         uint64_t w = hdr | (((uint64_t)it->dst_val & 0xFFFFFFULL) << 32) | ((uint64_t)it->src_val & 0xFFFFFFFFULL);
-                        if (addr >= g_strip_org) emit_cell(out, w);
+                        if (addr >= g_strip_org) { emit_cell(out, w); emitted++; }
                         addr += 1;
                     } else {
-                        if (addr >= g_strip_org) emit_cell(out, hdr | ((uint64_t)it->dst_val & 0x00FFFFFFFFFFFFFFULL));
-                        if (addr + 1 >= g_strip_org) emit_cell(out, (uint64_t)it->src_val);
+                        if (addr >= g_strip_org) { emit_cell(out, hdr | ((uint64_t)it->dst_val & 0x00FFFFFFFFFFFFFFULL)); emitted++; }
+                        if (addr + 1 >= g_strip_org) { emit_cell(out, (uint64_t)it->src_val); emitted++; }
                         addr += 2;
                     }
                 }
                 break;
         }
     }
+    return emitted;
 }
 
-#ifndef __MAYN__
+#ifndef MAYN_SHRAM_DAEMON
 static void emit_symtab(const char *path) {
     FILE *f = fopen(path, "w");
     if (!f) { perror("fopen"); exit(1); }
@@ -1770,7 +1841,7 @@ static void emit_symtab(const char *path) {
 #endif
 
 int main(int argc, char **argv) {
-#if defined(__MAYN__) && !defined(__MAYN_MEX2__)
+#ifdef MAYN_SHRAM_DAEMON
     (void)argc; (void)argv;
     sh_libc_init();
     for (;;) {
@@ -1778,7 +1849,7 @@ int main(int argc, char **argv) {
         if (magic == 0xDEAD) halt();
         if (magic != AS_IPC_MAGIC) continue;
         sh_heap_reset();
-        g_syms = NULL; g_sym_count = 0; g_sym_cap = 0;
+        g_syms = NULL; g_sym_count = 0; g_sym_cap = 0; sym_hash_reset();
         g_macros = NULL; g_macro_count = 0; g_macro_cap = 0; g_macro_uid = 0;
         g_ir = NULL; g_ir_count = 0; g_ir_cap = 0;
         g_scope[0] = 0;
@@ -1814,6 +1885,8 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-32") == 0) {
             g_bits = 32;
+        } else if (strcmp(argv[i], "-64") == 0) {
+            g_bits = 64;
         } else if (strcmp(argv[i], "-c") == 0) {
             g_obj_mode = 1;
         } else if (strcmp(argv[i], "-O") == 0 || strcmp(argv[i], "-O1") == 0) {
@@ -1846,6 +1919,32 @@ int main(int argc, char **argv) {
     char *src = read_file_all(in_path);
     if (!src) fail_msg(in_path, 0, "cannot open input file", in_path);
 
+#ifdef __MAYN_MEX2__
+    /* Reserve the common case up front: growing a large IR requires both the
+     * old and new arrays to fit simultaneously in the fixed-size process heap. */
+    size_t source_lines = 4096;
+    for (char *p = src; *p; p++) if (*p == '\n') source_lines++;
+    if (source_lines > 8192) {
+        source_lines *= 2;
+        g_ir = malloc(source_lines * sizeof(IRItem));
+        if (!g_ir) { perror("malloc"); exit(1); }
+        g_ir_cap = source_lines;
+    }
+    int auto_mex2 = (!g_obj_mode && strstr(src, ".org") == NULL);
+    int64_t mex_org = (g_bits == 32) ? 0x300000 : 0x600000;
+    if (auto_mex2) {
+        if (strstr(src, ".include") == NULL) {
+            char *bsoc = build_builtin_soc_masm();
+            process_source(bsoc, "<soc>", 1, 0);
+            free(bsoc);
+        }
+        char org_line[32];
+        snprintf(org_line, sizeof(org_line), ".org 0x%x\n", (int)mex_org);
+        process_source(org_line, "<org>", 1, 0);
+        g_strip_org = mex_org;
+    }
+#endif
+
     process_source(src, in_path, 1, 0);
     free(src);
 
@@ -1860,11 +1959,30 @@ int main(int argc, char **argv) {
 
     FILE *fout = fopen(out_path, "wb");
     if (!fout) { perror("fopen"); return 1; }
-    if (g_obj_mode) emit_mobj(fout);
-    else emit_all(fout);
+    if (g_obj_mode) {
+        emit_mobj(fout);
+    } else {
+#ifdef __MAYN_MEX2__
+        if (auto_mex2) {
+            int64_t nwords = emit_all((FILE *)0);
+            int64_t entry_off = 0;
+            Symbol *es = sym_find("_mexe_entry");
+            if (!es) es = sym_find("_start");
+            if (!es) es = sym_find("main");
+            if (es && es->defined && es->val >= mex_org) entry_off = es->val - mex_org;
+            emit_cell(fout, 0x4D455832); /* MEXE_MAGIC_SH ("MEX2") */
+            emit_cell(fout, (uint64_t)g_bits);
+            emit_cell(fout, (uint64_t)entry_off);
+            emit_cell(fout, (uint64_t)nwords);
+        }
+#endif
+        emit_all(fout);
+    }
     fclose(fout);
 
+#ifndef MAYN_SHRAM_DAEMON
     if (sym_path) emit_symtab(sym_path);
+#endif
     return 0;
 #endif
 }
