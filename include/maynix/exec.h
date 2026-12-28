@@ -43,10 +43,10 @@ typedef struct {
     int first_window, flags, capabilities;
 } mexe_resource_req_t;
 #ifdef __MAYN64__
-#define MEXE_SHRAM_BASE 0x600000
+#define MEXE_SHRAM_BASE 0x6000000000000
 #define MEXE_SHRAM_MAX  0x100000   /* up to 1Mw (8 MB) per MEX2 binary */
 #else
-#define MEXE_SHRAM_BASE 0x300000
+#define MEXE_SHRAM_BASE 0x600000
 #define MEXE_SHRAM_MAX  0x80000    /* up to 512Kw (2 MB) per MEX2 binary */
 #endif
 

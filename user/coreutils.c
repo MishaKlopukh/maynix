@@ -233,6 +233,11 @@ int cmd_hwbench(void) {
     int t0, t1;
     int b1 = vmm_bank_alloc(1);
     int b2 = vmm_bank_alloc(1);
+    if (b1 < 0 || b2 < 0) {
+        if (b1 >= 0) vmm_bank_free(b1);
+        if (b2 >= 0) vmm_bank_free(b2);
+        k_puts("DMA bank-copy (64w): SKIP (insufficient user banks)\n");
+    } else {
     t0 = hw_cycles();
     drv_dma_fill(vmm_bank_sh_off(b1), 64, 0xCAFE);
     drv_dma_bank_copy(b1, b2, 64);
@@ -243,6 +248,7 @@ int cmd_hwbench(void) {
     vmm_bank_free(b2);
     k_puts("DMA bank-copy (64w): "); k_puts(dma_ok ? "OK" : "FAIL");
     k_puts(" ("); k_putint(t1 - t0); k_puts(" cyc)\n");
+    }
 
     t0 = hw_cycles();
     int q = drv_sdiv(1000, 23);

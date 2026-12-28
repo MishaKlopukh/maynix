@@ -77,7 +77,12 @@ static int proc_use_shram(void) {
 
 int proc_max(void) {
     if (!proc_use_shram()) return 4;
-    if (g_hw.shram_words >= 0x140000) return MAX_PROCS; /* >=1.25Mw -> full 1024 (64b) / 32 (32b) */
+    if (g_hw.shram_words >= 0x140000) {
+#ifdef __MAYN64__
+        if (g_hw.shram_words < 0x800000) return 448;
+#endif
+        return MAX_PROCS;
+    }
     int m = 16;
     return (m < MAX_PROCS) ? m : MAX_PROCS;
 }

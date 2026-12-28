@@ -9,7 +9,7 @@ SYNOPSIS
 
 DESCRIPTION
     Userspace programs invoke the kernel through the SHRAM ABI vector at
-    SHRAM_BASE + 0x11 (0x100011 on MAYN64, 0x80011 on MAYN32; magic
+    SHRAM_BASE + 0x11 (0x1000000000011 on MAYN64, 0x100011 on MAYN32; magic
     0x4D584142 at +0x10, arch width at +0x12). Arguments (num, a0, a1, a2)
     are passed on the stack and the return value is returned in RA.
 

@@ -29,13 +29,13 @@ typedef int uint32_t;
 #define AS_IPC_MAGIC 0x41534950
 #define LD_IPC_MAGIC 0x4C444950
 #ifdef __MAYN64__
+#define CC_IPC_BASE  0x1000000008000
+#define CC_SRC_BASE  0x1000000008010
+#define CC_OUT_BASE  0x1000000030000
+#else
 #define CC_IPC_BASE  0x108000
 #define CC_SRC_BASE  0x108010
-#define CC_OUT_BASE  0x130000
-#else
-#define CC_IPC_BASE  0x88000
-#define CC_SRC_BASE  0x88010
-#define CC_OUT_BASE  0x8A000
+#define CC_OUT_BASE  0x10A000
 #endif
 #ifndef CC_HEAP_BASE
 #ifdef __MAYN64__
@@ -52,7 +52,7 @@ typedef int uint32_t;
 
 /* Coalescing first-fit allocator:
  *   - MAYN64: 184Kw in fast local RAM [0x10000..0x3E000] (above SP=0xF000)
- *   - MAYN32: 64Kw (256 KB) in SHRAM [0xB0000..0xBFFFF] when SHRAM >= 256Kw
+ *   - MAYN32: 64Kw (256 KB) in SHRAM [0x130000..0x13FFFF] when SHRAM >= 256Kw
  *             (leaving 0x8800..0xF000 = 26.6Kw pure stack!), with automatic
  *             LRAM fallback [0x8800..0xE600] on 64Kw RTL.
  * Block header (2 words at p-2): [0]=size (words incl. header), [1]=free (1/0) */
@@ -102,9 +102,9 @@ static int sh_sys3(int num, int a0, int a1, int a2) {
     asm("    PUSH #FP+2");
     asm("    _sh_s3_ret ~> RP");
 #ifdef __MAYN64__
-    asm("    #0x100011 ~> IP");
+    asm("    #0x1000000000011 ~> IP");
 #else
-    asm("    #0x80011 ~> IP");
+    asm("    #0x100011 ~> IP");
 #endif
     asm("_sh_s3_ret:");
     asm("    SP+4 ~> SP");
@@ -120,22 +120,22 @@ static void sh_libc_init(void) {
 #ifdef __MAYN_MEX2__
     int sp_probe = 0;
 #ifdef __MAYN64__
+    if (peek(0x600000000003E) == 0x4D484550) {
+        g_sh_heap_base = peek(0x600000000003D);
+        g_sh_heap_end  = peek(0x600000000003F);
+        if ((int)&sp_probe >= 0x7000000000000 && g_sh_heap_end > 0x7000000000000) g_sh_heap_end = 0x7000000000000;
+    } else {
+        g_sh_heap_base = 0x6000000010000;
+        g_sh_heap_end  = 0x6000000020000;
+    }
+#else
     if (peek(0x60003E) == 0x4D484550) {
         g_sh_heap_base = peek(0x60003D);
         g_sh_heap_end  = peek(0x60003F);
         if ((int)&sp_probe >= 0x700000 && g_sh_heap_end > 0x700000) g_sh_heap_end = 0x700000;
     } else {
-        g_sh_heap_base = 0x610000;
-        g_sh_heap_end  = 0x620000;
-    }
-#else
-    if (peek(0x30003E) == 0x4D484550) {
-        g_sh_heap_base = peek(0x30003D);
-        g_sh_heap_end  = peek(0x30003F);
-        if ((int)&sp_probe >= 0x380000 && g_sh_heap_end > 0x380000) g_sh_heap_end = 0x380000;
-    } else {
-        g_sh_heap_base = 0x30C000;
-        g_sh_heap_end  = 0x310000;
+        g_sh_heap_base = 0x60C000;
+        g_sh_heap_end  = 0x610000;
     }
 #endif
 #else
@@ -143,16 +143,16 @@ static void sh_libc_init(void) {
     g_sh_heap_base = CC_HEAP_BASE;
     g_sh_heap_end  = CC_HEAP_END;
 #ifndef __MAYN64__
-    /* Enumerate System Control (Tile 0x380) on Window 2 (0x180000) for SHRAM size */
+    /* Enumerate System Control (Tile 0x380) on Window 2 (0x300000) for SHRAM size */
     mux_map(2, 0x380, 0);
-    if (peek(0x180000) == 0x4D535953) {
-        int n = peek(0x180003);
+    if (peek(0x300000) == 0x4D535953) {
+        int n = peek(0x300003);
         int i;
         for (i = 0; i < n; i++) {
-            int b = 0x181000 + i * 8;
+            int b = 0x301000 + i * 8;
             if (peek(b + 0) == 2 && peek(b + 4) >= 0x40000) {
-                g_sh_heap_base = 0xB0000; /* SHRAM offset 0x30000 */
-                g_sh_heap_end  = 0xC0000; /* 64Kw (256 KB) heap! */
+                g_sh_heap_base = 0x130000; /* SHRAM offset 0x30000 */
+                g_sh_heap_end  = 0x140000; /* 64Kw (256 KB) heap! */
                 break;
             }
         }

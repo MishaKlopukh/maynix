@@ -436,7 +436,7 @@ int main(int argc, char **argv) {
         "for(i=0;i<N;i++){s+=g_arr[i];}\n"
         "putint(s);putc(10);return s;}\n");
     h_write_text("/src/bank.c",
-        "int main(){int b=bank_alloc();int p=bank_map(0,b);int i;int s=0;\n"
+        "int main(){int b=bank_alloc();int p=bank_map(1,b);int i;int s=0;\n"
         "for(i=0;i<16;i++){poke(p+i,i*i);}\n"
         "for(i=0;i<16;i++){s+=peek(p+i);}\n"
         "bank_free(b);putint(s);putc(10);return s;}\n");

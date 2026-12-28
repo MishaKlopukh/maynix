@@ -18,19 +18,21 @@ consuming large mux windows; mappings are restored after execution.
 
 ## Muxer Window & Memory Bank Map (`include/maynix/hw.h`, `kernel/vmm.h`)
 Window size `WIN_SIZE` is architecture-scaled:
-- **MAYN64 (`__MAYN64__`)**: `WIN_SIZE = 0x100000` (**1Mw = 8 MB/window**, 9Mw mapped space `0x000000..0x8FFFFF`, default `LRAM = 256Kw/core`, default `SHRAM = 16Mw`)
-- **MAYN32 (`__MAYN32__`)**: `WIN_SIZE = 0x80000` (**512Kw = 2 MB/window**, 4.5Mw mapped space `0x000000..0x47FFFF`, default `LRAM = 64Kw/core`, default `SHRAM = 2Mw`)
+- **MAYN64 (`__MAYN64__`)**: `WIN_SIZE = 0x1000000000000` (48-bit word offset).
+- **MAYN32 (`__MAYN32__`)**: `WIN_SIZE = 0x100000` (20-bit word offset).
 
 | Window | MAYN64 Base | MAYN32 Base | Tile | Pinned | Purpose |
 |---|---|---|---|---|---|
-| Win 0 | `0x100000` | `0x080000` | `0x100` (SHRAM) | YES | `boot_info_t`, Syscall ABI (`+0x10..0x12`), SMP jobs, Spinlock (`+0xFFFF`) |
-| Win 1 | `0x200000` | `0x100000` | `0x200` (MBOX0) | YES | Multi-core worker dispatch |
-| Win 2 | `0x300000` | `0x180000` | Dynamic | NO | Driver scratch (`DMA`, `DIV`, `FPU`, System Control, `MBOX1`) |
-| Win 3 | `0x400000` | `0x200000` | `0x400` (BLK) | YES | Block Disk controller |
-| Win 4 | `0x500000` | `0x280000` | `0x100` (SHRAM) | YES | Banked MFS3 LRU block cache (`SHRAM + 0x2000`) |
-| Win 5 | `0x600000` | `0x300000` | `0x100` (SHRAM) | NO | User/Process Bank Window A (`MEX2` code/data, `bank_map(0, b)`) |
-| Win 6 | `0x700000` | `0x380000` | `0x100` (SHRAM) | NO | User/Process Bank Window B (per-process stack, `bank_map(1, b)`) |
-| Win 7 | `0x800000` | `0x400000` | `0x800`/`0x900` | NO | Framebuffer Blitter / PS/2 Input |
+| Win 0 | `0x1000000000000` | `0x100000` | `0x100` (SHRAM) | YES | Boot info, syscall ABI, SMP jobs and lock (`+0xFFFF`) |
+| Win 1 | `0x2000000000000` | `0x200000` | `0x200` (MBOX0) | YES | Multi-core worker dispatch |
+| Win 2 | `0x3000000000000` | `0x300000` | Dynamic | NO | Driver scratch |
+| Win 3 | `0x4000000000000` | `0x400000` | `0x400` (BLK) | YES | Block device |
+| Win 4 | `0x5000000000000` | `0x500000` | `0x100` (SHRAM) | YES | MFS3 cache at SHRAM offset `0x2000` |
+| Win 5 | `0x6000000000000` | `0x600000` | `0x100` (SHRAM) | NO | User code/data |
+| Win 6 | `0x7000000000000` | `0x700000` | `0x100` (SHRAM) | NO | User stack |
+| Win 7 | `0x8000000000000` | `0x800000` | `0x800`/`0x900` | NO | Graphics / input |
+
+On compact systems with less than 256K shared words, the cache uses 96 slots (`0x2000..0x7FFF`) and up to seven 4K-word user banks occupy `0x8000..0xEFFF`; MEX2 execution is disabled there. Larger systems use 223 cache slots (`0x2000..0xFEFF`). The lock remains at `0xFFFF`. From 256K to 1.25M words, the top `0x8000` words hold worker images and the preceding `0x10000` words hold 4K-word banks. From 1.25M to 16M words, the top `0x20000` words hold worker images and the preceding `0x20000` words hold architecture-sized banks. Executable slots end before the bank pool.
 
 ### Architecture-Scaled Process Table, Stacks & User Banks
 | Subsystem | MAYN64 (`__MAYN64__`) | MAYN32 (`__MAYN32__`) |
@@ -43,5 +45,5 @@ Window size `WIN_SIZE` is architecture-scaled:
 
 ## MEXE / MEX2 Loading & Execution
 - **MEXE** (`0x4D455845`): Small CLI binaries loaded into LRAM `g_exec_buf[]`.
-- **MEX2** (`0x4D455832`): Large standalone graphical apps and games linked at `USER_WIN_A_BASE` (`0x600000` on MAYN64, `0x300000` on MAYN32), loaded into isolated SHRAM process slots and preemptively context-switched via timer IRQs alongside their private `USER_WIN_B` stack bank.
+- **MEX2** (`0x4D455832`): Standalone apps linked at `USER_WIN_A_BASE` (`0x6000000000000` on MAYN64, `0x600000` on MAYN32), loaded into SHRAM process slots.
 - **MXR2** (`0x4D585232`): Backward-compatible extended executable with typed hardware-resource requirements. The kernel matches class/capability/count constraints against System Control descriptors, leases exclusive instances atomically in SHRAM, maps them into declared or automatic user windows, and restores mappings and leases on return.

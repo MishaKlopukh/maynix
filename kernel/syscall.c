@@ -566,13 +566,10 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
             sh_off = 0x420000 + slot * 0x300000;
             slot_cap = 0x300000;
             max_s = 3;
-            map_2win = 1;
-            map_3win = 1;
         } else if (!g_preempt_active && nreq == 0 && g_hw.shram_words >= 0x1000000 && slot < 4) {
             sh_off   = 0x420000 + slot * 0x200000;
             slot_cap = 0x200000;
             max_s    = 4;
-            map_2win = 1;
         } else if (!g_preempt_active && nreq == 0 && !hw_is_64bit() && g_hw.shram_words >= 0x200000 && slot < 3) {
             sh_off   = 0x40000 + slot * 0x80000;
             slot_cap = 0x80000;
@@ -627,7 +624,7 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
             off += chunk;
         }
         if (entry_off >= 0x40) {
-            int hbase = (MEXE_SHRAM_BASE + nwords + 255) & ~255;
+            int hbase = MEXE_SHRAM_BASE + ((nwords + 255) & ~255);
             int hend  = MEXE_SHRAM_BASE + slot_cap;
             if (hbase < hend) {
                 poke(MEXE_SHRAM_BASE + 0x3D, hbase);
@@ -703,7 +700,7 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
 static int mexe_slot_words(void) {
     if (g_hw.shram_words >= 0x1000000) return 0x100000; /*   1Mw (8 MB on 64b) per process! */
     if (g_hw.shram_words >= 0x800000)  return 0x20000;  /* 128Kw (1 MB on 64b) per process! */
-    if (g_hw.shram_words >= 0x140000)  return 0x10000;  /*  64Kw (512 KB 64b / 256 KB 32b) */
+    if (g_hw.shram_words >= 0x140000)  return 0x20000;  /* 128Kw executable slots */
     if (g_hw.shram_words >= 0x40000)   return 0x4000;   /*  16Kw on 256Kw SHRAM */
     return 0x2000;                                      /*   8Kw on 64Kw SHRAM */
 }
@@ -716,7 +713,7 @@ int mexe_slot_sh_off(int slot) {
      * 64Kw SHRAM:       8Kw slots starting at 0x8000 */
     if (g_hw.shram_words >= 0x1000000) return 0x420000 + slot * 0x100000;
     if (g_hw.shram_words >= 0x800000)  return 0x420000 + slot * 0x20000;
-    if (g_hw.shram_words >= 0x140000)  return 0x120000 + slot * 0x10000;
+    if (g_hw.shram_words >= 0x140000)  return 0x120000 + slot * 0x20000;
     if (g_hw.shram_words >= 0x40000)   return 0x14000  + slot * 0x4000;
     return 0x8000 + slot * 0x2000;
 }
@@ -726,19 +723,20 @@ static int mexe_max_slots(void) {
         return (9 < MEX2_MAX_SLOTS) ? 9 : MEX2_MAX_SLOTS;
     }
     if (g_hw.shram_words >= 0x800000) {
-        int m = (g_hw.shram_words - 0x420000) >> 17;
+        int m = (g_hw.shram_words - 0x420000 - 0x40000) >> 17;
         return (m < MEX2_MAX_SLOTS) ? m : MEX2_MAX_SLOTS;
     }
     if (g_hw.shram_words >= 0x140000) {
         /* Reserve top 256Kw for VMM user banks */
         int avail = g_hw.shram_words - 0x120000 - 0x40000;
-        int m = (avail > 0) ? (avail >> 16) : 0;
+        int m = (avail > 0) ? (avail >> 17) : 0;
         return (m < MEX2_MAX_SLOTS) ? m : MEX2_MAX_SLOTS;
     }
     if (g_hw.shram_words >= 0x40000) {
-        return (11 < MEX2_MAX_SLOTS) ? 11 : MEX2_MAX_SLOTS;
+        int m = (g_hw.shram_words - 0x18000 - 0x14000) >> 14;
+        return (m < MEX2_MAX_SLOTS) ? m : MEX2_MAX_SLOTS;
     }
-    return 4;
+    return 0; /* Compact SHRAM reserves 0x8000..0xEFFF for user banks. */
 }
 
 void ksys_set_argv(int argc, char **argv) {
@@ -777,7 +775,7 @@ int mexe_load_slot(int ino, int slot, int *out_entry) {
         off += chunk;
     }
     if (entry_off >= 0x40) {
-        int hbase = (MEXE_SHRAM_BASE + nwords + 255) & ~255;
+        int hbase = MEXE_SHRAM_BASE + ((nwords + 255) & ~255);
         int hend  = MEXE_SHRAM_BASE + slot_cap;
         if (hbase < hend) {
             poke(MEXE_SHRAM_BASE + 0x3D, hbase);

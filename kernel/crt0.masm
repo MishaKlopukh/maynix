@@ -1,0 +1,90 @@
+// ============================================================================
+// MAYNIX C Runtime & Startup Object (kernel/crt0.masm)
+//   Assembled once via `maynix_as -c` into crt0.mo and linked first by
+//   `maynix_ld` into the MAYNIX kernel (or any multi-file C program).
+// ============================================================================
+
+.include "../include/maynix/soc.masm"
+
+_start:
+    0xFFF0 ~> SP
+    0xFFF0 ~> FP
+    CALL fn_main
+    HALT
+
+// Signed 64b/32b division & modulo runtime helpers (shared across all .mo files)
+__rt_sdiv:
+    PUSH #RP
+    PUSH #FP
+    #SP ~> FP
+    PUSH 0
+    PUSH 0
+    PUSH #FP+3
+    PUSH #FP+2
+    PUSH 1
+    ALU_OP ALU_EQ, #FP-4, 0, RC
+    JMP_IF #RC, __sdiv_zero
+    LT #FP-3, 0, RC
+    JMP_IF #RC, __sdiv_na
+    JMP __sdiv_ca
+__sdiv_na:
+    SUB 0, #FP-3, FP-3
+    XOR #FP-1, 1, FP-1
+__sdiv_ca:
+    LT #FP-4, 0, RC
+    JMP_IF #RC, __sdiv_nb
+    JMP __sdiv_sh
+__sdiv_nb:
+    SUB 0, #FP-4, FP-4
+    XOR #FP-1, 1, FP-1
+__sdiv_sh:
+    ALU_OP ALU_SHL, #FP-4, 1, RC
+    LT #FP-3, #RC, RB
+    JMP_IF #RB, __sdiv_lp
+    ALU_OP ALU_SHL, #FP-4, 1, RC
+    LT #RC, #FP-4, RB
+    JMP_IF #RB, __sdiv_lp
+    ALU_OP ALU_SHL, #FP-4, 1, FP-4
+    ALU_OP ALU_SHL, #FP-5, 1, FP-5
+    JMP __sdiv_sh
+__sdiv_lp:
+    JMP_IF #FP-5, __sdiv_step
+    JMP __sdiv_done
+__sdiv_step:
+    LT #FP-3, #FP-4, RC
+    JMP_IF #RC, __sdiv_skip
+    SUB #FP-3, #FP-4, FP-3
+    OR #FP-2, #FP-5, FP-2
+__sdiv_skip:
+    ALU_OP ALU_SHR, #FP-4, 1, FP-4
+    ALU_OP ALU_SHR, #FP-5, 1, FP-5
+    JMP __sdiv_lp
+__sdiv_done:
+    JMP_IF #FP-1, __sdiv_neg
+    #FP-2 ~> RA
+    JMP __sdiv_ret
+__sdiv_neg:
+    SUB 0, #FP-2, RA
+    JMP __sdiv_ret
+__sdiv_zero:
+    0 ~> RA
+__sdiv_ret:
+    #FP ~> SP
+    POP FP
+    POP RP
+    RET
+
+__rt_smod:
+    PUSH #RP
+    PUSH #FP
+    #SP ~> FP
+    PUSH #FP+3
+    PUSH #FP+2
+    CALL __rt_sdiv
+    SP+2 ~> SP
+    MUL #RA, #FP+2, RB
+    SUB #FP+3, #RB, RA
+    #FP ~> SP
+    POP FP
+    POP RP
+    RET

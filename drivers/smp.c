@@ -207,10 +207,11 @@ void smp_ap_main(void) {
                     int k;
                     for (k = 0; k < nwords; k++) g_exec_buf[k] = peek(stage_addr + MEXE_HDR_WORDS + k);
                     rc = call_addr((int)(g_exec_buf + entry_off));
-                } else if (magic == MEXE_MAGIC_SH && arch == want_arch && nwords > 0 && nwords <= 512) {
+                } else if (magic == MEXE_MAGIC_SH && arch == want_arch && nwords > 0 && nwords <= 512 && g_hw.shram_words >= 0x40000 &&
+                           cid <= (g_hw.shram_words >= 0x1000000 ? 8 : 4)) {
                     int ap_sh = (g_hw.shram_words >= 0x1000000) ? (0xD20000 + (cid & 7) * 0x20000)
-                              : (g_hw.shram_words >= 0x140000)  ? (0x100000 + (cid & 3) * 0x8000)
-                              : (0x8000 + (4 + (cid & 3)) * 0x2000);
+                              : (g_hw.shram_words >= 0x140000)  ? (g_hw.shram_words - 0x20000 + (cid & 3) * 0x8000)
+                              : (g_hw.shram_words - 0x8000 + (cid & 3) * 0x2000);
                     mux_map(USER_WIN_A, TILE_SHRAM, ap_sh);
                     int k;
                     for (k = 0; k < nwords; k++) poke(MEXE_SHRAM_BASE + k, peek(stage_addr + MEXE_HDR_WORDS + k));

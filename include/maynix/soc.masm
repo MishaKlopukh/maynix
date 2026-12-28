@@ -1,0 +1,116 @@
+// MAYN Standard SoC Register Map & Macros
+
+// Muxer control (0x0008..0x000F)
+.const MUX_BASE   0x0008
+.const MUX_IDX    MUX_BASE + 0
+.const MUX_TILE   MUX_BASE + 1
+.const MUX_OFFSET MUX_BASE + 2
+.const MUX_CTRL   MUX_BASE + 3
+.const PORTAL_IDX 0x000E
+.const PORTAL_CFG 0x000F
+
+// Local Zero-Hop ALU (0x0010..0x001F)
+.const ALU_BASE   0x0010
+.const ALU_A      ALU_BASE + 0
+.const ALU_B      ALU_BASE + 1
+.const ALU_STATUS ALU_BASE + 2
+.const ALU_ADD    ALU_BASE + 4
+.const ALU_SUB    ALU_BASE + 5
+.const ALU_MUL    ALU_BASE + 6
+.const ALU_AND    ALU_BASE + 7
+.const ALU_OR     ALU_BASE + 8
+.const ALU_XOR    ALU_BASE + 9
+.const ALU_SHL    ALU_BASE + 10
+.const ALU_SHR    ALU_BASE + 11
+.const ALU_ASR    ALU_BASE + 12
+.const ALU_EQ     ALU_BASE + 13
+.const ALU_LT     ALU_BASE + 14
+.const ALU_LTU    ALU_BASE + 15
+
+// Timer (0x0020..0x002F)
+.const TIMER_BASE   0x0020
+.const TIMER_CYCLES TIMER_BASE + 0
+.const TIMER_WAKE   TIMER_BASE + 1
+.const TIMER_WAIT   TIMER_BASE + 2
+
+// UART (0x0030..0x003F)
+.const UART_BASE   0x0030
+.const UART_TX     UART_BASE + 0
+.const UART_RX     UART_BASE + 1
+.const UART_STATUS UART_BASE + 2
+
+// Control flow
+.macro HALT
+    0 ~> IP
+.endm
+
+.macro CALL target
+    target ~> IP
+.endm
+
+.macro RET
+    #RP ~> IP
+.endm
+
+.macro JMP target
+    target ~> IP
+.endm
+
+.macro JMP_IF cond, target
+    cond ~> RC
+    target ~> RA
+    .done_\@ ~> RB
+    #SW ~> IP
+.done_\@:
+.endm
+
+// Stack helpers (growing downward)
+.macro PUSH src
+    SP-1 ~> SP
+    src ~> SP+0
+.endm
+
+.macro POP dst
+    #SP+0 ~> dst
+    SP+1 ~> SP
+.endm
+
+// ALU helpers
+.macro ALU_OP op, a, b, dst
+    a ~> ALU_A
+    b ~> ALU_B
+    #op ~> dst
+.endm
+
+.macro ADD a, b, dst
+    ALU_OP ALU_ADD, a, b, dst
+.endm
+
+.macro SUB a, b, dst
+    ALU_OP ALU_SUB, a, b, dst
+.endm
+
+.macro MUL a, b, dst
+    ALU_OP ALU_MUL, a, b, dst
+.endm
+
+.macro AND a, b, dst
+    ALU_OP ALU_AND, a, b, dst
+.endm
+
+.macro OR a, b, dst
+    ALU_OP ALU_OR, a, b, dst
+.endm
+
+.macro XOR a, b, dst
+    ALU_OP ALU_XOR, a, b, dst
+.endm
+
+.macro LT a, b, dst
+    ALU_OP ALU_LT, a, b, dst
+.endm
+
+// Console I/O
+.macro PUTC ch
+    ch ~> UART_TX
+.endm

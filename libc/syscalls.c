@@ -16,9 +16,9 @@ int syscall(int num, int a0, int a1, int a2) {
     asm("    PUSH #FP+3");
     asm("    PUSH #FP+2");
 #ifdef __MAYN64__
-    asm("    #0x100011 ~> IP");
+    asm("    #0x1000000000011 ~> IP");
 #else
-    asm("    #0x80011 ~> IP");
+    asm("    #0x100011 ~> IP");
 #endif
     asm("    SP+4 ~> SP");
     asm("    #FP ~> SP");

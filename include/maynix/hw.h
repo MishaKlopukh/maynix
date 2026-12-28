@@ -68,13 +68,13 @@
 #define CCTRL_LRAM_WORDS  11
 
 /* Architecture-Scaled Muxer Window Size:
- *   MAYN64: 1M words (0x100000 = 8 MB per window; 8 windows = 64 MB mapped)
- *   MAYN32: 512K words (0x80000 = 2 MB per window; 8 windows = 16 MB mapped)
+ *   MAYN64: 48-bit word offsets, 8-bit region selector.
+ *   MAYN32: 20-bit word offsets, 4-bit region selector.
  */
 #ifdef __MAYN64__
-#define WIN_SIZE          0x100000
+#define WIN_SIZE          0x1000000000000
 #else
-#define WIN_SIZE          0x80000
+#define WIN_SIZE          0x100000
 #endif
 
 /* Kernel Window Convention:

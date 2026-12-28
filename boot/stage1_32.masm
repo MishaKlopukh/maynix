@@ -1,0 +1,94 @@
+// ============================================================================
+// MAYNIX Stage-1 Boot ROM — MAYN32 (boot/stage1_32.masm)
+//   WIN_SIZE = 0x80000 (512Kw), Block Disk on Window 3 (BLK_BASE = 0x400000).
+// ============================================================================
+
+.org 0
+.word _s1_start
+
+.include "../include/maynix/soc.masm"
+
+.org 0x40
+_s1_start:
+    0xB000 ~> SP
+
+    // Map Block Disk (Tile 0x400) onto Window 3 (0x400000)
+    3     ~> 0x08
+    0x400 ~> 0x09
+    0     ~> 0x0A
+    1     ~> 0x0B
+
+    // Read Sector 0 (MXBT Boot Superblock)
+    0 ~> 0x400000
+    1 ~> 0x400001
+
+    // Verify MXBT magic (0x4D584254)
+    ALU_OP ALU_EQ, #0x400100, 0x4D584254, RC
+    _s1_ok   ~> RA
+    _s1_fail ~> RB
+    #SW      ~> IP
+
+_s1_fail:
+    'E' ~> 0x30
+    '1' ~> 0x30
+    10  ~> 0x30
+    HALT
+
+_s1_ok:
+    #0x400102 ~> _s1_lba      // stage2_lba
+    #0x400103 ~> _s1_nsecs    // stage2_sectors
+    #0x400104 ~> _s1_dst      // stage2_load_addr (0xF800)
+    #0x400105 ~> _s1_entry    // stage2_entry
+
+_s1_sec_loop:
+    ALU_OP ALU_EQ, #_s1_nsecs, 0, RC
+    _s1_boot ~> RA
+    _s1_read ~> RB
+    #SW      ~> IP
+
+_s1_read:
+    #_s1_lba ~> 0x400000
+    1        ~> 0x400001
+
+    0x400100 ~> _s1_src
+    256      ~> _s1_cnt
+
+_s1_word_loop:
+    ALU_OP ALU_EQ, #_s1_cnt, 0, RC
+    _s1_next_sec ~> RA
+    _s1_copy_w   ~> RB
+    #SW          ~> IP
+
+_s1_copy_w:
+    #_s1_src ~> RA
+    #_s1_dst ~> RB
+    #RA+0    ~> RB+0
+    ADD #_s1_src, 1, _s1_src
+    ADD #_s1_dst, 1, _s1_dst
+    SUB #_s1_cnt, 1, _s1_cnt
+    JMP _s1_word_loop
+
+_s1_next_sec:
+    ADD #_s1_lba, 1, _s1_lba
+    SUB #_s1_nsecs, 1, _s1_nsecs
+    JMP _s1_sec_loop
+
+_s1_boot:
+    '[' ~> 0x30
+    'S' ~> 0x30
+    '1' ~> 0x30
+    ']' ~> 0x30
+    ' ' ~> 0x30
+    'M' ~> 0x30
+    'X' ~> 0x30
+    'B' ~> 0x30
+    'T' ~> 0x30
+    10  ~> 0x30
+    #_s1_entry ~> IP
+
+_s1_lba:   .word 0
+_s1_nsecs: .word 0
+_s1_src:   .word 0
+_s1_dst:   .word 0
+_s1_entry: .word 0
+_s1_cnt:   .word 0

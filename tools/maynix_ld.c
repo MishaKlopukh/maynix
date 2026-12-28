@@ -204,10 +204,10 @@ int main(int argc, char **argv) {
     argv = mex_av;
 #ifdef __MAYN32__
     is64 = 0;
-    org_addr = 0x300000;
+    org_addr = 0x600000;
 #else
     is64 = 1;
-    org_addr = 0x600000;
+    org_addr = 0x6000000000000;
 #endif
     fmt_mexe = 1;
     entry_sym = "_mexe_entry";
@@ -218,13 +218,13 @@ int main(int argc, char **argv) {
         if (strcmp(argv[i], "-64") == 0) {
             is64 = 1;
 #ifdef __MAYN_MEX2__
-            if (!explicit_org && fmt_mexe) org_addr = 0x600000;
+            if (!explicit_org && fmt_mexe) org_addr = 0x6000000000000;
 #endif
         }
         else if (strcmp(argv[i], "-32") == 0) {
             is64 = 0;
 #ifdef __MAYN_MEX2__
-            if (!explicit_org && fmt_mexe) org_addr = 0x300000;
+            if (!explicit_org && fmt_mexe) org_addr = 0x600000;
 #endif
         }
         else if ((strcmp(argv[i], "--base") == 0 || strcmp(argv[i], "--org") == 0) && i + 1 < argc) {
@@ -418,7 +418,7 @@ int main(int argc, char **argv) {
     if (!err) {
         FILE *out = (FILE *)0;
         if (fmt_mexe) {
-            int shram_exec = (org_addr == 0x600000 || org_addr == 0x300000 || org_addr == 0x60000);
+            int shram_exec = (org_addr == 0x6000000000000 || org_addr == 0x600000);
             write_be(out, n_resource_reqs ? MEXE_MAGIC_RES : (shram_exec ? MEXE_MAGIC_SH : MEXE_MAGIC), is64);
             write_be(out, is64 ? 64 : 32, is64);
             write_be(out, entry_addr - org_addr, is64);
@@ -452,7 +452,7 @@ int main(int argc, char **argv) {
     FILE *out = fopen(out_path, "wb");
     if (!out) { perror(out_path); return 1; }
     if (fmt_mexe) {
-        int shram_exec = (org_addr == 0x600000 || org_addr == 0x300000 || org_addr == 0x60000);
+        int shram_exec = (org_addr == 0x6000000000000 || org_addr == 0x600000);
         write_be(out, n_resource_reqs ? MEXE_MAGIC_RES : (shram_exec ? MEXE_MAGIC_SH : MEXE_MAGIC), is64);
         write_be(out, is64 ? 64 : 32, is64);
         write_be(out, entry_addr - org_addr, is64);

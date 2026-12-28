@@ -4,7 +4,7 @@
 | MAYN64 Address | MAYN32 Address | Constant | Value |
 |---|---|---|---|
 | `0x100010` | `0x80010` | `MAYNIX_ABI_MAGIC_ADDR` | `0x4D584142` (`"MXAB"`) |
-| `0x100011` | `0x80011` | `MAYNIX_ABI_SYS_ADDR` | Address of `ksys_dispatch(num, a0, a1, a2)` |
+| `0x1000000000011` | `0x100011` | `MAYNIX_ABI_SYS_ADDR` | Address of `ksys_dispatch(num, a0, a1, a2)` |
 | `0x100012` | `0x80012` | `MAYNIX_ABI_ARCH_ADDR` | `64` or `32` |
 
 ### Syscall Table
@@ -23,6 +23,6 @@
 | `15` | `SYS_SYNC` | `()` | Flush MFS3 to Block Disk |
 | `16` | `SYS_BANK_ALLOC` | `()` | Provision a user memory bank (`64Kw` on MAYN64, `16Kw` on MAYN32) |
 | `17` | `SYS_BANK_FREE` | `(bank_id)` | Release a provisioned memory bank |
-| `18` | `SYS_BANK_MAP` | `(slot, bank_id)` | Map `bank_id` into User Window A (`0x600000`/`0x300000`) or B (`0x700000`/`0x380000`) |
+| `18` | `SYS_BANK_MAP` | `(slot, bank_id)` | Map `bank_id` into User Window A (`0x6000000000000`/`0x600000`) or B (`0x7000000000000`/`0x700000`) |
 | `19` | `SYS_SDIV` | `(a, b)` | Hardware signed division (`Tile 0x600`) |
 | `20` | `SYS_SMOD` | `(a, b)` | Hardware signed modulo (`Tile 0x600`) |

@@ -786,7 +786,7 @@ static void peephole_optimize(void) {
 /* AST Definitions                                                            */
 /* -------------------------------------------------------------------------- */
 typedef enum {
-    EX_NUM, EX_STR, EX_VAR, EX_UNARY, EX_POSTINC, EX_BINOP, EX_TERNARY,
+    EX_NUM, EX_STR, EX_VAR, EX_CAST, EX_UNARY, EX_POSTINC, EX_BINOP, EX_TERNARY,
     EX_ASSIGN, EX_CALL, EX_INDEX, EX_MEMBER, EX_SIZEOF
 } expr_kind_t;
 
@@ -1088,10 +1088,13 @@ static expr_t *parse_primary(void) {
     if (accept(TK_LPAREN)) {
         /* Handle C-style cast (type)expr */
         if (is_type_start()) {
-            parse_base_type();
-            while (accept(TK_STAR)) {}
+            ctype_t cast_type = parse_base_type();
+            while (accept(TK_STAR)) cast_type = ct_inc(cast_type);
             expect(TK_RPAREN, "')'");
-            return parse_unary();
+            expr_t *cast = new_expr(EX_CAST);
+            cast->num = cast_type;
+            cast->lhs = parse_unary();
+            return cast;
         }
         expr_t *e = parse_expr();
         expect(TK_RPAREN, "')'");
@@ -1703,6 +1706,7 @@ static global_t *find_global(const char *name) {
 static ctype_t expr_type(const expr_t *e) {
     ctype_t scalar = ct_make(-1, 0);
     if (!e) return scalar;
+    if (e->kind == EX_CAST) return (ctype_t)e->num;
     if (e->kind == EX_VAR) {
         local_t *l = find_local(e->name);
         if (l) {
@@ -1725,6 +1729,8 @@ static ctype_t expr_type(const expr_t *e) {
         ctype_t t = expr_type(e->lhs);
         return ct_dec(t);
     }
+    if (e->kind == EX_POSTINC || (e->kind == EX_UNARY && (e->op == TK_INC || e->op == TK_DEC)))
+        return expr_type(e->lhs);
     if (e->kind == EX_INDEX) {
         ctype_t t = expr_type(e->lhs);
         return ct_dec(t);
@@ -1735,6 +1741,11 @@ static ctype_t expr_type(const expr_t *e) {
         ctype_t ft = f->type;
         if (f->arr_sz > 0) ft = ct_inc(ft);
         return ft;
+    }
+    if (e->kind == EX_BINOP && (e->op == TK_PLUS || e->op == TK_MINUS)) {
+        ctype_t left = expr_type(e->lhs), right = expr_type(e->rhs);
+        if (ct_ptr(left) && !ct_ptr(right)) return left;
+        if (e->op == TK_PLUS && ct_ptr(right) && !ct_ptr(left)) return right;
     }
     return scalar;
 }
@@ -1850,6 +1861,14 @@ static int fmt_simple_src(const expr_t *e, char *buf, size_t sz) {
 }
 
 static int fmt_simple_dst(const expr_t *e, char *buf, size_t sz) {
+    if (e->kind == EX_UNARY && e->op == TK_STAR) {
+        const expr_t *addr = e->lhs;
+        while (addr->kind == EX_CAST) addr = addr->lhs;
+        if (addr->kind == EX_NUM) {
+            snprintf(buf, sz, "%lld", (long long)addr->num);
+            return 1;
+        }
+    }
     if (opt_level < 2 || !is_scalar_value_expr(e)) return 0;
     int is_fp = 0, off = 0;
     char gsym[96];
@@ -2078,8 +2097,8 @@ static void emit_mexe_sys(int sys_num, const expr_t *e, const char *dst) {
             emit("    PUSH 0");
         }
     }
-    if (pp_find("__MAYN32__") != NULL) emit("    #0x80011 ~> IP");
-    else emit("    #0x100011 ~> IP");
+    if (pp_find("__MAYN32__") != NULL) emit("    #0x100011 ~> IP");
+    else emit("    #0x1000000000011 ~> IP");
     emit("    SP+4 ~> SP");
     if (strcmp(dst, "RA") != 0 && strcmp(dst, "DROP") != 0) emit("    #RA ~> %s", dst);
 }
@@ -2137,12 +2156,32 @@ static void gen_call(const expr_t *e, const char *dst) {
     if (strcmp(name, "cycles") == 0) { emit("    #TIMER_CYCLES ~> %s", dst); return; }
     if (strcmp(name, "halt") == 0) { emit("    HALT"); return; }
     if (strcmp(name, "peek") == 0) {
+        if (e->args[0]->kind == EX_NUM && strcmp(dst, "DROP") != 0) {
+            expr_t deref;
+            memset(&deref, 0, sizeof(deref));
+            deref.kind = EX_UNARY;
+            deref.op = TK_STAR;
+            deref.lhs = e->args[0];
+            gen_expr(&deref, dst);
+            return;
+        }
         gen_expr(e->args[0], "RA");
         emit("    #RA+0 ~> %s", dst);
         return;
     }
     if (strcmp(name, "poke") == 0) {
         char sv[64];
+        if (e->args[0]->kind == EX_NUM) {
+            char addr[64];
+            expr_t deref;
+            memset(&deref, 0, sizeof(deref));
+            deref.kind = EX_UNARY;
+            deref.op = TK_STAR;
+            deref.lhs = e->args[0];
+            if (!fmt_simple_dst(&deref, addr, sizeof(addr))) die("constant pointer address");
+            gen_expr(e->args[1], addr);
+            return;
+        }
         if (fmt_simple_src(e->args[1], sv, sizeof(sv))) {
             gen_expr(e->args[0], "RB");
             emit("    %s ~> RB+0", sv);
@@ -2209,6 +2248,7 @@ static void gen_call(const expr_t *e, const char *dst) {
 static void gen_expr_impl(const expr_t *e, const char *dst, char *scratch) {
     char *s = scratch, *sa = scratch + 64, *sb = scratch + 128, *sd = scratch + 192;
 
+    if (e->kind == EX_CAST) { gen_expr(e->lhs, dst); return; }
     if (e->kind == EX_NUM) {
         if (strcmp(dst, "DROP") != 0) emit("    %lld ~> %s", (long long)e->num, dst);
         return;
@@ -2279,18 +2319,20 @@ static void gen_expr_impl(const expr_t *e, const char *dst, char *scratch) {
         return;
     }
     if (e->kind == EX_POSTINC) {
-        int delta = (e->op == TK_INC) ? 1 : -1;
+        ctype_t pt = expr_type(e->lhs);
+        int step = ct_ptr(pt) ? type_size(ct_dec(pt)) : 1;
+        int delta = (e->op == TK_INC) ? step : -step;
         if (fmt_simple_dst(e->lhs, sd, 64)) {
             if (strcmp(dst, "DROP") == 0) {
                 emit("    #%s ~> RA", sd);
-                if (delta > 0) emit("    RA+1 ~> %s", sd);
-                else           emit("    RA-1 ~> %s", sd);
+                if (delta > 0) emit("    RA+%d ~> %s", step, sd);
+                else           emit("    RA-%d ~> %s", step, sd);
                 return;
             }
             emit("    #%s ~> RB", sd);
             emit("    #RB ~> RA");
-            if (delta > 0) emit("    RA+1 ~> %s", sd);
-            else           emit("    RA-1 ~> %s", sd);
+            if (delta > 0) emit("    RA+%d ~> %s", step, sd);
+            else           emit("    RA-%d ~> %s", step, sd);
             emit("    #RB ~> %s", dst);
             return;
         }
@@ -2303,6 +2345,12 @@ static void gen_expr_impl(const expr_t *e, const char *dst, char *scratch) {
     }
     if (e->kind == EX_UNARY) {
         if (e->op == TK_STAR) {
+            const expr_t *addr = e->lhs;
+            while (addr->kind == EX_CAST) addr = addr->lhs;
+            if (addr->kind == EX_NUM && strcmp(dst, "DROP") != 0) {
+                emit("    #%lld ~> %s", (long long)addr->num, dst);
+                return;
+            }
             gen_expr(e->lhs, "RA");
             if (strcmp(dst, "DROP") != 0) emit("    #RA+0 ~> %s", dst);
             return;
@@ -2317,11 +2365,13 @@ static void gen_expr_impl(const expr_t *e, const char *dst, char *scratch) {
             return;
         }
         if (e->op == TK_INC || e->op == TK_DEC) {
-            int delta = (e->op == TK_INC) ? 1 : -1;
+            ctype_t pt = expr_type(e->lhs);
+            int step = ct_ptr(pt) ? type_size(ct_dec(pt)) : 1;
+            int delta = (e->op == TK_INC) ? step : -step;
             if (fmt_simple_dst(e->lhs, sd, 64)) {
                 emit("    #%s ~> RA", sd);
-                if (delta > 0) emit("    RA+1 ~> %s", sd);
-                else           emit("    RA-1 ~> %s", sd);
+                if (delta > 0) emit("    RA+%d ~> %s", step, sd);
+                else           emit("    RA-%d ~> %s", step, sd);
                 if (strcmp(dst, sd) != 0 && strcmp(dst, "DROP") != 0) emit("    #%s ~> %s", sd, dst);
                 return;
             }
@@ -2342,7 +2392,10 @@ static void gen_expr_impl(const expr_t *e, const char *dst, char *scratch) {
         return;
     }
     if (e->kind == EX_ASSIGN) {
-        if (fmt_simple_dst(e->lhs, sd, 64)) {
+        ctype_t assign_type = expr_type(e->lhs);
+        int ptr_step = ct_ptr(assign_type) && (e->op == TK_PLUSEQ || e->op == TK_MINUSEQ)
+                     ? type_size(ct_dec(assign_type)) : 1;
+        if (ptr_step == 1 && fmt_simple_dst(e->lhs, sd, 64)) {
             if (e->op == TK_ASSIGN) {
                 gen_expr(e->rhs, sd);
                 if (strcmp(dst, sd) != 0 && strcmp(dst, "DROP") != 0) emit("    #%s ~> %s", sd, dst);
@@ -2389,6 +2442,7 @@ static void gen_expr_impl(const expr_t *e, const char *dst, char *scratch) {
         gen_lval_addr(e->lhs);
         emit("    PUSH #RA");
         gen_expr(e->rhs, "RA");
+        if (ptr_step > 1) emit("    MUL #RA, %d, RA", ptr_step);
         emit("    POP RB");
         if (e->op != TK_ASSIGN) {
             if (e->op == TK_SLASHEQ || e->op == TK_MODEQ) {
@@ -2416,6 +2470,40 @@ static void gen_expr_impl(const expr_t *e, const char *dst, char *scratch) {
         return;
     }
     if (e->kind == EX_BINOP) {
+        if (e->op == TK_PLUS || e->op == TK_MINUS) {
+            ctype_t lt = expr_type(e->lhs), rt = expr_type(e->rhs);
+            int lp = ct_ptr(lt), rp = ct_ptr(rt);
+            if (e->op == TK_MINUS && lp && rp) {
+                int step = type_size(ct_dec(lt));
+                if (step > 1) {
+                    gen_expr(e->lhs, "RA");
+                    emit("    PUSH #RA");
+                    gen_expr(e->rhs, "RA");
+                    emit("    POP RB");
+                    emit("    SUB #RB, #RA, RA");
+                    emit("    PUSH #RA");
+                    emit("    PUSH %d", step);
+                    emit("    CALL __rt_sdiv");
+                    mexe_used_div = 1;
+                    emit("    SP+2 ~> SP");
+                    if (strcmp(dst, "RA") != 0 && strcmp(dst, "DROP") != 0) emit("    #RA ~> %s", dst);
+                    return;
+                }
+            }
+            if ((lp && !rp) || (e->op == TK_PLUS && rp && !lp)) {
+                int step = type_size(ct_dec(lp ? lt : rt));
+                if (step > 1) {
+                    gen_expr(e->lhs, "RA");
+                    emit("    PUSH #RA");
+                    gen_expr(e->rhs, "RA");
+                    if (lp) emit("    MUL #RA, %d, RA", step);
+                    emit("    POP RB");
+                    if (!lp) emit("    MUL #RB, %d, RB", step);
+                    emit("    %s #RB, #RA, %s", e->op == TK_MINUS ? "SUB" : "ADD", dst);
+                    return;
+                }
+            }
+        }
         if (e->op == TK_COMMA) {
             gen_expr(e->lhs, "DROP");
             gen_expr(e->rhs, dst);
@@ -3019,8 +3107,8 @@ int main(int argc, char **argv) {
             emit("    PUSH #SP+4");
             emit("    PUSH #SP+4");
             emit("    PUSH 0");
-            if (pp_find("__MAYN32__") != NULL) emit("    #0x80011 ~> IP");
-            else emit("    #0x100011 ~> IP");
+            if (pp_find("__MAYN32__") != NULL) emit("    #0x100011 ~> IP");
+            else emit("    #0x1000000000011 ~> IP");
             emit("    SP+4 ~> SP");
             emit("    POP RP");
             emit("    RET");
@@ -3030,8 +3118,8 @@ int main(int argc, char **argv) {
             emit("    PUSH #SP+4");
             emit("    PUSH #SP+4");
             emit("    PUSH 0");
-            if (pp_find("__MAYN32__") != NULL) emit("    #0x80011 ~> IP");
-            else emit("    #0x100011 ~> IP");
+            if (pp_find("__MAYN32__") != NULL) emit("    #0x100011 ~> IP");
+            else emit("    #0x1000000000011 ~> IP");
             emit("    SP+4 ~> SP");
             emit("    POP RP");
             emit("    RET");

@@ -10,16 +10,16 @@ SYNOPSIS
 
 DESCRIPTION
     MAYNIX uses architecture-scaled banked SHRAM VMM windows:
-    - MAYN64: 1Mw windows, 64 x 64Kw (512 KB) user banks (VMM_BANK_WORDS=65536).
-    - MAYN32: 512Kw windows, 32 x 16Kw (64 KB) user banks (VMM_BANK_WORDS=16384).
+    - MAYN64: 48-bit word offsets, 64 x 64Kw (512 KB) user banks.
+    - MAYN32: 20-bit word offsets, 32 x 16Kw (64 KB) user banks.
 
     Banks 0..1      Kernel & MFS3 256-inode table (SHRAM + 0x0000..0x1FFF)
-    Banks 2..7      MFS3 96-block LRU cache (SHRAM + 0x2000 @ MFS_WIN_BASE)
+    SHRAM offsets 0x2000..0xFEFF: MFS3 223-block LRU cache.
     Banks 8..N-1    User allocatable banks (via bank_alloc / vmm_bank_sh_off)
 
     bank_alloc() reserves a free user bank (8..N-1) and returns its ID (or -1).
-    bank_map(slot, bank_id) maps bank_id into USER_WIN_A (slot 0: 0x600000 on
-    MAYN64 / 0x300000 on MAYN32) or USER_WIN_B (slot 1: 0x700000 / 0x380000)
+    bank_map(slot, bank_id) maps bank_id into USER_WIN_A (slot 0: 0x6000000000000 on
+    MAYN64 / 0x600000 on MAYN32) or USER_WIN_B (slot 1: 0x7000000000000 / 0x700000)
     and returns the mapped base address.
     bank_free(bank_id) releases the bank back to the VMM pool.
 

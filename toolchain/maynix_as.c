@@ -24,6 +24,11 @@ static int g_bits = 64;
 static int g_opt  = 0;
 static int g_verb = 0;
 static int g_obj_mode = 0;
+#ifdef __MAYN_MEX2__
+static int g_wide_relocs = 1;
+#else
+static int g_wide_relocs = 0;
+#endif
 static int64_t g_strip_org = 0;
 
 #ifndef __MAYN__
@@ -1524,11 +1529,9 @@ static void relax(void) {
                         int ud = 0, us = 0, rd = 0, rs = 0;
                         int64_t dv = eval_expr_reloc(it->dst_expr, it->file, it->line, addr, it->scope, 1, &ud, &rd, NULL);
                         int64_t sv = eval_expr_reloc(it->src_expr, it->file, it->line, addr, it->scope, 1, &us, &rs, NULL);
-                        if (g_obj_mode && g_bits == 64 && (ud || us || rd || rs)) {
-                            /* On MAYN64, SWI has 24-bit dst + 32-bit src -> keep 1-word SWI for symbols! */
+                        if (g_obj_mode && g_bits == 64 && !g_wide_relocs && (ud || us || rd || rs)) {
                             int dst_fits = it->drs == 0 ? fits_unsigned(dv, dst_bits) : fits_signed(dv, dst_bits);
-                            int src_fits = (it->srs == 0 && it->lit)
-                                         ? fits_unsigned(sv, src_bits) : fits_signed(sv, src_bits);
+                            int src_fits = (it->srs == 0 && it->lit) ? fits_unsigned(sv, src_bits) : fits_signed(sv, src_bits);
                             if (!rd && !ud && !dst_fits) { it->swi = 0; changed = 1; }
                             if (!rs && !us && !src_fits) { it->swi = 0; changed = 1; }
                         } else if (g_obj_mode && (ud || us || rd)) {
@@ -1887,6 +1890,8 @@ int main(int argc, char **argv) {
             g_bits = 32;
         } else if (strcmp(argv[i], "-64") == 0) {
             g_bits = 64;
+        } else if (strcmp(argv[i], "--wide-relocs") == 0) {
+            g_wide_relocs = 1;
         } else if (strcmp(argv[i], "-c") == 0) {
             g_obj_mode = 1;
         } else if (strcmp(argv[i], "-O") == 0 || strcmp(argv[i], "-O1") == 0) {
@@ -1931,7 +1936,7 @@ int main(int argc, char **argv) {
         g_ir_cap = source_lines;
     }
     int auto_mex2 = (!g_obj_mode && strstr(src, ".org") == NULL);
-    int64_t mex_org = (g_bits == 32) ? 0x300000 : 0x600000;
+    int64_t mex_org = (g_bits == 32) ? 0x600000 : 0x6000000000000;
     if (auto_mex2) {
         if (strstr(src, ".include") == NULL) {
             char *bsoc = build_builtin_soc_masm();

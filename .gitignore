@@ -1,6 +1,5 @@
 build/
 *.bin
-*.masm
 *.sym
 *.img
 *.ppm

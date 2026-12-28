@@ -10,6 +10,7 @@ int g_cwd;
 int g_mfs_total_blks;
 int g_mfs_used_blks;
 int g_mfs_disk_mode; /* 1=backed by Block Disk Tile 0x400, 0=96-block SHRAM ramdisk */
+#define ACTIVE_CACHE_SLOTS ((g_hw.shram_words < 0x40000) ? 96 : MFS_CACHE_SLOTS)
 
 /* Block allocation bitmap in SHRAM Bank 0 (512 words * 32 bits = 16,384 blocks!) */
 static int *g_bmp;
@@ -90,14 +91,14 @@ static int *cache_get(int rel_blk, int mark_dirty, int zero_new) {
     if (rel_blk < 0 || rel_blk >= g_mfs_total_blks) return (int *)0;
     if (!g_mfs_disk_mode) {
         /* RAM-disk mode: direct 1:1 mapping into 96 SHRAM slots */
-        if (rel_blk >= MFS_CACHE_SLOTS) return (int *)0;
+        if (rel_blk >= ACTIVE_CACHE_SLOTS) return (int *)0;
         int *p = cache_slot_ptr(rel_blk);
         if (zero_new) { int i; for (i = 0; i < MFS_BLK_WORDS; i++) p[i] = 0; }
         return p;
     }
 
     int i, hit = -1, empty = -1, victim = 0, oldest = 0x3FFFFFFF;
-    for (i = 0; i < MFS_CACHE_SLOTS; i++) {
+    for (i = 0; i < ACTIVE_CACHE_SLOTS; i++) {
         if (g_cache_blk[i] == rel_blk) { hit = i; break; }
         if (g_cache_blk[i] < 0 && empty < 0) empty = i;
         if (g_cache_age[i] < oldest) { oldest = g_cache_age[i]; victim = i; }
@@ -142,7 +143,7 @@ static int g_blk_hint;
 
 static int blk_alloc(void) {
     int start = g_mfs_disk_mode ? MFS_DATA_START : 0;
-    int lim   = g_mfs_disk_mode ? g_mfs_total_blks : MFS_CACHE_SLOTS;
+    int lim   = g_mfs_disk_mode ? g_mfs_total_blks : ACTIVE_CACHE_SLOTS;
     if (g_blk_hint < start || g_blk_hint >= lim) g_blk_hint = start;
     int pass, b = g_blk_hint, end = lim;
     for (pass = 0; pass < 2; pass++) {
@@ -709,7 +710,7 @@ void mfs_init_root(void) {
 
     /* Fallback: initialize fresh MFS3 in RAM-disk mode (for diskless Verilator RTL) */
     g_mfs_disk_mode  = (g_boot_mfs_lba > 0 && (g_boot_tiles & 2)) ? 1 : 0;
-    g_mfs_total_blks = g_mfs_disk_mode ? MFS_DISK_BLKS : MFS_CACHE_SLOTS;
+    g_mfs_total_blks = g_mfs_disk_mode ? MFS_DISK_BLKS : ACTIVE_CACHE_SLOTS;
     g_mfs_used_blks  = 0;
     if (g_mfs_disk_mode) {
         for (i = 0; i < MFS_DATA_START; i++) bmp_set(i, 1);

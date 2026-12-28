@@ -1,7 +1,7 @@
 /* MAYNIX Userspace App: bank.c (MAYN32 banked memory provisioning) */
 int main() {
     int b = bank_alloc();
-    int p = bank_map(0, b);
+    int p = bank_map(1, b);
     int i;
     int s = 0;
     for (i = 0; i < 16; i++) {

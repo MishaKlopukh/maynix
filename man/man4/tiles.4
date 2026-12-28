@@ -6,8 +6,8 @@ NAME
 DESCRIPTION
     Each MAYN core maps remote tiles into 8 programmable windows via its
     local Muxer (0x0008..0x000F):
-    - MAYN64: 1Mw windows (0x100000..0x8FFFFF, 72 MB mapped)
-    - MAYN32: 512Kw windows (0x080000..0x47FFFF, 18 MB mapped)
+    - MAYN64: 48-bit word offsets and an 8-bit region selector.
+    - MAYN32: 20-bit word offsets and a 4-bit region selector.
 
     Eight compact 32-word portals occupy local data addresses 0xE00..0xEFF.
     MMIO 0x0E selects a portal; 0x0F packs valid in bit 31, tile ID in
