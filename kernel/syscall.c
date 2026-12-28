@@ -6,7 +6,7 @@
 #include "res.h"
 #include "../drivers/math_hw.h"
 #include "../drivers/fb.h"
-#include "../toolchain/cc_api.h"
+#include "../drivers/smp.h"
 #include "../user/wm.h"
 #include "../user/sh.h"
 
@@ -282,48 +282,6 @@ int ksys_dispatch(int num, int a0, int a1, int a2) {
     if (num == SYS_BANK_MAP)   { return vmm_map_user_bank(a0, a1); }
     if (num == SYS_SDIV)       { return drv_sdiv(a0, a1); }
     if (num == SYS_SMOD)       { return drv_smod(a0, a1); }
-    if (num == SYS_CC_RUN) {
-        const char *src_p = (const char *)a0;
-        const char *out_p = (const char *)a1;
-        int opt = a2 & 3;
-        int cflag = (a2 >> 4) & 1;
-        if (ksys_read_src_cstr(src_p) < 0) return -2;
-        int oino = mfs_create(g_cwd, out_p, cflag ? FT_FILE : FT_BIN);
-        if (oino < 0) return -3;
-        int w = cflag ? maynix_cc_compile_mobj(g_sys_src, oino, opt)
-                      : maynix_cc_compile_obj(g_sys_src, oino, opt);
-        if (w < 0) { mfs_unlink(g_cwd, out_p); return -1; }
-        return w;
-    }
-    if (num == SYS_AS_RUN) {
-        const char *src_p = (const char *)a0;
-        const char *out_p = (const char *)a1;
-        int cflag = a2 & 1;
-        if (ksys_read_src_cstr(src_p) < 0) return -2;
-        int oino = mfs_create(g_cwd, out_p, cflag ? FT_FILE : FT_BIN);
-        if (oino < 0) return -3;
-        int w = cflag ? maynix_as_assemble_mobj(g_sys_src, oino)
-                      : maynix_as_assemble_obj(g_sys_src, oino);
-        if (w < 0) { mfs_unlink(g_cwd, out_p); return -1; }
-        return w;
-    }
-    if (num == SYS_LD_RUN) {
-        char **in_paths = (char **)a0;
-        int n_in = a1;
-        const char *out_p = (const char *)a2;
-        static int inos[16];
-        int i;
-        if (n_in <= 0 || n_in > 16) return -1;
-        for (i = 0; i < n_in; i++) {
-            inos[i] = mfs_resolve(g_cwd, in_paths[i]);
-            if (inos[i] < 0) return -2;
-        }
-        int oino = mfs_create(g_cwd, out_p, FT_BIN);
-        if (oino < 0) return -3;
-        int w = maynix_ld_link_mexe(inos, n_in, oino);
-        if (w < 0) { mfs_unlink(g_cwd, out_p); return -1; }
-        return w;
-    }
     if (num == SYS_GFX) {
         if (a0 == 0)  { drv_fb_clear(a1); return 0; }
         if (a0 == 1)  { drv_fb_present(); return 0; }

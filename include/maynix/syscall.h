@@ -50,9 +50,6 @@
 #define SYS_GETCWD     23
 #define SYS_ARGC       24
 #define SYS_ARGV       25
-#define SYS_CC_RUN     26
-#define SYS_AS_RUN     27
-#define SYS_LD_RUN     28
 #define SYS_SYSINFO    29
 #define SYS_RENAME     30
 #define SYS_MFS_READ   31

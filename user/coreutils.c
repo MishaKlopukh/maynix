@@ -374,9 +374,6 @@ void user_install_bins(void) {
     mfs_install_bin("vi",       fn_addr(bin_vi_main));
     mfs_install_bin("man",      fn_addr(bin_man_main));
     mfs_install_bin("lshw",     fn_addr(bin_lshw_main));
-    mfs_install_bin("cc",       fn_addr(bin_cc_main));
-    mfs_install_bin("as",       fn_addr(bin_as_main));
-    mfs_install_bin("ld",       fn_addr(bin_ld_main));
     mfs_install_bin("uname",    fn_addr(bin_uname_main));
     mfs_install_bin("dmesg",    fn_addr(bin_dmesg_main));
     mfs_install_bin("free",     fn_addr(bin_free_main));

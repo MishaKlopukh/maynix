@@ -71,7 +71,44 @@ static void sh_heap_reset(void) {
     g_sh_heap_init = 1;
 }
 
+#ifdef __MAYN_MEX2__
+static int sh_sys3(int num, int a0, int a1, int a2) {
+    asm("    PUSH #FP+5");
+    asm("    PUSH #FP+4");
+    asm("    PUSH #FP+3");
+    asm("    PUSH #FP+2");
+    asm("    _sh_s3_ret ~> RP");
+#ifdef __MAYN64__
+    asm("    #0x100011 ~> IP");
+#else
+    asm("    #0x80011 ~> IP");
+#endif
+    asm("_sh_s3_ret:");
+    asm("    SP+4 ~> SP");
+    asm("    #FP ~> SP");
+    asm("    POP FP");
+    asm("    POP RP");
+    asm("    RET");
+    return num + a0 + a1 + a2;
+}
+#endif
+
 static void sh_libc_init(void) {
+#ifdef __MAYN_MEX2__
+    int b = sh_sys3(16, 0, 0, 0); /* SYS_BANK_ALLOC */
+    int base = (b >= 0) ? sh_sys3(18, 1, b, 0) : 0; /* SYS_BANK_MAP(1, b) */
+    if (base) {
+        g_sh_heap_base = base;
+#ifdef __MAYN64__
+        g_sh_heap_end  = base + 65536;
+#else
+        g_sh_heap_end  = base + 16384;
+#endif
+    } else {
+        g_sh_heap_base = CC_HEAP_BASE;
+        g_sh_heap_end  = CC_HEAP_END;
+    }
+#else
     mux_map(0, 0x100, 0); /* Map SHRAM onto Window 0 */
     g_sh_heap_base = CC_HEAP_BASE;
     g_sh_heap_end  = CC_HEAP_END;
@@ -90,6 +127,7 @@ static void sh_libc_init(void) {
             }
         }
     }
+#endif
 #endif
     sh_heap_reset();
 }
@@ -365,9 +403,55 @@ static uint64_t strtoull(const char *s, char **endp, int base) {
 }
 
 static void exit(int code) {
+#ifdef __MAYN_MEX2__
+    asm("    PUSH 0"); asm("    PUSH 0"); asm("    PUSH #FP+2"); asm("    PUSH 1");
+    asm("    _sh_ex_ret ~> RP");
+#ifdef __MAYN64__
+    asm("    #0x100011 ~> IP");
+#else
+    asm("    #0x80011 ~> IP");
+#endif
+    asm("_sh_ex_ret:");
+#else
     poke(CC_IPC_BASE + 1, code);
     poke(CC_IPC_BASE, 0);
     halt();
+#endif
 }
+
+#ifdef __MAYN_MEX2__
+typedef int FILE;
+#define EOF (-1)
+
+static FILE *fopen(const char *path, const char *mode) {
+    int flags = (mode && (mode[0] == 'w' || mode[0] == 'a')) ? 13 : 0;
+    int fd = sh_sys3(4, (int)path, flags, 0); /* SYS_OPEN */
+    if (fd < 0) return (FILE *)0;
+    return (FILE *)(fd + 1);
+}
+
+static int fclose(FILE *f) {
+    if (!f) return -1;
+    return sh_sys3(5, (int)f - 1, 0, 0); /* SYS_CLOSE */
+}
+
+static size_t fread(void *ptr, size_t sz, size_t cnt, FILE *f) {
+    if (!f || sz <= 0 || cnt <= 0) return 0;
+    int n = sh_sys3(2, (int)f - 1, (int)ptr, (int)(sz * cnt)); /* SYS_READ */
+    return (n > 0) ? (size_t)(n / sz) : 0;
+}
+
+static size_t fwrite(const void *ptr, size_t sz, size_t cnt, FILE *f) {
+    if (!f || sz <= 0 || cnt <= 0) return 0;
+    int n = sh_sys3(3, (int)f - 1, (int)ptr, (int)(sz * cnt)); /* SYS_WRITE */
+    return (n > 0) ? (size_t)(n / sz) : 0;
+}
+
+static int fgetc(FILE *f) {
+    char c;
+    if (fread(&c, 1, 1, f) != 1) return EOF;
+    return (unsigned char)c;
+}
+#endif
 
 #endif

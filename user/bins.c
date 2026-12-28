@@ -328,63 +328,7 @@ int bin_echo_main(void) {
     return 0;
 }
 
-int bin_cc_main(void) {
-    int argc = u_argc();
-    int opt = 2, cflag = 0, i;
-    const char *src = (const char *)0;
-    const char *out = "a.out";
-    for (i = 1; i < argc; i++) {
-        char *a = u_argv(i);
-        if (k_strcmp(a, "-O0") == 0) opt = 0;
-        else if (k_strcmp(a, "-O1") == 0) opt = 1;
-        else if (k_strcmp(a, "-O2") == 0) opt = 2;
-        else if (k_strcmp(a, "-c") == 0) cflag = 1;
-        else if (k_strcmp(a, "-o") == 0 && i + 1 < argc) out = u_argv(++i);
-        else if (!src) src = a;
-        else out = a;
-    }
-    if (!src) { u_puts("usage: cc [-c] [-O0|-O2] <src.c> [-o out]\n"); return 1; }
-    int w = u_syscall(SYS_CC_RUN, (int)src, (int)out, opt | (cflag << 4));
-    if (w < 0) { u_puts("cc: compile error\n"); return 1; }
-    u_printf("cc -O%d: %s (%dw %s)\n", opt, out, w, cflag ? "MOBJ" : "MEXE");
-    return 0;
-}
-
-int bin_as_main(void) {
-    int argc = u_argc();
-    int cflag = 0, i;
-    const char *src = (const char *)0;
-    const char *out = "a.out";
-    for (i = 1; i < argc; i++) {
-        char *a = u_argv(i);
-        if (k_strcmp(a, "-c") == 0) cflag = 1;
-        else if (k_strcmp(a, "-o") == 0 && i + 1 < argc) out = u_argv(++i);
-        else if (!src) src = a;
-        else out = a;
-    }
-    if (!src) { u_puts("usage: as [-c] <src.s> [-o out]\n"); return 1; }
-    int w = u_syscall(SYS_AS_RUN, (int)src, (int)out, cflag);
-    if (w < 0) { u_puts("as: assemble error\n"); return 1; }
-    u_printf("as: %s (%dw %s)\n", out, w, cflag ? "MOBJ" : "MEXE");
-    return 0;
-}
-
-int bin_ld_main(void) {
-    int argc = u_argc();
-    char *ins[16];
-    int n_in = 0, i;
-    const char *out = "a.out";
-    for (i = 1; i < argc; i++) {
-        char *a = u_argv(i);
-        if (k_strcmp(a, "-o") == 0 && i + 1 < argc) out = u_argv(++i);
-        else if (n_in < 16) ins[n_in++] = a;
-    }
-    if (n_in == 0) { u_puts("usage: ld <in1.mo> [in2.mo ...] -o <out>\n"); return 1; }
-    int w = u_syscall(SYS_LD_RUN, (int)ins, n_in, (int)out);
-    if (w < 0) { u_puts("ld: link error\n"); return 1; }
-    u_printf("ld: linked %d obj -> %s (%dw MEXE)\n", n_in, out, w);
-    return 0;
-}
+/* cc, as, ld are standalone /bin MEX2 executables (apps/cc.c, apps/as.c, apps/ld.c) */
 
 /* ---- /bin/man (Manual Page Viewer & Apropos Search) ---- */
 static const char *man_alias(const char *t) {

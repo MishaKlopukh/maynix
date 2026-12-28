@@ -149,7 +149,7 @@ int main(int argc, char **argv) {
     int resource_reqs[MEXE_RES_MAX_REQS * MEXE_RES_REQ_WORDS];
     int n_resource_reqs = 0;
 
-#ifdef __MAYN__
+#if defined(__MAYN__) && !defined(__MAYN_MEX2__)
     (void)argc; (void)argv; (void)out_path; (void)sym_path;
     sh_libc_init();
     for (;;) {
@@ -166,6 +166,13 @@ int main(int argc, char **argv) {
         entry_sym = fmt_mexe ? "_mexe_entry" : "_start";
         for (int i = 0; i < n_inputs && i < MAX_INPUTS; i++) inputs[i] = "<mobj>";
 #else
+#ifdef __MAYN_MEX2__
+    sh_libc_init();
+    argc = sh_sys3(24, 0, 0, 0);
+    char *mex_av[16];
+    for (int i = 0; i < argc && i < 16; i++) mex_av[i] = (char *)sh_sys3(25, i, 0, 0);
+    argv = mex_av;
+#endif
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-64") == 0) is64 = 1;
         else if (strcmp(argv[i], "-32") == 0) is64 = 0;
@@ -319,7 +326,7 @@ int main(int argc, char **argv) {
         }
     }
 
-#ifdef __MAYN__
+#if defined(__MAYN__) && !defined(__MAYN_MEX2__)
     if (!err) {
         FILE *out = (FILE *)0;
         if (fmt_mexe) {

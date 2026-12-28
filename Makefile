@@ -34,7 +34,6 @@ C_MODS := \
     drivers/math_hw.c \
     drivers/fb.c \
     drivers/smp.c \
-    toolchain/cc_onchip.c \
     toolchain/dis.c \
     user/bins.c \
     user/vi.c \
@@ -156,7 +155,7 @@ $(BUILD)/maynix32.bin: $(OBJS32) $(LD_MAYN)
 	$(LD_MAYN) -32 --org 0x40 --entry _start -s $(BUILD)/maynix32.sym -o $@ $(OBJS32)
 
 # Standalone MEX2 Graphical Apps, Desktop Environment & Games (linked at 0x60000 SHRAM, packed into /bin/*)
-GAMES := flappy snake mines solitaire spider term calc edit files sysmon mde
+GAMES := flappy snake mines solitaire spider term calc edit files sysmon mde cc as ld
 GAMES64 := $(patsubst %,$(BUILD)/game_%64.mexe,$(GAMES))
 GAMES32 := $(patsubst %,$(BUILD)/game_%32.mexe,$(GAMES))
 
@@ -166,6 +165,36 @@ SRC_FILES := $(foreach d,$(SRC_DIRS),$(wildcard $(d)/*.c $(d)/*.h $(d)/*.masm))
 INC_FILES := $(wildcard include/libc/*.h include/maynix/*.h include/maynix/*.masm)
 MAN_FILES := $(wildcard man/man1/* man/man2/* man/man3/* man/man4/* man/man5/* man/man6/* man/man8/*)
 MKDISK_SRCS := $(foreach f,$(SRC_FILES),-f /src/$(f)=$(f)) $(foreach f,$(INC_FILES),-f /$(f)=$(f)) $(foreach f,$(MAN_FILES),-f /usr/$(f)=$(f))
+
+$(BUILD)/game_cc64.mexe: toolchain/maynix_cc.c include/libc/selfhost.h $(CC_MAYN) $(AS_MAYN) $(LD_MAYN) | $(OBJ)
+	$(CC_MAYN) --mexe -O2 -D__MAYN64__=1 -D__MAYN_MEX2__=1 --soc $(CURDIR)/include/maynix/soc.masm -o $(OBJ)/apps/cc.64.masm $<
+	$(AS_MAYN) -c -O2 -o $(OBJ)/apps/cc.64.mo $(OBJ)/apps/cc.64.masm
+	$(LD_MAYN) -64 -f mexe --org 0x600000 --entry _mexe_entry -o $@ $(OBJ)/apps/cc.64.mo
+
+$(BUILD)/game_cc32.mexe: toolchain/maynix_cc.c include/libc/selfhost.h $(CC_MAYN) $(AS_MAYN) $(LD_MAYN) | $(OBJ)
+	$(CC_MAYN) --mexe -O2 -D__MAYN32__=1 -D__MAYN_MEX2__=1 --soc $(CURDIR)/include/maynix/soc.masm -o $(OBJ)/apps/cc.32.masm $<
+	$(AS_MAYN) -32 -c -O2 -o $(OBJ)/apps/cc.32.mo $(OBJ)/apps/cc.32.masm
+	$(LD_MAYN) -32 -f mexe --org 0x300000 --entry _mexe_entry -o $@ $(OBJ)/apps/cc.32.mo
+
+$(BUILD)/game_as64.mexe: toolchain/maynix_as.c include/libc/selfhost.h $(CC_MAYN) $(AS_MAYN) $(LD_MAYN) | $(OBJ)
+	$(CC_MAYN) --mexe -O2 -D__MAYN64__=1 -D__MAYN_MEX2__=1 --soc $(CURDIR)/include/maynix/soc.masm -o $(OBJ)/apps/as.64.masm $<
+	$(AS_MAYN) -c -O2 -o $(OBJ)/apps/as.64.mo $(OBJ)/apps/as.64.masm
+	$(LD_MAYN) -64 -f mexe --org 0x600000 --entry _mexe_entry -o $@ $(OBJ)/apps/as.64.mo
+
+$(BUILD)/game_as32.mexe: toolchain/maynix_as.c include/libc/selfhost.h $(CC_MAYN) $(AS_MAYN) $(LD_MAYN) | $(OBJ)
+	$(CC_MAYN) --mexe -O2 -D__MAYN32__=1 -D__MAYN_MEX2__=1 --soc $(CURDIR)/include/maynix/soc.masm -o $(OBJ)/apps/as.32.masm $<
+	$(AS_MAYN) -32 -c -O2 -o $(OBJ)/apps/as.32.mo $(OBJ)/apps/as.32.masm
+	$(LD_MAYN) -32 -f mexe --org 0x300000 --entry _mexe_entry -o $@ $(OBJ)/apps/as.32.mo
+
+$(BUILD)/game_ld64.mexe: tools/maynix_ld.c include/libc/selfhost.h $(CC_MAYN) $(AS_MAYN) $(LD_MAYN) | $(OBJ)
+	$(CC_MAYN) --mexe -O2 -D__MAYN64__=1 -D__MAYN_MEX2__=1 --soc $(CURDIR)/include/maynix/soc.masm -o $(OBJ)/apps/ld.64.masm $<
+	$(AS_MAYN) -c -O2 -o $(OBJ)/apps/ld.64.mo $(OBJ)/apps/ld.64.masm
+	$(LD_MAYN) -64 -f mexe --org 0x600000 --entry _mexe_entry -o $@ $(OBJ)/apps/ld.64.mo
+
+$(BUILD)/game_ld32.mexe: tools/maynix_ld.c include/libc/selfhost.h $(CC_MAYN) $(AS_MAYN) $(LD_MAYN) | $(OBJ)
+	$(CC_MAYN) --mexe -O2 -D__MAYN32__=1 -D__MAYN_MEX2__=1 --soc $(CURDIR)/include/maynix/soc.masm -o $(OBJ)/apps/ld.32.masm $<
+	$(AS_MAYN) -32 -c -O2 -o $(OBJ)/apps/ld.32.mo $(OBJ)/apps/ld.32.masm
+	$(LD_MAYN) -32 -f mexe --org 0x300000 --entry _mexe_entry -o $@ $(OBJ)/apps/ld.32.mo
 
 $(BUILD)/game_%64.mexe: apps/%.c include/libc/gfx.h include/libc/wm.h $(CC_MAYN) $(AS_MAYN) $(LD_MAYN) | $(OBJ)
 	$(CC_MAYN) --mexe -O2 -D__MAYN64__=1 --soc $(CURDIR)/include/maynix/soc.masm -o $(OBJ)/apps/$*.64.masm $<

@@ -1770,7 +1770,7 @@ static void emit_symtab(const char *path) {
 #endif
 
 int main(int argc, char **argv) {
-#ifdef __MAYN__
+#if defined(__MAYN__) && !defined(__MAYN_MEX2__)
     (void)argc; (void)argv;
     sh_libc_init();
     for (;;) {
@@ -1800,6 +1800,13 @@ int main(int argc, char **argv) {
     }
     return 0;
 #else
+#ifdef __MAYN_MEX2__
+    sh_libc_init();
+    argc = sh_sys3(24, 0, 0, 0);
+    char *mex_av[16];
+    for (int i = 0; i < argc && i < 16; i++) mex_av[i] = (char *)sh_sys3(25, i, 0, 0);
+    argv = mex_av;
+#endif
     const char *in_path = NULL;
     const char *out_path = "a.out";
     const char *sym_path = NULL;

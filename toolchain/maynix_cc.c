@@ -2667,7 +2667,7 @@ int main(int argc, char **argv) {
     uint64_t org_addr = 0x40;
     uint64_t sp_addr  = 0xF000;
     int compile_only = 0;
-#ifdef __MAYN__
+#if defined(__MAYN__) && !defined(__MAYN_MEX2__)
     (void)argc; (void)argv;
     sh_libc_init();
     for (;;) {
@@ -2685,6 +2685,13 @@ int main(int argc, char **argv) {
     org_addr     = mexe_mode ? (uint64_t)peek(CC_IPC_BASE + 7) : 0x40;
     in_path      = "<shram>";
 #else
+#ifdef __MAYN_MEX2__
+    sh_libc_init();
+    argc = sh_sys3(24, 0, 0, 0);
+    char *mex_av[16];
+    for (int i = 0; i < argc && i < 16; i++) mex_av[i] = (char *)sh_sys3(25, i, 0, 0);
+    argv = mex_av;
+#endif
 #ifndef __MAYN__
     const char *cli_defs[16];
     int n_cli_defs = 0;
@@ -2868,7 +2875,7 @@ int main(int argc, char **argv) {
 
     peephole_optimize();
 
-#ifdef __MAYN__
+#if defined(__MAYN__) && !defined(__MAYN_MEX2__)
     int out_pos = 0;
     for (int i = 0; i < n_asm_lines; i++) {
         if (asm_lines[i]) {
