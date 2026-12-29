@@ -341,7 +341,7 @@ int main(int argc, char **argv) {
         uint64_t obj_syms   = err ? 0 : read_be(f, is64);
         uint64_t obj_relocs = err ? 0 : read_be(f, is64);
         uint64_t obj_ver    = err ? 0 : read_be(f, is64);
-        if (!err && obj_ver != 2) {
+        if (!err && (obj_ver & 0xFF) != 2) {
             fprintf(stderr, "maynix_ld: %s: expected MOBJ v2\n", inputs[fidx]);
             err = 1;
         }
@@ -403,6 +403,32 @@ int main(int argc, char **argv) {
             relocs[n_relocs].addend    = addend;
             relocs[n_relocs].src_file  = inputs[fidx];
             n_relocs++;
+        }
+        if (!err && (obj_ver & 0x100)) {
+            uint64_t obj_res = read_be(f, is64);
+            for (uint64_t i = 0; !err && i < obj_res; i++) {
+                int rec[MEXE_RES_REQ_WORDS];
+                for (int w = 0; w < MEXE_RES_REQ_WORDS; w++) {
+                    rec[w] = (int)read_be(f, is64);
+                }
+                if (!fmt_mexe) continue;
+                int merged = 0;
+                for (int j = 0; j < n_resource_reqs; j++) {
+                    int *dst = &resource_reqs[j * MEXE_RES_REQ_WORDS];
+                    if (dst[0] == rec[0] && dst[5] == rec[5] && dst[6] == rec[6]) {
+                        if (rec[1] > dst[1]) dst[1] = rec[1];
+                        if (rec[2] > dst[2]) dst[2] = rec[2];
+                        if (rec[3] > dst[3]) dst[3] = rec[3];
+                        merged = 1;
+                        break;
+                    }
+                }
+                if (!merged && n_resource_reqs < MEXE_RES_MAX_REQS) {
+                    int *dst = &resource_reqs[n_resource_reqs * MEXE_RES_REQ_WORDS];
+                    for (int w = 0; w < MEXE_RES_REQ_WORDS; w++) dst[w] = rec[w];
+                    n_resource_reqs++;
+                }
+            }
         }
 #ifndef MAYN_SHRAM_DAEMON
         fclose(f);

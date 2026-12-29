@@ -201,6 +201,8 @@ int  rand(void) {
 static int g_uheap_mode      = 0; /* 0=uninit, 1=MHEP in-slot, 2=bank-backed */
 static int g_uheap_base      = 0;
 static int g_uheap_end       = 0;
+static int g_slot_base       = 0;
+static int g_slot_end        = 0;
 static int g_uheap_free_head = 0;
 static int g_uheap_last_bank = -1;
 static int g_uheap_bank_sz   = 0;
@@ -245,6 +247,21 @@ static void uheap_init_region(int base, int raw_end) {
     }
 }
 
+static int uheap_bank_size(void) {
+    hwinfo_t hi;
+    if (hwinfo(&hi) == 0) {
+        if (hi.shram_words >= 0x140000) {
+            return (hi.arch_bits == 64) ? 65536 : 16384;
+        }
+        return 4096;
+    }
+#ifdef __MAYN64__
+    return 65536;
+#else
+    return 16384;
+#endif
+}
+
 static int uheap_ensure(void) {
     if (g_uheap_mode > 0) return 0;
 #ifdef __MAYN64__
@@ -261,6 +278,8 @@ static int uheap_ensure(void) {
         if (hend > hbase + 64) {
             g_uheap_mode = 1;
             uheap_init_region(hbase, hend);
+            g_slot_base = hbase;
+            g_slot_end  = g_uheap_end;
             return 0;
         }
     }
@@ -268,21 +287,7 @@ static int uheap_ensure(void) {
     if (b < 0) return -1;
     int base = bank_map(1, b); /* USER_WIN_B */
     if (base == 0) { bank_free(b); return -1; }
-    int sz;
-    hwinfo_t hi;
-    if (hwinfo(&hi) == 0) {
-        if (hi.shram_words >= 0x140000) {
-            sz = (hi.arch_bits == 64) ? 65536 : 16384;
-        } else {
-            sz = 4096;
-        }
-    } else {
-#ifdef __MAYN64__
-        sz = 65536;
-#else
-        sz = 16384;
-#endif
-    }
+    int sz = uheap_bank_size();
     g_uheap_mode      = 2;
     g_uheap_last_bank = b;
     g_uheap_bank_sz   = sz;
@@ -293,6 +298,29 @@ static int uheap_ensure(void) {
 void free(void *ptr);
 
 static int uheap_grow(void) {
+    if (g_uheap_mode == 1) {
+        int b = bank_alloc();
+        if (b < 0) return -1;
+        int base = bank_map(1, b); /* USER_WIN_B */
+        if (base == 0) { bank_free(b); return -1; }
+        int sz = uheap_bank_size();
+        int total = sz - 2;
+        if (total < 5) { bank_free(b); return -1; }
+        g_uheap_mode      = 2;
+        g_uheap_last_bank = b;
+        g_uheap_bank_sz   = sz;
+        g_uheap_base      = base;
+        g_uheap_end       = base + total;
+        int *h = (int *)base;
+        h[0] = total;
+        h[1] = 1;
+        h[total - 1] = total;
+        int *ep = (int *)g_uheap_end;
+        ep[0] = 0;
+        ep[1] = 2;
+        uheap_fl_insert(base);
+        return 0;
+    }
     if (g_uheap_mode != 2 || g_uheap_bank_sz <= 0) return -1;
 #ifndef __MAYN64__
     if ((g_uheap_end - g_uheap_base) + g_uheap_bank_sz + 2 > 0x100000) return -1;
@@ -349,7 +377,7 @@ void *malloc(int words) {
             }
             p = h[2];
         }
-        if (g_uheap_mode == 2 && uheap_grow() == 0) continue;
+        if (uheap_grow() == 0) continue;
         return (void *)0;
     }
 }
@@ -364,7 +392,14 @@ void *calloc(int count, int words) {
 void free(void *ptr) {
     if (!ptr || g_uheap_mode == 0) return;
     int p = (int)ptr - 2;
-    if (p < g_uheap_base || p >= g_uheap_end) return;
+    int rbase;
+    if (p >= g_uheap_base && p < g_uheap_end) {
+        rbase = g_uheap_base;
+    } else if (g_slot_end > g_slot_base && p >= g_slot_base && p < g_slot_end) {
+        rbase = g_slot_base;
+    } else {
+        return;
+    }
     int *h = (int *)p;
     int fl = h[1];
     if (fl & 1) return;
@@ -379,7 +414,7 @@ void free(void *ptr) {
     if (fl & 2) {
         int pbsz = h[-1];
         int pv = p - pbsz;
-        if (pv >= g_uheap_base) {
+        if (pv >= rbase) {
             uheap_fl_remove(pv);
             p = pv;
             h = (int *)p;

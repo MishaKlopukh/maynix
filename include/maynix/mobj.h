@@ -30,6 +30,10 @@
 #define MOBJ_HDR_WORDS  6
 #define MOBJ_NAME_WORDS 8
 
+#define MOBJ_F_RES      0x100 /* Optional resource table after reloc table:
+                               * 1 word n_reqs + n_reqs * 7 words
+                               * (class, min, pref, max, win, flags, caps) */
+
 #define RELOC_ABS_WORD  1
 #define RELOC_DWI_DST   2
 
