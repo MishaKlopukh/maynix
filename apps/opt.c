@@ -1,4 +1,7 @@
 /* MAYNIX Userspace App: opt.c (-O0 vs -O2 optimizer benchmark) */
+#ifdef __MCC__
+#include <mexe_sys.h>
+#endif
 #define N 8
 int g_arr[8];
 

@@ -1,4 +1,7 @@
 /* MAYNIX Userspace App: bank.c (MAYN32 banked memory provisioning) */
+#ifdef __MCC__
+#include <mexe_sys.h>
+#endif
 int main() {
     int b = bank_alloc();
     int p = bank_map(1, b);

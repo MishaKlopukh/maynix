@@ -269,6 +269,7 @@ int g_exit_fp_cur;
 
 static int call_mexe_unwindable(int addr) {
     int prev_fp = g_exit_fp_cur;
+    (void)&prev_fp;
     asm("    #FP ~> _g_g_exit_fp_cur");
     int rc = call_addr(addr);
     g_exit_fp_cur = prev_fp;
@@ -477,6 +478,9 @@ void ksys_init(void) {
 }
 
 static int g_mexe_io_tmp[64];
+
+static int mexe_slot_words(void);
+static int mexe_max_slots(void);
 
 int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
     if (ino <= 0 || !g_inodes[ino].used || g_inodes[ino].type != FT_BIN) return -1;

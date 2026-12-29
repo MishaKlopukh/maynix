@@ -44,7 +44,7 @@
 #define MAX_INPUTS     64
 #define MAX_SYMS       4096
 #define MAX_RELOCS     65536
-#define MAX_WORDS      131072
+#define MAX_WORDS      262144
 #define LD_NAME_LEN    48
 #endif
 
@@ -166,6 +166,17 @@ static uint64_t patch_reloc_word(uint64_t cur, uint64_t target, int rtype, int i
     return cur;
 }
 
+#ifndef MAYN_SHRAM_DAEMON
+static char *ld_strdup(const char *s) {
+    int n = 0;
+    while (s[n]) n++;
+    char *p = (char *)malloc((size_t)(n + 1));
+    if (!p) return NULL;
+    for (int i = 0; i <= n; i++) p[i] = s[i];
+    return p;
+}
+#endif
+
 int main(int argc, char **argv) {
     int is64 = 1;
     int fmt_mexe = 0;
@@ -199,8 +210,8 @@ int main(int argc, char **argv) {
 #ifdef __MAYN_MEX2__
     sh_libc_init();
     argc = sh_sys3(24, 0, 0, 0);
-    char *mex_av[16];
-    for (int i = 0; i < argc && i < 16; i++) mex_av[i] = (char *)sh_sys3(25, i, 0, 0);
+    char *mex_av[32];
+    for (int i = 0; i < argc && i < 32; i++) mex_av[i] = (char *)sh_sys3(25, i, 0, 0);
     argv = mex_av;
 #ifdef __MAYN32__
     is64 = 0;
@@ -264,6 +275,32 @@ int main(int argc, char **argv) {
 #else
             i++;
 #endif
+        }
+        else if (argv[i][0] == '@' && argv[i][1] != '\0') {
+            FILE *lf = fopen(argv[i] + 1, "r");
+            if (!lf) {
+                fprintf(stderr, "maynix_ld: cannot open response file '%s'\n", argv[i] + 1);
+                return 1;
+            }
+            char tok[256];
+            int tlen = 0;
+            int ch;
+            while ((ch = fgetc(lf)) != EOF) {
+                if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') {
+                    if (tlen > 0) {
+                        tok[tlen] = '\0';
+                        if (n_inputs < MAX_INPUTS) inputs[n_inputs++] = ld_strdup(tok);
+                        tlen = 0;
+                    }
+                } else if (tlen < 255) {
+                    tok[tlen++] = (char)ch;
+                }
+            }
+            if (tlen > 0) {
+                tok[tlen] = '\0';
+                if (n_inputs < MAX_INPUTS) inputs[n_inputs++] = ld_strdup(tok);
+            }
+            fclose(lf);
         }
         else if (n_inputs < MAX_INPUTS) inputs[n_inputs++] = argv[i];
     }

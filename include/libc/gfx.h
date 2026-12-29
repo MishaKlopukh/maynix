@@ -1,6 +1,8 @@
 #ifndef MAYNIX_GFX_H
 #define MAYNIX_GFX_H
 
+#include "../maynix/mexe_sys.h"
+
 /* ============================================================================
  * MAYNIX Standalone Userspace Graphics & Input Library (include/libc/gfx.h)
  *   Backed by kernel SYS_GFX (syscall #32) — zero LRAM footprint in kernel!

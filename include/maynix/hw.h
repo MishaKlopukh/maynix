@@ -9,12 +9,9 @@
 #define MMIO_CORE_COUNT   0x000D
 #define MMIO_PORTAL_IDX   0x000E
 #define MMIO_PORTAL_CFG   0x000F
-#define PORTAL_BASE(p)    (0x0E00 + ((p) & 7) * 32)
 #define PORTAL_DMA        4
 #define PORTAL_DIV        5
 #define PORTAL_FPU        6
-#define MMIO_PORTAL_IDX   0x000E
-#define MMIO_PORTAL_CFG   0x000F
 #define PORTAL_BASE       0x0E00
 #define PORTAL_WORDS      32
 #define PORTAL_COUNT      8
@@ -113,14 +110,21 @@ static int hw_is_64bit(void) {
     return x != 0;
 }
 
+#ifdef __MCC__
+#define peek(a)          (*(int *)(a))
+#define poke(a, v)       (*(int *)(a) = (v))
+#define putc(c)          (*(int *)0x0030 = (c))
+#define getc()           (*(int *)0x0031)
+#define cycles()         (*(int *)0x0020)
+#define halt()           asm("    0 ~> IP")
+#define mux_map(w, t, o) do { *(int *)0x0008 = (w); *(int *)0x0009 = (t); *(int *)0x000A = (o); *(int *)0x000B = 1; } while (0)
+#define fn_addr(f)       ((int)(f))
+#define call_addr(a)     (((int (*)(void))(a))())
+#endif
+
 static int hw_core_id(void)    { return peek(MMIO_CORE_ID); }
 static int hw_core_count(void) { return peek(MMIO_CORE_COUNT); }
 static int hw_cycles(void)     { return peek(MMIO_TIMER_CYCLES); }
-
-static void portal_map(int p, int tile, int off) {
-    poke(MMIO_PORTAL_IDX, p & 7);
-    poke(MMIO_PORTAL_CFG, (1 << 31) | ((tile & 0xFFF) << 16) | (off & 0xFFFF));
-}
 
 static void portal_unmap(int p) {
     poke(MMIO_PORTAL_IDX, p & 7);

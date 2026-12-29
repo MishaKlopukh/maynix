@@ -1,4 +1,7 @@
 /* MAYNIX Userspace App: full_c.c (preprocessor, struct, ptr, enum, sizeof, switch, do-while, ?:) */
+#ifdef __MCC__
+#include <mexe_sys.h>
+#endif
 #include "/etc/defs.h"
 typedef struct {
     int x;
