@@ -47,7 +47,5 @@ void proc_preempt_start(int period);
 void proc_preempt_stop(void);
 void proc_irq_mask(void);
 void proc_irq_unmask(void);
-int  core_is_halted(int cid);
-void smp_shutdown_workers(void);
 
 #endif

@@ -21,11 +21,10 @@ EMU32    := $(MAYN_BUILD)/mayn32_soc_emu
 RTL32    := $(MAYN_BUILD)/mayn32_mp_rtl
 RTL64    := $(MAYN_BUILD)/mayn64_mp_rtl
 
-# All 20 C translation units (+ crt0.masm = 21 .mo objects linked by maynix_ld)
+# Pure kernel + driver translation units (+ crt0.masm = 13 .mo objects linked by maynix_ld)
+# Zero userland, zero libc/syscalls.c, zero toolchain, zero wm!
 C_MODS := \
     libc/string.c \
-    libc/syscalls.c \
-    kernel/kmem.c \
     kernel/vmm.c \
     kernel/res.c \
     kernel/fs.c \
@@ -36,22 +35,14 @@ C_MODS := \
     drivers/dma.c \
     drivers/math_hw.c \
     drivers/fb.c \
-    drivers/smp.c \
-    toolchain/dis.c \
-    user/bins.c \
-    user/vi.c \
-    user/coreutils.c \
-    user/wm.c
+    drivers/smp.c
 
 OBJS64 := $(OBJ)/crt0.64.mo $(patsubst %.c,$(OBJ)/%.64.mo,$(C_MODS))
 OBJS32 := $(OBJ)/crt0.32.mo $(patsubst %.c,$(OBJ)/%.32.mo,$(C_MODS))
 
-.PHONY: all clean run run32 run-gui run-wm test test-apps test-emu test-sh test-rtl
+.PHONY: all clean run run32 run-gui run-gui32 run-wm test test-apps test-emu test-sh test-rtl
 
 all: $(LD_MAYN) \
-     $(BUILD)/cc_native64.bin $(BUILD)/cc_native32.bin \
-     $(BUILD)/as_native64.bin $(BUILD)/as_native32.bin \
-     $(BUILD)/ld_native64.bin $(BUILD)/ld_native32.bin \
      $(BUILD)/maynix64.img $(BUILD)/maynix32.img \
      $(BUILD)/stage1_64.bin $(BUILD)/stage1_32.bin
 
@@ -72,43 +63,6 @@ $(CC_MAYN):
 
 $(AS_MAYN): toolchain/maynix_as.c | $(BUILD)
 	$(HOST_CC) -o $@ $<
-
-# Native Self-Hosted Compiler, Assembler & Linker Binaries (MAYN64 & MAYN32)
-$(BUILD)/cc_native64.masm: toolchain/maynix_cc.c include/libc/selfhost.h $(CC_LEGACY) | $(BUILD)
-	$(CC_LEGACY) -O2 -D__MAYN64__=1 --soc $(CURDIR)/include/maynix/soc.masm -o $@ toolchain/maynix_cc.c
-
-$(BUILD)/cc_native32.masm: toolchain/maynix_cc.c include/libc/selfhost.h $(CC_LEGACY) | $(BUILD)
-	$(CC_LEGACY) -O2 -D__MAYN32__=1 --soc $(CURDIR)/include/maynix/soc.masm -o $@ toolchain/maynix_cc.c
-
-$(BUILD)/cc_native64.bin: $(BUILD)/cc_native64.masm $(AS_MAYN)
-	$(AS_MAYN) -O2 -o $@ $<
-
-$(BUILD)/cc_native32.bin: $(BUILD)/cc_native32.masm $(AS_MAYN)
-	$(AS_MAYN) -32 -O2 -o $@ $<
-
-$(BUILD)/as_native64.masm: toolchain/maynix_as.c include/libc/selfhost.h $(CC_LEGACY) | $(BUILD)
-	$(CC_LEGACY) -O2 -D__MAYN64__=1 --soc $(CURDIR)/include/maynix/soc.masm -o $@ toolchain/maynix_as.c
-
-$(BUILD)/as_native32.masm: toolchain/maynix_as.c include/libc/selfhost.h $(CC_LEGACY) | $(BUILD)
-	$(CC_LEGACY) -O2 -D__MAYN32__=1 --soc $(CURDIR)/include/maynix/soc.masm -o $@ toolchain/maynix_as.c
-
-$(BUILD)/as_native64.bin: $(BUILD)/as_native64.masm $(AS_MAYN)
-	$(AS_MAYN) -O2 -o $@ $<
-
-$(BUILD)/as_native32.bin: $(BUILD)/as_native32.masm $(AS_MAYN)
-	$(AS_MAYN) -32 -O2 -o $@ $<
-
-$(BUILD)/ld_native64.masm: tools/maynix_ld.c include/libc/selfhost.h $(CC_LEGACY) | $(BUILD)
-	$(CC_LEGACY) -O2 -D__MAYN64__=1 --soc $(CURDIR)/include/maynix/soc.masm -o $@ tools/maynix_ld.c
-
-$(BUILD)/ld_native32.masm: tools/maynix_ld.c include/libc/selfhost.h $(CC_LEGACY) | $(BUILD)
-	$(CC_LEGACY) -O2 -D__MAYN32__=1 --soc $(CURDIR)/include/maynix/soc.masm -o $@ tools/maynix_ld.c
-
-$(BUILD)/ld_native64.bin: $(BUILD)/ld_native64.masm $(AS_MAYN)
-	$(AS_MAYN) -O2 -o $@ $<
-
-$(BUILD)/ld_native32.bin: $(BUILD)/ld_native32.masm $(AS_MAYN)
-	$(AS_MAYN) -32 -O2 -o $@ $<
 
 # Stage-1 & Stage-2 Bootloaders
 $(BUILD)/stage1_64.bin: boot/stage1_64.masm $(AS_MAYN) | $(BUILD)
@@ -144,15 +98,42 @@ $(OBJ)/%.32.mo: %.c $(HDRS) $(CC_MAYN) | $(OBJ)
 
 # Link all 22 relocatable MOBJ objects with maynix_ld!
 $(BUILD)/maynix64.bin: $(OBJS64) $(LD_MAYN)
-	$(LD_MAYN) -64 --org 0x40 --entry _start -s $(BUILD)/maynix64.sym -o $@ $(OBJS64)
+	$(LD_MAYN) -64 --org 0x0F00 --entry _start -s $(BUILD)/maynix64.sym -o $@ $(OBJS64)
 
 $(BUILD)/maynix32.bin: $(OBJS32) $(LD_MAYN)
-	$(LD_MAYN) -32 --org 0x40 --entry _start -s $(BUILD)/maynix32.sym -o $@ $(OBJS32)
+	$(LD_MAYN) -32 --org 0x0F00 --entry _start -s $(BUILD)/maynix32.sym -o $@ $(OBJS32)
 
-# Standalone MEX2 Graphical Apps, Desktop Environment, Userspace Shell & Games
-GAMES := flappy snake mines solitaire spider term calc edit files sysmon mde cc as ld sh
+# Standalone MEX2 Graphical Apps, Desktop Environment, Window Manager, Shell & Games
+GAMES := flappy snake mines solitaire spider term calc edit files sysmon mde wm cc as ld sh
 GAMES64 := $(patsubst %,$(BUILD)/game_%64.mexe,$(GAMES))
 GAMES32 := $(patsubst %,$(BUILD)/game_%32.mexe,$(GAMES))
+
+# Standalone MEX2 Userspace Coreutils, System Utilities, Benchmarks, vi & dis
+BINS_TOOLS := ls cat wc grep head tail cp mv rm mkdir touch stat hexdump diff sort uniq echo man lshw
+SYS_TOOLS  := uname dmesg free df lsmem lstiles ps cores preempt hwbench smpbench schedtest
+ALL_USER_BINS := $(BINS_TOOLS) $(SYS_TOOLS) vi dis
+BINS64 := $(patsubst %,$(BUILD)/bin_%64.mexe,$(ALL_USER_BINS))
+BINS32 := $(patsubst %,$(BUILD)/bin_%32.mexe,$(ALL_USER_BINS))
+
+SH_LIB_OBJS64 := $(OBJ)/libc/string.64.sh.mo $(OBJ)/libc/syscalls.64.sh.mo
+SH_LIB_OBJS32 := $(OBJ)/libc/string.32.sh.mo $(OBJ)/libc/syscalls.32.sh.mo
+
+define BIN_RULE
+$(BUILD)/bin_$(1)64.mexe: $(2) $$(HDRS) $$(SH_LIB_OBJS64) $$(CC_MAYN) $$(LD_MAYN) | $$(OBJ)
+	@mkdir -p $$(OBJ)/bins
+	$$(CC_MAYN) -m64 -O2 -c --mexe $(3) -Iinclude/libc -Iinclude/maynix -o $$(OBJ)/bins/$(1).64.mo $(2)
+	$$(LD_MAYN) -64 -f mexe --org 0x6000000000000 --entry _mexe_entry -o $$@ $$(OBJ)/bins/$(1).64.mo $$(SH_LIB_OBJS64)
+
+$(BUILD)/bin_$(1)32.mexe: $(2) $$(HDRS) $$(SH_LIB_OBJS32) $$(CC_MAYN) $$(LD_MAYN) | $$(OBJ)
+	@mkdir -p $$(OBJ)/bins
+	$$(CC_MAYN) -m32 -O2 -c --mexe $(3) -Iinclude/libc -Iinclude/maynix -o $$(OBJ)/bins/$(1).32.mo $(2)
+	$$(LD_MAYN) -32 -f mexe --org 0x600000 --entry _mexe_entry -o $$@ $$(OBJ)/bins/$(1).32.mo $$(SH_LIB_OBJS32)
+endef
+
+$(foreach t,$(BINS_TOOLS),$(eval $(call BIN_RULE,$(t),user/bins.c,-DCMD_$(shell echo $(t) | tr a-z A-Z)=1)))
+$(foreach t,$(SYS_TOOLS),$(eval $(call BIN_RULE,$(t),user/sysutils.c,-DCMD_$(shell echo $(t) | tr a-z A-Z)=1)))
+$(eval $(call BIN_RULE,vi,user/vi.c,))
+$(eval $(call BIN_RULE,dis,toolchain/dis.c,))
 
 SH_SRCS := sh/main.c sh/lex.c sh/parse.c sh/expand.c sh/eval.c sh/builtins.c sh/lineedit.c
 SH_LIB_SRCS := libc/string.c libc/syscalls.c libc/posix.c
@@ -216,15 +197,19 @@ $(BUILD)/game_%32.mexe: apps/%.c include/libc/gfx.h include/libc/wm.h $(CC_MAYN)
 	$(CC_MAYN) -m32 -O2 -c --mexe -Iinclude/libc -Iinclude/maynix -o $(OBJ)/apps/$*.32.mo $<
 	$(LD_MAYN) -32 -f mexe --org 0x600000 --entry _mexe_entry -o $@ $(OBJ)/apps/$*.32.mo
 
-# Bootable 2-Stage Disk Images (Stage-2 + Single-Image SMP Kernel + Self-Hosted CC/AS/LD + MFS3 + /bin Games + All Sources/Headers)
-$(BUILD)/maynix64.img: $(BUILD)/mkdisk $(BUILD)/stage2_64.bin $(BUILD)/maynix64.bin $(BUILD)/cc_native64.bin $(BUILD)/as_native64.bin $(BUILD)/ld_native64.bin $(GAMES64) $(SRC_FILES) $(INC_FILES) $(MAN_FILES)
-	$(BUILD)/mkdisk -64 -s2 $(BUILD)/stage2_64.bin -k $(BUILD)/maynix64.bin -cc $(BUILD)/cc_native64.bin -as $(BUILD)/as_native64.bin -ld $(BUILD)/ld_native64.bin \
+# Bootable 2-Stage Disk Images (Stage-2 + Pure SMP Kernel + MFS3 + /bin Tools/Apps + All Sources/Headers)
+$(BUILD)/maynix64.img: $(BUILD)/mkdisk $(BUILD)/stage2_64.bin $(BUILD)/maynix64.bin $(GAMES64) $(BINS64) $(SRC_FILES) $(INC_FILES) $(MAN_FILES)
+	$(BUILD)/mkdisk -64 -s2 $(BUILD)/stage2_64.bin -k $(BUILD)/maynix64.bin \
 		$(foreach g,$(GAMES),-b $(g)=$(BUILD)/game_$(g)64.mexe) \
+		-b gui=$(BUILD)/game_wm64.mexe \
+		$(foreach b,$(ALL_USER_BINS),-b $(b)=$(BUILD)/bin_$(b)64.mexe) \
 		$(MKDISK_SRCS) -o $@
 
-$(BUILD)/maynix32.img: $(BUILD)/mkdisk $(BUILD)/stage2_32.bin $(BUILD)/maynix32.bin $(BUILD)/cc_native32.bin $(BUILD)/as_native32.bin $(BUILD)/ld_native32.bin $(GAMES32) $(SRC_FILES) $(INC_FILES) $(MAN_FILES)
-	$(BUILD)/mkdisk -32 -s2 $(BUILD)/stage2_32.bin -k $(BUILD)/maynix32.bin -cc $(BUILD)/cc_native32.bin -as $(BUILD)/as_native32.bin -ld $(BUILD)/ld_native32.bin \
+$(BUILD)/maynix32.img: $(BUILD)/mkdisk $(BUILD)/stage2_32.bin $(BUILD)/maynix32.bin $(GAMES32) $(BINS32) $(SRC_FILES) $(INC_FILES) $(MAN_FILES)
+	$(BUILD)/mkdisk -32 -s2 $(BUILD)/stage2_32.bin -k $(BUILD)/maynix32.bin \
 		$(foreach g,$(GAMES),-b $(g)=$(BUILD)/game_$(g)32.mexe) \
+		-b gui=$(BUILD)/game_wm32.mexe \
+		$(foreach b,$(ALL_USER_BINS),-b $(b)=$(BUILD)/bin_$(b)32.mexe) \
 		$(MKDISK_SRCS) -o $@
 
 run: all
@@ -235,6 +220,9 @@ run32: all
 
 run-gui: all
 	printf 'wm -i\nhalt\n' | $(EMU64) -n 4 -s 16777216 -G -B $(BUILD)/maynix64.img -c 0:$(BUILD)/stage1_64.bin
+
+run-gui32: all
+	printf 'wm -i\nhalt\n' | $(EMU32) -n 4 -s 2097152 -G -B $(BUILD)/maynix32.img -c 0:$(BUILD)/stage1_32.bin
 
 run-wm: run-gui
 
@@ -258,9 +246,13 @@ test-emu: all
 	@printf 'lshw\nschedtest\nenv\necho $$PATH\necho $$INCLUDE_DIRS\nexport FOO=maynix_env\necho $$FOO\nunset FOO\nexport PATH=/bin:/tmp\nwm &\nwait\nps\ndf\nman -l\nman ls\nman mde\nman 5 mde.conf\nman 3 stdlib\nman 3 wm\nman -k undo\nls /include/libc\nls /src/kernel\nstat /src/toolchain/maynix_cc.c\nhead /src/apps/spider.c\ncat /tmp/note.txt\nstat /tmp/big.dat\nhello\nfib\nopt2\nbank\nfull_c\nbigfs\nflappy -d\nsnake -d\nmines -d\nsolitaire -d\nspider -d\nterm -d\ncalc -d\nedit -d\nfiles -d\nsysmon -d\nmde -d\nhalt\n' | $(EMU64) -n 4 --max-cycles 500000000 -s 16777216 -B $(BUILD)/test64.img --fb-out $(BUILD)/maynix_mde64.ppm -c 0:$(BUILD)/stage1_64.bin | tee $(BUILD)/emu64-test.log
 	@grep -q 'MAYNIX halted' $(BUILD)/emu64-test.log
 	@! grep -E 'exec:|command not found|\[fault\]|FAIL' $(BUILD)/emu64-test.log
-	@echo "=== MAYNIX 1.0 (32b, 22 linked .mo + Self-Hosted CC/AS/LD) 2-Stage Boot ==="
-	@printf 'uname\ndmesg\ncc /src/fib.c -o /bin/fib\ncc -O0 /src/opt.c -o /bin/opt0\ncc -O2 /src/opt.c -o /bin/opt2\ncc /src/bank.c -o /bin/bank\ncc /src/full_c.c -o /bin/full_c\nas /src/add.s -o /bin/add\nfib\nopt2\nbank\nfull_c\nadd\necho $$?\nsmpbench\nhwbench\npreempt\nhalt\n' | $(EMU32) -n 4 --max-cycles 500000000 -s 2097152 -B $(BUILD)/test32.img -c 0:$(BUILD)/stage1_32.bin | tee $(BUILD)/emu32-test.log
+	@echo "=== MAYNIX 1.0 (32b, pure kernel + standalone /bin/* + WM) 2-Stage Boot ==="
+	@printf 'uname\ndmesg\ncc /src/fib.c -o /bin/fib\ncc -O0 /src/opt.c -o /bin/opt0\ncc -O2 /src/opt.c -o /bin/opt2\ncc /src/bank.c -o /bin/bank\ncc /src/full_c.c -o /bin/full_c\nas /src/add.s -o /bin/add\nfib\nopt2\nbank\nfull_c\nadd\necho $$?\nsmpbench\nhwbench\npreempt\nwm\nterm -d\ncalc -d\nedit -d\nfiles -d\nsysmon -d\nmde -d\nhalt\n' | $(EMU32) -n 4 --max-cycles 500000000 -s 2097152 -B $(BUILD)/test32.img -c 0:$(BUILD)/stage1_32.bin | tee $(BUILD)/emu32-test.log
 
+	@grep -q 'wm: 640x480' $(BUILD)/emu32-test.log
+	@grep -q 'term: windowed <libc/wm.h> demo frame OK' $(BUILD)/emu32-test.log
+	@grep -q 'sysmon: windowed <libc/wm.h> demo frame OK' $(BUILD)/emu32-test.log
+	@grep -q 'mde: 640x480' $(BUILD)/emu32-test.log
 	@grep -q 'MAYNIX halted' $(BUILD)/emu32-test.log
 	@! grep -E 'exec:|command not found|\[fault\]|FAIL' $(BUILD)/emu32-test.log
 

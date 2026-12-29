@@ -31,11 +31,16 @@
 | `38` | `SYS_PIPE` | `(fds[2])` | Create refcounted SHRAM pipe (`0x18000..0x1BFFF`, 8×2048w) |
 | `40` | `SYS_SH_EXEC` | `(cmd)` | Stage `cmd` and invoke `/bin/sh -c <cmd>` |
 | `41..44` | `SYS_*ENV` | `getenv`/`setenv`/`unsetenv`/`env_at` | Kernel environment variable store |
-| `45` | `SYS_SPAWN` | `(path, argv, flags)` | Spawn `FT_BIN` (`SPAWN_FG=0` or `SPAWN_BG=1`) using SHRAM argv staging (`0x1C000..0x1FFFF`) |
+| `45` | `SYS_SPAWN` | `(path, argv, flags)` | Spawn `FT_BIN` (`SPAWN_FG=0`, `SPAWN_BG=1`, `SPAWN_PREEMPT=2`) using SHRAM argv staging |
 | `46` | `SYS_WAITPID` | `(pid, status*, opts)` | Reap finished child or SMP task (`WNOHANG=1`) |
 | `47` | `SYS_KILL` | `(pid, sig)` | Signal/probe PCB or queued SMP task (`sig=0` probes existence) |
-| `48` | `SYS_PROC_INFO` | `(idx, procinfo_t*)` | Enumerate active/done SMP and background WM jobs |
+| `48` | `SYS_PROC_INFO` | `(idx, procinfo_t*)` | Enumerate `init`, active `MEX2` slots, PCBs, and SMP tasks |
 | `49` | `SYS_HALT` | `()` | Shutdown SMP AP cores and halt the machine |
 | `50` | `SYS_MOUNT` | `()` | Mount MFS3 filesystem from block disk |
 | `51` | `SYS_ISATTY` | `(fd)` | Return 1 if `fd` refers to console/TTY |
 | `52` | `SYS_TTY_CTL` | `(op, arg)` | `op=0`: read UART status (bit0=rx, bit1=host TTY); `op=1`: toggle raw mode |
+| `53` | `SYS_KSTAT` | `(op, a1, a2)` | Kernel status & IRQ control (`CORE_INFO`, `MEM_INFO`, `PREEMPT_ACTIVE`, `IRQ_MASK`, `IRQ_UNMASK`) |
+| `54` | `SYS_DMA` | `(op, dst\|words, src_or_val)` | DMA bank fill (`op=0`) or bank-to-bank copy (`op=1`) |
+| `55` | `SYS_FPU` | `(op, a, b)` | Hardware FPU (`ITOF`, `FTOI`, `ADD`, `SUB`, `MUL`, `DIV`) |
+| `56` | `SYS_THREAD` | `(op, a1, a2)` | Preemptive userspace thread spawn (`op=0`) and run (`op=1`) |
+| `57` | `SYS_SMP_JOB` | `(op, req\|slot, out*)` | Spawn userspace function on AP cores (`SMP_KIND_USER_FN`) and wait |

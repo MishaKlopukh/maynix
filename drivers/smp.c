@@ -34,30 +34,6 @@ int smp_cur_div(void)  { return g_ap_div; }
 int smp_cur_fpu(void)  { return g_ap_fpu; }
 int smp_cur_xalu(void) { return g_ap_xalu; }
 
-int drv_core_is_halted(int cid) {
-    return peek(core_portal(cid) + CCTRL_HALTED);
-}
-
-void drv_core_send_ipi(int cid, int mask) {
-    poke(core_portal(cid) + CCTRL_IPI, mask);
-}
-
-void drv_core_boot_program(int cid, int *code, int n_words, int entry_addr,
-                           int irq_vec, int irq_en) {
-    int i;
-    int p = core_portal(cid);
-    poke(p + CCTRL_RST, 1);
-    poke(p + CCTRL_LOAD_ADDR, 0);
-    poke(p + CCTRL_LOAD_DATA, entry_addr);
-    poke(p + CCTRL_LOAD_ADDR, entry_addr);
-    for (i = 0; i < n_words; i++) poke(p + CCTRL_LOAD_DATA, code[i]);
-    if (irq_vec != 0) {
-        poke(p + CCTRL_INT_VEC, irq_vec);
-        poke(p + CCTRL_INT_EN, irq_en);
-    }
-    poke(p + CCTRL_RST, 0);
-}
-
 void smp_mark_core_state(int cid, int st) {
     if (cid < 0 || cid >= SMP_MAX_CORES) return;
     poke(SMP_CORE_TABLE + cid * 8 + 0, st);
@@ -101,10 +77,10 @@ void drv_smp_boot_all(void) {
         int p = core_portal(cid);
         poke(p + CCTRL_RST, 1);
         poke(p + CCTRL_LOAD_ADDR, 0);
-        poke(p + CCTRL_LOAD_DATA, 0x40); /* _start entry */
-        poke(p + CCTRL_LOAD_ADDR, 0x40);
+        poke(p + CCTRL_LOAD_DATA, 0x0F00); /* _start entry above compact portals */
+        poke(p + CCTRL_LOAD_ADDR, 0x0F00);
         int addr;
-        for (addr = 0x40; addr < klen; addr++) {
+        for (addr = 0x0F00; addr < klen; addr++) {
             poke(p + CCTRL_LOAD_DATA, peek(addr));
         }
         poke(p + CCTRL_RST, 0);
@@ -194,6 +170,10 @@ void smp_ap_main(void) {
             g_ap_arg0 = arg0;
             g_ap_arg1 = arg1;
             rc = call_addr(target);
+        } else if (kind == SMP_KIND_USER_FN) {
+            mux_map(USER_WIN_A, TILE_SHRAM, arg1);
+            int (*ufn)(int, int, int, int) = (int (*)(int, int, int, int))target;
+            rc = ufn(arg0, c_div, c_fpu, c_xalu);
         } else if (kind == SMP_KIND_MEXE) {
             int stage_addr = arg0;
             int sz         = arg1;
@@ -281,6 +261,10 @@ int smp_spawn_fn_ex(int fn_entry, int arg0, int arg1, int prio, int res_mask, co
     return smp_enqueue(SMP_KIND_FN, fn_entry, arg0, arg1, prio, res_mask, name);
 }
 
+int smp_spawn_user_fn(int fn_entry, int arg0, int user_sh_off, int prio, int res_mask, const char *name) {
+    return smp_enqueue(SMP_KIND_USER_FN, fn_entry, arg0, user_sh_off, prio, res_mask, name);
+}
+
 int smp_spawn_fn(int fn_entry, int arg0, int arg1, const char *name) {
     return smp_enqueue(SMP_KIND_FN, fn_entry, arg0, arg1, 1, 0, name);
 }
@@ -312,17 +296,6 @@ int smp_wait_slot(int slot, int *out_rc, int *out_cid) {
     if (out_rc)  *out_rc  = peek(base + 6);
     if (out_cid) *out_cid = peek(base + 7);
     return 0;
-}
-
-void smp_wait_all(void) {
-    int i;
-    for (i = 0; i < SMP_RQ_SLOTS; i++) {
-        int base = SMP_RQ_BASE + i * 16;
-        int st = peek(base + 0);
-        if (st == SMP_TASK_READY || st == SMP_TASK_RUNNING) {
-            while (peek(base + 0) != SMP_TASK_DONE) {}
-        }
-    }
 }
 
 void smp_shutdown_all(void) {

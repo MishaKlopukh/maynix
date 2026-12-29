@@ -25,13 +25,6 @@ extern int g_boot_tiles;
 extern int g_boot_mfs_lba;
 extern int g_boot_kern_words;
 extern int g_boot_cycles;
-extern int g_boot_cc_lba;
-extern int g_boot_cc_secs;
-extern int g_boot_as_lba;
-extern int g_boot_as_secs;
-extern int g_boot_ld_lba;
-extern int g_boot_ld_secs;
-extern int g_tile_owner[RES_NUM_TILES];
 extern hwinfo_t g_hw;
 extern hw_resource_t g_hw_resources[RES_MAX_DESCRIPTORS];
 extern int g_hw_resource_count;
@@ -39,8 +32,6 @@ extern int g_hw_resource_count;
 void res_lock(void);
 void res_unlock(void);
 void res_init(void);
-int  res_tile_claim(int tile_idx, int cid);
-void res_tile_release(int tile_idx);
 
 /* Atomic multi-resource provisioning for SMP tasks & userspace */
 int  res_acquire_unit(int kind, int pid);

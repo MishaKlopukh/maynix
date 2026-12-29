@@ -7,7 +7,6 @@
  *     COMMAND : :w [file], :q, :wq, :q!
  * ============================================================================ */
 
-#include "bins.h"
 #include "../include/libc/stdio.h"
 #include "../include/libc/unistd.h"
 #include "../include/libc/string.h"
@@ -123,7 +122,7 @@ static void vi_delete_line(void) {
     vi_clamp_col();
 }
 
-int bin_vi_main(void) {
+int main(void) {
     int vi_bank = u_bank_alloc();
     if (vi_bank < 0) return 1;
     int vi_base = u_bank_map(1, vi_bank);

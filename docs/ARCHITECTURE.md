@@ -32,6 +32,12 @@ Window size `WIN_SIZE` is architecture-scaled:
 | Win 6 | `0x7000000000000` | `0x700000` | `0x100` (SHRAM) | NO | User stack |
 | Win 7 | `0x8000000000000` | `0x800000` | `0x800`/`0x900` | NO | Graphics / input |
 
+Shared RAM control regions below `0x20000`:
+- `0x18000..0x1BFFF`: 8 kernel pipe ring buffers (`2048w` each)
+- `0x1C000..0x1EFFF`: 8 spawn/argv staging slots (`1536w` each)
+- `0x1F000..0x1FFFF`: Userspace Window Manager shared state (`wm_state_t`, cleared in `ksys_init()`)
+- `0x00200..0x003FF`: Preemptive `SPAWN_PREEMPT` per-task argv staging (8 × `64w`)
+
 On compact systems with less than 256K shared words, the cache uses 96 slots (`0x2000..0x7FFF`) and up to seven 4K-word user banks occupy `0x8000..0xEFFF`; MEX2 execution is disabled there. Larger systems use 223 cache slots (`0x2000..0xFEFF`). The lock remains at `0xFFFF`. From 256K to 1.25M words, the top `0x8000` words hold worker images and the preceding `0x10000` words hold 4K-word banks. From 1.25M to 16M words, the top `0x20000` words hold worker images and the preceding `0x20000` words hold architecture-sized banks. Executable slots end before the bank pool.
 
 ### Architecture-Scaled Process Table, Stacks & User Banks
@@ -39,9 +45,9 @@ On compact systems with less than 256K shared words, the cache uses 96 slots (`0
 |---|---|---|
 | Max Processes (`MAX_PROCS`) | **1,024** (SHRAM PCBs @ `0x10000`, 0 LRAM) | **32** (SHRAM PCBs @ `0x10000`; 4-slot LRAM fallback on 64Kw) |
 | Per-Process SHRAM Stack | **4Kw (32 KB)** on `>=8Mw` (`1Kw` on `1.25..8Mw`) | **4Kw (16 KB)** on `>=1.25Mw` (`512w` on `256Kw`) |
-| Isolated `MEX2` Slots | **64** × **128Kw (1 MB)** on `>=8Mw` (`64Kw` on `1.25..8Mw`) | **8** × **64Kw (256 KB)** on `>=1.25Mw` (`16Kw` on `256Kw`) |
+| Isolated `MEX2` Slots | **9** × **1Mw (8 MB)** on `>=16Mw` (`128Kw` on `8..16Mw`) | **8** × **128Kw (512 KB)** on `2Mw` (`slots 2..7` @ `0x100000..0x1BFFFF`) |
 | VMM User Banks (`bank_alloc`) | **64 banks** (`VMM_BANK_WORDS = 64Kw` = 512 KB) | **32 banks** (`VMM_BANK_WORDS = 16Kw` = 64 KB) |
-| Max GUI Windows (`WM_MAX_WINS`) | **64** | **4** |
+| Max GUI Windows (`WM_MAX_WINS`) | **64** (userspace `<libc/wm.h>` + `/bin/wm`) | **64** (userspace `<libc/wm.h>` + `/bin/wm`) |
 
 ## MEXE / MEX2 Loading & Execution
 - **MEXE** (`0x4D455845`): Small CLI binaries loaded into LRAM `g_exec_buf[]`.

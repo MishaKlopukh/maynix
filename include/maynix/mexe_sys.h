@@ -63,13 +63,20 @@ static int _mexe_sys(int num, int a0, int a1, int a2) {
 #define dup(fd)             _mexe_sys(36, (int)(fd), 0, 0)
 #define dup2(o, n)          _mexe_sys(37, (int)(o), (int)(n), 0)
 #define pipe(fds)           _mexe_sys(38, (int)(fds), 0, 0)
-#define wm_sys(op, a, b)    _mexe_sys(39, (int)(op), (int)(a), (int)(b))
 #define system(c)           _mexe_sys(40, (int)(c), 0, 0)
 #define sh_exec(c)          _mexe_sys(40, (int)(c), 0, 0)
 #define getenv(n)           _mexe_sys(41, (int)(n), 0, 0)
 #define setenv(n, v, o)     _mexe_sys(42, (int)(n), (int)(v), (int)(o))
 #define unsetenv(n)         _mexe_sys(43, (int)(n), 0, 0)
 #define env_at(i, b, c)     _mexe_sys(44, (int)(i), (int)(b), (int)(c))
+#define spawn(p, av, fl)    _mexe_sys(45, (int)(p), (int)(av), (int)(fl))
+#define waitpid(pid, st, o) _mexe_sys(46, (int)(pid), (int)(st), (int)(o))
+#define kill(pid, sig)      _mexe_sys(47, (int)(pid), (int)(sig), 0)
+#define kstat(op, a, b)     _mexe_sys(53, (int)(op), (int)(a), (int)(b))
+#define dma_sys(op, a, b)   _mexe_sys(54, (int)(op), (int)(a), (int)(b))
+#define fpu_sys(op, a, b)   _mexe_sys(55, (int)(op), (int)(a), (int)(b))
+#define thread_sys(op, a, b)  _mexe_sys(56, (int)(op), (int)(a), (int)(b))
+#define smp_job_sys(op, a, b) _mexe_sys(57, (int)(op), (int)(a), (int)(b))
 
 #endif /* __MCC__ */
 #endif /* MAYNIX_MEXE_SYS_H */

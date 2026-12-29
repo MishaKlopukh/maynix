@@ -52,7 +52,6 @@
 #define SYS_ARGV       25
 #define SYS_SYSINFO    29
 #define SYS_RENAME     30
-#define SYS_MFS_READ   31
 #define SYS_GFX        32
 #define SYS_LSEEK      33
 #define SYS_RES_REQ    34
@@ -60,7 +59,6 @@
 #define SYS_DUP        36
 #define SYS_DUP2       37
 #define SYS_PIPE       38
-#define SYS_WM         39
 #define SYS_SH_EXEC    40
 #define SYS_GETENV     41
 #define SYS_SETENV     42
@@ -74,9 +72,42 @@
 #define SYS_MOUNT      50
 #define SYS_ISATTY     51
 #define SYS_TTY_CTL    52
+#define SYS_KSTAT      53
+#define SYS_DMA        54
+#define SYS_FPU        55
+#define SYS_THREAD     56
+#define SYS_SMP_JOB    57
+
+/* KSTAT opcodes */
+#define KSTAT_CORE_INFO      0
+#define KSTAT_MEM_INFO       1
+#define KSTAT_PREEMPT_ACTIVE 2
+#define KSTAT_IRQ_MASK       3
+#define KSTAT_IRQ_UNMASK     4
+
+/* DMA opcodes */
+#define DMA_OP_BANK_FILL     0
+#define DMA_OP_BANK_COPY     1
+
+/* FPU opcodes */
+#define FPU_OP_ITOF          0
+#define FPU_OP_FTOI          1
+#define FPU_OP_ADD           2
+#define FPU_OP_SUB           3
+#define FPU_OP_MUL           4
+#define FPU_OP_DIV           5
+
+/* THREAD opcodes */
+#define THREAD_OP_SPAWN      0
+#define THREAD_OP_RUN        1
+
+/* SMP_JOB opcodes */
+#define SMP_JOB_SPAWN        0
+#define SMP_JOB_WAIT         1
 
 #define SPAWN_FG       0
 #define SPAWN_BG       1
+#define SPAWN_PREEMPT  2
 #define WNOHANG        1
 
 #define SEEK_SET       0
@@ -95,6 +126,9 @@ typedef struct {
     int state;
     int rc;
     char name[16];
+    int prio;
+    int res;
+    int ticks;
 } procinfo_t;
 
 #endif

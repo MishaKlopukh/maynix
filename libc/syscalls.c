@@ -72,6 +72,22 @@ int bank_free(int b)                            { return syscall(SYS_BANK_FREE, 
 int bank_map(int slot, int b)                   { return syscall(SYS_BANK_MAP, slot, b, 0); }
 int res_req(int kind)                           { return syscall(SYS_RES_REQ, kind, 0, 0); }
 void res_rel(int kind, int unit_idx)            { syscall(SYS_RES_REL, kind, unit_idx, 0); }
+int kstat(int op, int a1, int a2)               { return syscall(SYS_KSTAT, op, a1, a2); }
+int dma_bank_fill(int bank_id, int words, int val) {
+    return syscall(SYS_DMA, DMA_OP_BANK_FILL, ((bank_id & 0xFFFF) << 16) | (words & 0xFFFF), val);
+}
+int dma_bank_copy(int src_bank, int dst_bank, int words) {
+    return syscall(SYS_DMA, DMA_OP_BANK_COPY, ((dst_bank & 0xFFFF) << 16) | (words & 0xFFFF), src_bank);
+}
+int fpu_op(int op, int a, int b)                { return syscall(SYS_FPU, op, a, b); }
+int thread_spawn(const char *name, int entry_addr) {
+    return syscall(SYS_THREAD, THREAD_OP_SPAWN, (int)name, entry_addr);
+}
+int thread_run(int period, int *stats_out) {
+    return syscall(SYS_THREAD, THREAD_OP_RUN, period, (int)stats_out);
+}
+int smp_job_spawn(void *req)                    { return syscall(SYS_SMP_JOB, SMP_JOB_SPAWN, (int)req, 0); }
+int smp_job_wait(int slot, int *out_rc_cid)     { return syscall(SYS_SMP_JOB, SMP_JOB_WAIT, slot, (int)out_rc_cid); }
 char *getenv(const char *name)                  { return (char *)syscall(SYS_GETENV, (int)name, 0, 0); }
 int setenv(const char *n, const char *v, int o) { return syscall(SYS_SETENV, (int)n, (int)v, o); }
 int unsetenv(const char *name)                  { return syscall(SYS_UNSETENV, (int)name, 0, 0); }

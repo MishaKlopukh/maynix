@@ -9,7 +9,6 @@
  */
 
 #include "../include/maynix/hw.h"
-#include "kmem.h"
 #include "vmm.h"
 #include "res.h"
 #include "fs.h"
@@ -17,7 +16,6 @@
 #include "proc.h"
 #include "syscall.h"
 #include "../drivers/smp.h"
-#include "../user/coreutils.h"
 
 void kernel_init_shell(void) {
     g_mex2_depth = 0;
@@ -48,15 +46,12 @@ int main(void) {
 
     vmm_init();
     res_init();
-    kmem_init();
     io_reset();
     ksys_init();
     drv_smp_boot_all();
     mfs_init_root();
-    user_install_bins();
     proc_init();
 
-    cmd_cat("/etc/motd");
     kernel_init_shell();
     return 0;
 }

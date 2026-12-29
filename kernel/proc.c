@@ -14,7 +14,7 @@
 #include "proc.h"
 #include "vmm.h"
 #include "res.h"
-#include "../user/wm.h"
+#include "syscall.h"
 
 #define PCB_WORDS      32
 #define PCB_STATE      0
@@ -227,7 +227,7 @@ void proc_handle_fault(void) {
     if (pid > 0 && g_preempt_active) {
         pcb_wr(pid, PCB_STATE, 0);
         pcb_wr(pid, PCB_SH_OFF, 0);
-        wm_on_pid_exit(pid);
+        ksys_on_preempt_exit(pid);
         sched_tick();
     } else {
         g_isr_ip = 0;
@@ -506,18 +506,4 @@ void proc_irq_mask(void) {
 
 void proc_irq_unmask(void) {
     if (g_preempt_active) poke(MMIO_INT_ENABLE, 1);
-}
-
-int core_is_halted(int cid) {
-    mux_map(SCRATCH_WIN, TILE_SYSCTRL, 0);
-    return peek(sys_core_reg(cid, CCTRL_HALTED));
-}
-
-void smp_shutdown_workers(void) {
-    int nc = hw_core_count(), c;
-    int ptr = SHRAM_BASE + 0x100 + 7 * 8;
-    poke(ptr + 0, 0);
-    for (c = 1; c < nc; c++) {
-        if (!core_is_halted(c)) poke(MBOX0_BASE + 0, 7);
-    }
 }

@@ -166,6 +166,9 @@ static void m_autodiscover_bins(void) {
         int sz = (r >> 3) & 0xFFFF;
         if (sz < 16) continue; /* skip 4-word CLI coreutil stubs */
         if (m_strcmp(name, "mde") == 0) continue;
+        if (m_strcmp(name, "wm") == 0) continue;
+        if (m_strcmp(name, "gui") == 0) continue;
+        if (m_strcmp(name, "sh") == 0) continue;
         if (m_already_listed(name)) continue;
         char *lbl = &g_menu_lbl[g_nmenu * LBL_STRIDE];
         char *cmd = &g_menu_cmd[g_nmenu * CMD_STRIDE];

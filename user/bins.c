@@ -5,17 +5,24 @@
  *   executed by `sh` via PATH lookup + `mexe_exec_argv(ino, argc, argv)`.
  * ============================================================================ */
 
-#include "bins.h"
 #include "../include/libc/stdio.h"
 #include "../include/libc/unistd.h"
 #include "../include/libc/stdlib.h"
 #include "../include/libc/string.h"
 #include "../include/libc/ctype.h"
 
-static char g_ubuf_a[256];
-static char g_ubuf_b[256];
+#define UBUF_CAP 4096
+#if defined(CMD_CAT) || defined(CMD_WC) || defined(CMD_GREP) || defined(CMD_HEAD) || \
+    defined(CMD_TAIL) || defined(CMD_CP) || defined(CMD_HEXDUMP) || defined(CMD_DIFF) || \
+    defined(CMD_SORT) || defined(CMD_UNIQ) || defined(CMD_MAN)
+static char g_ubuf_a[UBUF_CAP];
+#endif
+#ifdef CMD_DIFF
+static char g_ubuf_b[UBUF_CAP];
+#endif
 
-int bin_ls_main(void) {
+#ifdef CMD_LS
+int main(void) {
     int argc = u_argc();
     const char *path = (argc > 1) ? u_argv(1) : "";
     char name[20];
@@ -35,8 +42,10 @@ int bin_ls_main(void) {
     }
     return 0;
 }
+#endif
 
-int bin_cat_main(void) {
+#ifdef CMD_CAT
+int main(void) {
     int argc = u_argc();
     if (argc < 2) {
         while (1) {
@@ -48,18 +57,20 @@ int bin_cat_main(void) {
     }
     int a;
     for (a = 1; a < argc; a++) {
-        int n = u_read_file(u_argv(a), g_ubuf_a, 512);
+        int n = u_read_file(u_argv(a), g_ubuf_a, UBUF_CAP);
         if (n < 0) { u_puts("cat: cannot open "); u_puts(u_argv(a)); u_putc('\n'); return 1; }
         u_write(STDOUT_FILENO, g_ubuf_a, n);
     }
     return 0;
 }
+#endif
 
-int bin_wc_main(void) {
+#ifdef CMD_WC
+int main(void) {
     int argc = u_argc();
     int lines = 0, words = 0, chars = 0, in_w = 0;
     if (argc > 1) {
-        int n = u_read_file(u_argv(1), g_ubuf_a, 512);
+        int n = u_read_file(u_argv(1), g_ubuf_a, UBUF_CAP);
         if (n < 0) { u_puts("wc: cannot open\n"); return 1; }
         int i;
         for (i = 0; i < n; i++) {
@@ -84,15 +95,17 @@ int bin_wc_main(void) {
     u_putint(chars); u_putc('\n');
     return 0;
 }
+#endif
 
-int bin_grep_main(void) {
+#ifdef CMD_GREP
+int main(void) {
     int argc = u_argc();
     if (argc < 2) { u_puts("usage: grep <pat> [file]\n"); return 1; }
     const char *pat = u_argv(1);
     char line[128];
     int lpos = 0;
     if (argc > 2) {
-        int n = u_read_file(u_argv(2), g_ubuf_a, 512);
+        int n = u_read_file(u_argv(2), g_ubuf_a, UBUF_CAP);
         if (n < 0) { u_puts("grep: cannot open\n"); return 1; }
         int i;
         for (i = 0; i <= n; i++) {
@@ -120,8 +133,10 @@ int bin_grep_main(void) {
     }
     return 0;
 }
+#endif
 
-int bin_head_main(void) {
+#ifdef CMD_HEAD
+int main(void) {
     int argc = u_argc();
     int limit = 10;
     const char *path = (const char *)0;
@@ -130,7 +145,7 @@ int bin_head_main(void) {
     if (a < argc) path = u_argv(a);
     int lines = 0;
     if (path) {
-        int n = u_read_file(path, g_ubuf_a, 512);
+        int n = u_read_file(path, g_ubuf_a, UBUF_CAP);
         if (n < 0) { u_puts("head: cannot open\n"); return 1; }
         int i;
         for (i = 0; i < n && lines < limit; i++) {
@@ -147,8 +162,10 @@ int bin_head_main(void) {
     }
     return 0;
 }
+#endif
 
-int bin_tail_main(void) {
+#ifdef CMD_TAIL
+int main(void) {
     int argc = u_argc();
     int limit = 10;
     const char *path = (const char *)0;
@@ -157,10 +174,10 @@ int bin_tail_main(void) {
     if (a < argc) path = u_argv(a);
     int n = 0;
     if (path) {
-        n = u_read_file(path, g_ubuf_a, 512);
+        n = u_read_file(path, g_ubuf_a, UBUF_CAP);
         if (n < 0) { u_puts("tail: cannot open\n"); return 1; }
     } else {
-        while (n < 511) { int c = u_getc(); if (c < 0) break; g_ubuf_a[n++] = c; }
+        while (n < UBUF_CAP - 1) { int c = u_getc(); if (c < 0) break; g_ubuf_a[n++] = c; }
         g_ubuf_a[n] = 0;
     }
     int total_l = 0, i;
@@ -174,42 +191,54 @@ int bin_tail_main(void) {
     }
     return 0;
 }
+#endif
 
-int bin_cp_main(void) {
+#ifdef CMD_CP
+int main(void) {
     if (u_argc() < 3) { u_puts("usage: cp <src> <dst>\n"); return 1; }
-    int n = u_read_file(u_argv(1), g_ubuf_a, 512);
+    int n = u_read_file(u_argv(1), g_ubuf_a, UBUF_CAP);
     if (n < 0) { u_puts("cp: cannot read\n"); return 1; }
     if (u_write_file(u_argv(2), g_ubuf_a, n) < 0) { u_puts("cp: cannot write\n"); return 1; }
     return 0;
 }
+#endif
 
-int bin_mv_main(void) {
+#ifdef CMD_MV
+int main(void) {
     if (u_argc() < 3) { u_puts("usage: mv <old> <new>\n"); return 1; }
     if (u_rename(u_argv(1), u_argv(2)) < 0) { u_puts("mv: failed\n"); return 1; }
     return 0;
 }
+#endif
 
-int bin_rm_main(void) {
+#ifdef CMD_RM
+int main(void) {
     if (u_argc() < 2) { u_puts("usage: rm <path>\n"); return 1; }
     if (u_unlink(u_argv(1)) < 0) { u_puts("rm: failed\n"); return 1; }
     return 0;
 }
+#endif
 
-int bin_mkdir_main(void) {
+#ifdef CMD_MKDIR
+int main(void) {
     if (u_argc() < 2) { u_puts("usage: mkdir <dir>\n"); return 1; }
     if (u_mkdir(u_argv(1)) < 0) { u_puts("mkdir: failed\n"); return 1; }
     return 0;
 }
+#endif
 
-int bin_touch_main(void) {
+#ifdef CMD_TOUCH
+int main(void) {
     if (u_argc() < 2) { u_puts("usage: touch <file>\n"); return 1; }
     int fd = u_open(u_argv(1), O_WRONLY | O_CREAT);
     if (fd < 0) { u_puts("touch: failed\n"); return 1; }
     u_close(fd);
     return 0;
 }
+#endif
 
-int bin_stat_main(void) {
+#ifdef CMD_STAT
+int main(void) {
     if (u_argc() < 2) { u_puts("usage: stat <path>\n"); return 1; }
     mstat_t st;
     if (u_stat(u_argv(1), &st) < 0) { u_puts("stat: not found\n"); return 1; }
@@ -217,10 +246,12 @@ int bin_stat_main(void) {
     u_printf("path=%s ino=%d type=%s size=%d\n", u_argv(1), st.ino, tn, st.size);
     return 0;
 }
+#endif
 
-int bin_hexdump_main(void) {
+#ifdef CMD_HEXDUMP
+int main(void) {
     if (u_argc() < 2) { u_puts("usage: hexdump <file>\n"); return 1; }
-    int n = u_read_file(u_argv(1), g_ubuf_a, 512);
+    int n = u_read_file(u_argv(1), g_ubuf_a, UBUF_CAP);
     if (n < 0) { u_puts("hexdump: cannot open\n"); return 1; }
     int off = 0;
     while (off < n) {
@@ -240,11 +271,13 @@ int bin_hexdump_main(void) {
     }
     return 0;
 }
+#endif
 
-int bin_diff_main(void) {
+#ifdef CMD_DIFF
+int main(void) {
     if (u_argc() < 3) { u_puts("usage: diff <f1> <f2>\n"); return 1; }
-    int n1 = u_read_file(u_argv(1), g_ubuf_a, 512);
-    int n2 = u_read_file(u_argv(2), g_ubuf_b, 512);
+    int n1 = u_read_file(u_argv(1), g_ubuf_a, UBUF_CAP);
+    int n2 = u_read_file(u_argv(2), g_ubuf_b, UBUF_CAP);
     if (n1 < 0 || n2 < 0) { u_puts("diff: cannot open\n"); return 1; }
     int i1 = 0, i2 = 0, ln = 1, diffs = 0;
     while (i1 < n1 || i2 < n2) {
@@ -264,14 +297,16 @@ int bin_diff_main(void) {
     }
     return diffs ? 1 : 0;
 }
+#endif
 
-int bin_sort_main(void) {
+#ifdef CMD_SORT
+int main(void) {
     int n = 0;
     if (u_argc() > 1) {
-        n = u_read_file(u_argv(1), g_ubuf_a, 512);
+        n = u_read_file(u_argv(1), g_ubuf_a, UBUF_CAP);
         if (n < 0) { u_puts("sort: cannot open\n"); return 1; }
     } else {
-        while (n < 511) { int c = u_getc(); if (c < 0) break; g_ubuf_a[n++] = c; }
+        while (n < UBUF_CAP - 1) { int c = u_getc(); if (c < 0) break; g_ubuf_a[n++] = c; }
         g_ubuf_a[n] = 0;
     }
     char *lines[48];
@@ -292,14 +327,16 @@ int bin_sort_main(void) {
     for (a = 0; a < nl; a++) { u_puts(lines[a]); u_putc('\n'); }
     return 0;
 }
+#endif
 
-int bin_uniq_main(void) {
+#ifdef CMD_UNIQ
+int main(void) {
     int n = 0;
     if (u_argc() > 1) {
-        n = u_read_file(u_argv(1), g_ubuf_a, 512);
+        n = u_read_file(u_argv(1), g_ubuf_a, UBUF_CAP);
         if (n < 0) { u_puts("uniq: cannot open\n"); return 1; }
     } else {
-        while (n < 511) { int c = u_getc(); if (c < 0) break; g_ubuf_a[n++] = c; }
+        while (n < UBUF_CAP - 1) { int c = u_getc(); if (c < 0) break; g_ubuf_a[n++] = c; }
         g_ubuf_a[n] = 0;
     }
     char prev[96]; prev[0] = 0;
@@ -317,8 +354,10 @@ int bin_uniq_main(void) {
     }
     return 0;
 }
+#endif
 
-int bin_echo_main(void) {
+#ifdef CMD_ECHO
+int main(void) {
     int argc = u_argc(), i;
     for (i = 1; i < argc; i++) {
         if (i > 1) u_putc(' ');
@@ -327,10 +366,10 @@ int bin_echo_main(void) {
     u_putc('\n');
     return 0;
 }
-
-/* cc, as, ld are standalone /bin MEX2 executables (apps/cc.c, apps/as.c, apps/ld.c) */
+#endif
 
 /* ---- /bin/man (Manual Page Viewer & Apropos Search) ---- */
+#ifdef CMD_MAN
 static const char *man_alias(const char *t) {
     if (k_strcmp(t, "ls") == 0 || k_strcmp(t, "cat") == 0 || k_strcmp(t, "wc") == 0 ||
         k_strcmp(t, "grep") == 0 || k_strcmp(t, "head") == 0 || k_strcmp(t, "tail") == 0 ||
@@ -393,7 +432,7 @@ static int man_contains(const char *hay, const char *ndl) {
     return 0;
 }
 
-int bin_man_main(void) {
+int main(void) {
     int argc = u_argc();
     int secs[7];
     secs[0] = 1; secs[1] = 2; secs[2] = 3; secs[3] = 4; secs[4] = 5; secs[5] = 6; secs[6] = 8;
@@ -483,9 +522,11 @@ int bin_man_main(void) {
     u_printf("man: no manual entry for '%s' (try `man -l` or `man -k <word>`)\n", topic);
     return 1;
 }
+#endif
 
 /* ---- /bin/lshw (Hardware Topology & Resource Provisioning Inspector) ---- */
-int bin_lshw_main(void) {
+#ifdef CMD_LSHW
+int main(void) {
     hwinfo_t hw;
     if (u_hwinfo(&hw) < 0) { u_puts("lshw: SYS_SYSINFO failed\n"); return 1; }
     u_printf("MAYN SoC Hardware Topology (MAYN%d)\n", hw.arch_bits);
@@ -505,3 +546,4 @@ int bin_lshw_main(void) {
              hw.mfs_used_blks, hw.mfs_total_blks, hw.mfs_total_blks >> 2);
     return 0;
 }
+#endif

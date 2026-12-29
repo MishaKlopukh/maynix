@@ -20,14 +20,13 @@
 #define MFS3_MAGIC     0x4D465333ULL
 #define STAGE2_ORG     0xF800
 #define MFS_LBA_START  256
-#define MFS_NUM_BLKS   7168
+#define MFS_NUM_BLKS   7936
 #define MFS_MAX_INODES 256
 #define MFS_BMP_SECS   2
 #define MFS_INO_LBA    3
 #define MFS_INO_SECS   16
 #define MFS_DATA_START 19
 #define MFS_DIRECT     5
-#define TC_LBA_START   7424
 #define TOTAL_SECTORS  8192
 
 #define FT_FREE 0
@@ -36,7 +35,7 @@
 #define FT_DEV  3
 #define FT_BIN  4
 
-#define MAX_PACK_BINS  24
+#define MAX_PACK_BINS  64
 #define MAX_PACK_FILES 256
 
 typedef struct {
@@ -321,9 +320,6 @@ int main(int argc, char **argv) {
     int is64 = 1;
     const char *s2_path = NULL;
     const char *k_path  = NULL;
-    const char *cc_path = NULL;
-    const char *as_path = NULL;
-    const char *ld_path = NULL;
     const char *out_path = NULL;
     const char *bin_names[MAX_PACK_BINS], *bin_paths[MAX_PACK_BINS];
     const char *file_dsts[MAX_PACK_FILES], *file_srcs[MAX_PACK_FILES];
@@ -334,9 +330,6 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "-32") == 0) is64 = 0;
         else if (strcmp(argv[i], "-s2") == 0 && i + 1 < argc) s2_path = argv[++i];
         else if (strcmp(argv[i], "-k") == 0 && i + 1 < argc)  k_path  = argv[++i];
-        else if (strcmp(argv[i], "-cc") == 0 && i + 1 < argc) cc_path = argv[++i];
-        else if (strcmp(argv[i], "-as") == 0 && i + 1 < argc) as_path = argv[++i];
-        else if (strcmp(argv[i], "-ld") == 0 && i + 1 < argc) ld_path = argv[++i];
         else if (strcmp(argv[i], "-b") == 0 && i + 1 < argc && n_bins < MAX_PACK_BINS) {
             char *spec = argv[++i];
             char *eq = strchr(spec, '=');
@@ -350,7 +343,7 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) out_path = argv[++i];
     }
     if (!s2_path || !k_path || !out_path) {
-        fprintf(stderr, "Usage: %s <-64|-32> -s2 stage2.bin -k kernel.bin [-cc ...] [-as ...] [-ld ...] [-b name=mexe] [-f /mfs/path=host] -o disk.img\n", argv[0]);
+        fprintf(stderr, "Usage: %s <-64|-32> -s2 stage2.bin -k kernel.bin [-b name=mexe] [-f /mfs/path=host] -o disk.img\n", argv[0]);
         return 1;
     }
 
@@ -479,45 +472,13 @@ int main(int argc, char **argv) {
 
     int mfs_inos = h_mfs_finalize(is64);
 
-    /* Pack native self-hosting toolchain binaries starting at TC_LBA_START */
-    size_t next_lba = TC_LBA_START;
-    size_t cc_lba = 0, cc_secs = 0, as_lba = 0, as_secs = 0, ld_lba = 0, ld_secs = 0;
-    if (cc_path) {
-        size_t cc_n = 0;
-        uint64_t *cc_all = read_bin_words(cc_path, is64, &cc_n);
-        cc_lba = next_lba;
-        cc_secs = (cc_n + SECTOR_WORDS - 1) / SECTOR_WORDS;
-        if (cc_lba + cc_secs > TOTAL_SECTORS) { fprintf(stderr, "mkdisk: cc overflows disk\n"); return 1; }
-        memcpy(&disk[cc_lba * SECTOR_WORDS], cc_all, cc_n * sizeof(uint64_t));
-        next_lba += cc_secs;
-        free(cc_all);
-    }
-    if (as_path) {
-        size_t as_n = 0;
-        uint64_t *as_all = read_bin_words(as_path, is64, &as_n);
-        as_lba = next_lba;
-        as_secs = (as_n + SECTOR_WORDS - 1) / SECTOR_WORDS;
-        if (as_lba + as_secs > TOTAL_SECTORS) { fprintf(stderr, "mkdisk: as overflows disk\n"); return 1; }
-        memcpy(&disk[as_lba * SECTOR_WORDS], as_all, as_n * sizeof(uint64_t));
-        next_lba += as_secs;
-        free(as_all);
-    }
-    if (ld_path) {
-        size_t ld_n = 0;
-        uint64_t *ld_all = read_bin_words(ld_path, is64, &ld_n);
-        ld_lba = next_lba;
-        ld_secs = (ld_n + SECTOR_WORDS - 1) / SECTOR_WORDS;
-        if (ld_lba + ld_secs > TOTAL_SECTORS) { fprintf(stderr, "mkdisk: ld overflows disk\n"); return 1; }
-        memcpy(&disk[ld_lba * SECTOR_WORDS], ld_all, ld_n * sizeof(uint64_t));
-        next_lba += ld_secs;
-        free(ld_all);
-    }
-    disk[10] = cc_lba;
-    disk[11] = cc_secs;
-    disk[12] = as_lba;
-    disk[13] = as_secs;
-    disk[14] = ld_lba;
-    disk[15] = ld_secs;
+    /* Legacy raw toolchain slots cleared (cc/as/ld are standalone /bin MEX2 executables) */
+    disk[10] = 0;
+    disk[11] = 0;
+    disk[12] = 0;
+    disk[13] = 0;
+    disk[14] = 0;
+    disk[15] = 0;
 
     FILE *out = fopen(out_path, "wb");
     if (!out) { perror(out_path); return 1; }

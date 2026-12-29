@@ -16,7 +16,6 @@
 #define SMP_CORE_BSP       1
 #define SMP_CORE_IDLE      2
 #define SMP_CORE_RUN       3
-#define SMP_CORE_TOOLCHAIN 4
 #define SMP_CORE_HALTED    5
 
 /* Run queue task states */
@@ -28,11 +27,7 @@
 /* Task kinds */
 #define SMP_KIND_MEXE    1
 #define SMP_KIND_FN      2
-
-int  drv_core_is_halted(int cid);
-void drv_core_send_ipi(int cid, int mask);
-void drv_core_boot_program(int cid, int *code, int n_words, int entry_addr,
-                           int irq_vec, int irq_en);
+#define SMP_KIND_USER_FN 3
 
 void drv_smp_boot_all(void);
 void smp_ap_main(void);
@@ -49,8 +44,8 @@ int  smp_cur_xalu(void);
 
 int  smp_spawn_fn(int fn_entry, int arg0, int arg1, const char *name);
 int  smp_spawn_fn_ex(int fn_entry, int arg0, int arg1, int prio, int res_mask, const char *name);
+int  smp_spawn_user_fn(int fn_entry, int arg0, int user_sh_off, int prio, int res_mask, const char *name);
 int  smp_spawn_mexe(int mfs_slot, int mfs_size, const char *name);
 int  smp_wait_slot(int slot, int *out_rc, int *out_cid);
-void smp_wait_all(void);
 
 #endif

@@ -357,6 +357,13 @@ int main(void) {
 
     /* Interactive REPL */
     g_sh.interactive = 1;
+    int mfd = open("/etc/motd", O_RDONLY);
+    if (mfd >= 0) {
+        char mbuf[128];
+        int mn;
+        while ((mn = read(mfd, mbuf, 128)) > 0) write(STDOUT_FILENO, mbuf, mn);
+        close(mfd);
+    }
     mstat_t pst;
     if (stat("/etc/profile", &pst) == 0 && pst.type == FT_FILE) {
         sh_run_script(&g_sh, "/etc/profile", -1, (char **)0);

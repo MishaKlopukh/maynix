@@ -31,6 +31,7 @@ int   mexe_slot_sh_off(int slot);
 int   mexe_load_slot(int ino, int slot, int *out_entry);
 void  mexe_free_slot(int slot);
 void  ksys_set_argv(int argc, char **argv);
+void  ksys_on_preempt_exit(int pid);
 void  kernel_init_shell(void);
 
 char *kenv_get(const char *name);

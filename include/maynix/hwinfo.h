@@ -66,6 +66,33 @@ typedef struct {
     int busy_fpus;
     int busy_xalus;
     int busy_dmas;
+    int boot_stage;
+    int boot_tiles;
+    int boot_mfs_lba;
+    int boot_cycles;
+    int mfs_disk_mode;
+    int mfs_used_inodes;
+    int mfs_max_inodes;
+    int user_banks_free;
+    int user_banks_total;
+    int user_bank_words;
 } hwinfo_t;
+
+typedef struct {
+    int win_tile[8];
+    int win_off[8];
+    int win_pinned[8];
+    int num_banks;
+    int bank_words;
+    int bank_owner[64];
+} meminfo_t;
+
+typedef struct {
+    int fn_addr;
+    int arg0;
+    int prio;
+    int res_mask;
+    char name[8];
+} smp_job_req_t;
 
 #endif

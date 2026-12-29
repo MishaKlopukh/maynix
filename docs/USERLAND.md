@@ -1,7 +1,7 @@
 # MAYNIX 1.0 Userland (`/bin/sh`, Coreutils & System Tools)
 
 ## Standalone Userspace Shell (`/bin/sh`, `sh/*.c`)
-`/bin/sh` is a standalone `MEX2` executable compiled with `mcc` (zero shell code in the kernel; `kernel/main.c` boots `/bin/sh` directly as `init`).
+`/bin/sh` is a standalone `MEX2` executable compiled with `mcc` (zero shell, zero coreutils, zero window manager, and zero libc/syscalls code in the kernel; `kernel/main.c` boots `/bin/sh` directly as `init`). All CLI tools, admin tools, benchmarks, `vi`, `dis`, and `wm` (`/bin/wm`, `/bin/gui`) are standalone `MEX2` executables on MFS3, and the Window Manager runs entirely in userspace via `<libc/wm.h>` on both MAYN64 and MAYN32.
 
 - **Scripting:** `if`/`elif`/`else`/`fi`, `for`, `while`, `until`, `case`/`esac`, `break`/`continue`, functions with `local`/`return`, positional params (`$0..$9`, `$#`, `$@`, `$*`, `shift`), `test`/`[`, `eval`, `source`/`.`, `#!/bin/sh` scripts, `sh -c`, subshells `( ... )`, brace groups `{ ...; }`, `set -e/-x/--`
 - **Expansions & Redirection:** `;`, `&&`, `||`, `!`, multi-stage pipelines (`|`), `<`, `>`, `>>`, `2>`, `2>>`, `2>&1`, `>&2`, `&>`, `<<<`, `<<EOF`/`<<-EOF`, single/double quotes & escapes, `$((...))` arithmetic, `$(...)`/`` `...` `` command substitution, `${VAR:-/:=/:+/#/%}` parameter expansion, tilde `~`, globbing (`*`, `?`, `[...]`) via `opendir`/`readdir` + `fnmatch`

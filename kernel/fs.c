@@ -390,7 +390,7 @@ static void inode_clear(int ino) {
     for (i = 0; i < MFS_DIRECT_BLKS; i++) g_inodes[ino].direct[i] = -1;
     g_inodes[ino].indirect  = -1;
     g_inodes[ino].indirect2 = -1;
-    g_inodes[ino].entry_fn  = 0;
+    g_inodes[ino].reserved  = 0;
     for (i = 0; i < 4; i++) g_inodes[ino].name_w[i] = 0;
 }
 
@@ -484,7 +484,7 @@ int mfs_create(int start_dir, const char *path, int ftype) {
         if (g_inodes[ex].type == FT_DIR) return -1;
         mfs_truncate(ex);
         g_inodes[ex].type = ftype;
-        g_inodes[ex].entry_fn = 0;
+        g_inodes[ex].reserved = 0;
         return ex;
     }
     int ino = mfs_alloc_inode();
@@ -493,27 +493,6 @@ int mfs_create(int start_dir, const char *path, int ftype) {
     g_inodes[ino].type = ftype;
     g_inodes[ino].parent = p;
     mfs_ino_set_name(ino, leaf);
-    return ino;
-}
-
-int mfs_install_bin(const char *name, int entry_fn) {
-    int bdir = mfs_resolve(0, "/bin");
-    if (bdir < 0) return -1;
-    int ino = mfs_find_child(bdir, name);
-    if (ino >= 0 && g_inodes[ino].entry_fn == 0 && g_inodes[ino].size > 0) {
-        /* Real standalone on-disk MEXE binary already present — do not overwrite! */
-        return ino;
-    }
-    if (ino < 0) {
-        ino = mfs_alloc_inode();
-        if (ino < 0) return -1;
-    }
-    g_inodes[ino].used     = 1;
-    g_inodes[ino].type     = FT_BIN;
-    g_inodes[ino].parent   = bdir;
-    g_inodes[ino].size     = 4;
-    g_inodes[ino].entry_fn = entry_fn;
-    mfs_ino_set_name(ino, name);
     return ino;
 }
 
@@ -617,7 +596,7 @@ int mfs_sync(void) {
         for (i = 0; i < 16; i++) {
             int ino = sec * 16 + i;
             int off = i * 16;
-            int persist = g_inodes[ino].used && (g_inodes[ino].entry_fn == 0);
+            int persist = g_inodes[ino].used;
             if (persist && ino > 0) saved++;
             sb[off + 0] = persist ? 1 : 0;
             sb[off + 1] = persist ? g_inodes[ino].type : 0;
@@ -658,9 +637,9 @@ int mfs_mount(void) {
     }
     for (i = 0; i < g_mfs_total_blks; i++) if (bmp_is_set(i)) g_mfs_used_blks++;
 
-    /* Preserve any resident MEXT /bin entries while loading disk inodes */
+    /* Clear inodes before loading disk table */
     for (i = 1; i < MFS_MAX_INODES; i++) {
-        if (g_inodes[i].entry_fn == 0) inode_clear(i);
+        inode_clear(i);
     }
 
     int loaded = 0, sec;
@@ -676,10 +655,6 @@ int mfs_mount(void) {
                 continue;
             }
             int dst_ino = ino;
-            if (g_inodes[dst_ino].used && g_inodes[dst_ino].entry_fn != 0) {
-                dst_ino = mfs_alloc_inode();
-                if (dst_ino < 0) continue;
-            }
             inode_clear(dst_ino);
             g_inodes[dst_ino].used      = 1;
             g_inodes[dst_ino].type      = sb[off + 1];
@@ -722,7 +697,6 @@ void mfs_init_root(void) {
 
     mfs_mkdir(0, "/bin");
     mfs_mkdir(0, "/etc");
-    mfs_mkdir(0, "/src");
     mfs_mkdir(0, "/tmp");
     mfs_mkdir(0, "/dev");
     mfs_create(0, "/dev/null", FT_DEV);
@@ -734,50 +708,4 @@ void mfs_init_root(void) {
 
     mfs_write_text(0, "/etc/hostname", "maynix\n");
     mfs_write_text(0, "/etc/motd", "Welcome to MAYNIX 1.0 (SMP + MFS3 Block Disk OS for MAYN)\n");
-    mfs_write_text(0, "/etc/defs.h", "#define BASE 10\n");
-    int wmc = mfs_write_text(0, "/etc/wm.conf", "width=640\nheight=480\ntaskbar=22\n");
-    mfs_append_text(wmc, "bg=0x101828\nbar=0x1b2a44\naccent=0x3874cb\n");
-    int mdec = mfs_write_text(0, "/etc/mde.conf", "title=MAYNIX\nautodiscover=1\n");
-    mfs_append_text(mdec, "panel=TERM:/bin/term\npanel=EDIT:/bin/edit /etc/mde.conf\n");
-    mfs_append_text(mdec, "panel=FILE:/bin/files /\npanel=CALC:/bin/calc\npanel=SYS:/bin/sysmon\n");
-
-    mfs_write_text(0, "/src/hello.c",
-        "#ifdef __MCC__\n#include <mexe_sys.h>\n#endif\n"
-        "int main(){puts(\"Hello from MAYNIX!\\n\");return 0;}\n");
-    int f_ino = mfs_write_text(0, "/src/fib.c",
-        "#ifdef __MCC__\n#include <mexe_sys.h>\n#endif\n"
-        "int fib(int n){if(n<2)return n;return fib(n-1)+fib(n-2);}\n");
-    mfs_append_text(f_ino, "int main(){int r=fib(10);putint(r);putc(10);return r;}\n");
-
-    int o_ino = mfs_write_text(0, "/src/opt.c",
-        "#ifdef __MCC__\n#include <mexe_sys.h>\n#endif\n"
-        "#define N 8\nint g_arr[8];\nint main(){int i;int s=0;\n");
-    mfs_append_text(o_ino, "for(i=0;i<N;i++){g_arr[i]=(i*4)+(2+3*2);}\n");
-    mfs_append_text(o_ino, "for(i=0;i<N;i++){s+=g_arr[i];}\n");
-    mfs_append_text(o_ino, "putint(s);putc(10);return s;}\n");
-
-    int b_ino = mfs_write_text(0, "/src/bank.c",
-        "#ifdef __MCC__\n#include <mexe_sys.h>\n#endif\n"
-        "int main(){int b=bank_alloc();int p=bank_map(1,b);int i;int s=0;\n");
-    mfs_append_text(b_ino, "for(i=0;i<16;i++){poke(p+i,i*i);}\n");
-    mfs_append_text(b_ino, "for(i=0;i<16;i++){s+=peek(p+i);}\n");
-    mfs_append_text(b_ino, "bank_free(b);putint(s);putc(10);return s;}\n");
-
-    mfs_write_text(0, "/src/add.s", ".const A 19\nmain:\n    A ~> RA\n    ADD #RA, 23, RA\n    RET\n");
-
-    int fc = mfs_write_text(0, "/src/full_c.c",
-        "#ifdef __MCC__\n#include <mexe_sys.h>\n#endif\n"
-        "#include \"/etc/defs.h\"\ntypedef struct{int x;int y;}pt;\nenum{K=5};\nint g[]={1,2,3};\n");
-    mfs_append_text(fc, "int main(){pt p;pt *q=&p;p.x=BASE;q->y=K+sizeof(pt);\n");
-    mfs_append_text(fc, "int r=0;int i=0;do{r+=g[i++];}while(i<3);\n");
-    mfs_append_text(fc, "switch(r){case 6:r+=q->x+q->y;break;default:r=0;}\n");
-    mfs_append_text(fc, "r=(r>20&&1)?r:0;putint(r);putc(10);return r;}\n");
-
-    int bf = mfs_write_text(0, "/src/bigfs.c",
-        "#ifdef __MCC__\n#include <mexe_sys.h>\n#endif\n"
-        "char b[64];int main(){int fd=open(\"/tmp/big.dat\",13);int i,j,n=0,s=0;\n");
-    mfs_append_text(bf, "for(i=0;i<32;i++){for(j=0;j<64;j++){b[j]=65+((i+j)&15);}write(fd,b,64);}\n");
-    mfs_append_text(bf, "close(fd);fd=open(\"/tmp/big.dat\",0);\n");
-    mfs_append_text(bf, "while((j=read(fd,b,64))>0){n+=j;for(i=0;i<j;i++){s+=b[i];}}\n");
-    mfs_append_text(bf, "close(fd);putint(n);putc(32);putint(s);putc(10);return n;}\n");
 }

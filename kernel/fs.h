@@ -53,7 +53,7 @@ typedef struct {
     int direct[MFS_DIRECT_BLKS];
     int indirect;
     int indirect2;
-    int entry_fn; /* non-zero for resident MEXT system binaries */
+    int reserved;
     int name_w[4];
 } mfs_inode_t;
 
@@ -78,7 +78,6 @@ int  mfs_create(int start_dir, const char *path, int ftype);
 int  mfs_write_text(int start_dir, const char *path, const char *text);
 int  mfs_append_text(int ino, const char *text);
 int  mfs_unlink(int start_dir, const char *path);
-int  mfs_install_bin(const char *name, int entry_fn);
 int  mfs_rename(int start_dir, const char *oldp, const char *newp);
 void mfs_pwd_str(int dir_ino, char *out);
 int  mfs_sync(void);
