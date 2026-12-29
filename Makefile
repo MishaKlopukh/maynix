@@ -111,7 +111,7 @@ GAMES32 := $(patsubst %,$(BUILD)/game_%32.mexe,$(GAMES))
 # Standalone MEX2 Userspace Coreutils, System Utilities, Benchmarks, vi & dis
 BINS_TOOLS := ls cat wc grep head tail cp mv rm mkdir touch stat hexdump diff sort uniq echo man lshw
 SYS_TOOLS  := uname dmesg free df lsmem lstiles ps cores preempt hwbench smpbench schedtest
-ALL_USER_BINS := $(BINS_TOOLS) $(SYS_TOOLS) vi dis
+ALL_USER_BINS := $(BINS_TOOLS) $(SYS_TOOLS) vi dis make
 BINS64 := $(patsubst %,$(BUILD)/bin_%64.mexe,$(ALL_USER_BINS))
 BINS32 := $(patsubst %,$(BUILD)/bin_%32.mexe,$(ALL_USER_BINS))
 
@@ -134,6 +134,7 @@ $(foreach t,$(BINS_TOOLS),$(eval $(call BIN_RULE,$(t),user/bins.c,-DCMD_$(shell 
 $(foreach t,$(SYS_TOOLS),$(eval $(call BIN_RULE,$(t),user/sysutils.c,-DCMD_$(shell echo $(t) | tr a-z A-Z)=1)))
 $(eval $(call BIN_RULE,vi,user/vi.c,))
 $(eval $(call BIN_RULE,dis,toolchain/dis.c,))
+$(eval $(call BIN_RULE,make,user/make.c,))
 
 SH_SRCS := sh/main.c sh/lex.c sh/parse.c sh/expand.c sh/eval.c sh/builtins.c sh/lineedit.c
 SH_LIB_SRCS := libc/string.c libc/syscalls.c libc/posix.c
