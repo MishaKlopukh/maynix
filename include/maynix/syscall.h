@@ -66,6 +66,18 @@
 #define SYS_SETENV     42
 #define SYS_UNSETENV   43
 #define SYS_ENV_AT     44
+#define SYS_SPAWN      45
+#define SYS_WAITPID    46
+#define SYS_KILL       47
+#define SYS_PROC_INFO  48
+#define SYS_HALT       49
+#define SYS_MOUNT      50
+#define SYS_ISATTY     51
+#define SYS_TTY_CTL    52
+
+#define SPAWN_FG       0
+#define SPAWN_BG       1
+#define WNOHANG        1
 
 #define SEEK_SET       0
 #define SEEK_CUR       1
@@ -76,5 +88,13 @@ typedef struct {
     int size;
     int ino;
 } mstat_t;
+
+typedef struct {
+    int pid;
+    int core;
+    int state;
+    int rc;
+    char name[16];
+} procinfo_t;
 
 #endif

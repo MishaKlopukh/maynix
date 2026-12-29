@@ -21,7 +21,7 @@ EMU32    := $(MAYN_BUILD)/mayn32_soc_emu
 RTL32    := $(MAYN_BUILD)/mayn32_mp_rtl
 RTL64    := $(MAYN_BUILD)/mayn64_mp_rtl
 
-# All 21 C translation units (+ crt0.masm = 22 .mo objects linked by maynix_ld)
+# All 20 C translation units (+ crt0.masm = 21 .mo objects linked by maynix_ld)
 C_MODS := \
     libc/string.c \
     libc/syscalls.c \
@@ -41,13 +41,12 @@ C_MODS := \
     user/bins.c \
     user/vi.c \
     user/coreutils.c \
-    user/wm.c \
-    user/sh.c
+    user/wm.c
 
 OBJS64 := $(OBJ)/crt0.64.mo $(patsubst %.c,$(OBJ)/%.64.mo,$(C_MODS))
 OBJS32 := $(OBJ)/crt0.32.mo $(patsubst %.c,$(OBJ)/%.32.mo,$(C_MODS))
 
-.PHONY: all clean run run32 run-gui run-wm test test-apps test-emu test-rtl
+.PHONY: all clean run run32 run-gui run-wm test test-apps test-emu test-sh test-rtl
 
 all: $(LD_MAYN) \
      $(BUILD)/cc_native64.bin $(BUILD)/cc_native32.bin \
@@ -150,13 +149,32 @@ $(BUILD)/maynix64.bin: $(OBJS64) $(LD_MAYN)
 $(BUILD)/maynix32.bin: $(OBJS32) $(LD_MAYN)
 	$(LD_MAYN) -32 --org 0x40 --entry _start -s $(BUILD)/maynix32.sym -o $@ $(OBJS32)
 
-# Standalone MEX2 Graphical Apps, Desktop Environment & Games (linked at 0x60000 SHRAM, packed into /bin/*)
-GAMES := flappy snake mines solitaire spider term calc edit files sysmon mde cc as ld
+# Standalone MEX2 Graphical Apps, Desktop Environment, Userspace Shell & Games
+GAMES := flappy snake mines solitaire spider term calc edit files sysmon mde cc as ld sh
 GAMES64 := $(patsubst %,$(BUILD)/game_%64.mexe,$(GAMES))
 GAMES32 := $(patsubst %,$(BUILD)/game_%32.mexe,$(GAMES))
 
+SH_SRCS := sh/main.c sh/lex.c sh/parse.c sh/expand.c sh/eval.c sh/builtins.c sh/lineedit.c
+SH_LIB_SRCS := libc/string.c libc/syscalls.c libc/posix.c
+SH_OBJS64 := $(patsubst %.c,$(OBJ)/%.64.sh.mo,$(SH_SRCS) $(SH_LIB_SRCS))
+SH_OBJS32 := $(patsubst %.c,$(OBJ)/%.32.sh.mo,$(SH_SRCS) $(SH_LIB_SRCS))
+
+$(OBJ)/%.64.sh.mo: %.c $(HDRS) sh/sh.h $(CC_MAYN) | $(OBJ)
+	@mkdir -p $(dir $@)
+	$(CC_MAYN) -m64 -O2 -c --mexe -Iinclude/libc -Iinclude/maynix -o $@ $<
+
+$(OBJ)/%.32.sh.mo: %.c $(HDRS) sh/sh.h $(CC_MAYN) | $(OBJ)
+	@mkdir -p $(dir $@)
+	$(CC_MAYN) -m32 -O2 -c --mexe -Iinclude/libc -Iinclude/maynix -o $@ $<
+
+$(BUILD)/game_sh64.mexe: $(SH_OBJS64) $(LD_MAYN)
+	$(LD_MAYN) -64 -f mexe --org 0x6000000000000 --entry _mexe_entry -o $@ $(SH_OBJS64)
+
+$(BUILD)/game_sh32.mexe: $(SH_OBJS32) $(LD_MAYN)
+	$(LD_MAYN) -32 -f mexe --org 0x600000 --entry _mexe_entry -o $@ $(SH_OBJS32)
+
 # Full MAYNIX source, header & manual tree packed into MFS3 (/src/*, /include/*, /usr/man/*)
-SRC_DIRS := apps boot drivers kernel libc toolchain tools user
+SRC_DIRS := apps boot drivers kernel libc sh toolchain tools user
 SRC_FILES := $(foreach d,$(SRC_DIRS),$(wildcard $(d)/*.c $(d)/*.h $(d)/*.masm))
 INC_FILES := $(wildcard include/libc/*.h include/maynix/*.h include/maynix/*.masm)
 MAN_FILES := $(wildcard man/man1/* man/man2/* man/man3/* man/man4/* man/man5/* man/man6/* man/man8/*)
@@ -220,14 +238,13 @@ run-gui: all
 
 run-wm: run-gui
 
-test-apps: $(CC_MAYN) $(AS_MAYN) $(LD_MAYN) | $(OBJ)
-	@echo "=== Host Cross-Compilation of Userspace MEXE Apps (maynix_cc --mexe -> maynix_as -c -> maynix_ld -f mexe) ==="
+test-apps: $(CC_MAYN) $(LD_MAYN) | $(OBJ)
+	@echo "=== Host Cross-Compilation of Userspace MEXE Apps (mcc --mexe -> maynix_ld -f mexe) ==="
 	@for app in hello fib opt bank; do \
-		$(CC_MAYN) --mexe -O2 --soc $(CURDIR)/include/maynix/soc.masm -o $(OBJ)/apps/$$app.masm apps/$$app.c; \
-		$(AS_MAYN) --wide-relocs -c -O2 -o $(OBJ)/apps/$$app.64.mo $(OBJ)/apps/$$app.masm; \
-		$(LD_MAYN) -64 -f mexe --org 0 --entry _mexe_entry -o $(BUILD)/app_$${app}64.mexe $(OBJ)/apps/$$app.64.mo; \
-		$(AS_MAYN) -32 -c -O2 -o $(OBJ)/apps/$$app.32.mo $(OBJ)/apps/$$app.masm; \
-		$(LD_MAYN) -32 -f mexe --org 0 --entry _mexe_entry -o $(BUILD)/app_$${app}32.mexe $(OBJ)/apps/$$app.32.mo; \
+		$(CC_MAYN) -m64 -O2 -c --mexe -Iinclude/libc -Iinclude/maynix -o $(OBJ)/apps/$$app.64.mo apps/$$app.c; \
+		$(LD_MAYN) -64 -f mexe --org 0x6000000000000 --entry _mexe_entry -o $(BUILD)/app_$${app}64.mexe $(OBJ)/apps/$$app.64.mo; \
+		$(CC_MAYN) -m32 -O2 -c --mexe -Iinclude/libc -Iinclude/maynix -o $(OBJ)/apps/$$app.32.mo apps/$$app.c; \
+		$(LD_MAYN) -32 -f mexe --org 0x600000 --entry _mexe_entry -o $(BUILD)/app_$${app}32.mexe $(OBJ)/apps/$$app.32.mo; \
 	done
 
 test-emu: all
@@ -247,21 +264,107 @@ test-emu: all
 	@grep -q 'MAYNIX halted' $(BUILD)/emu32-test.log
 	@! grep -E 'exec:|command not found|\[fault\]|FAIL' $(BUILD)/emu32-test.log
 
+test-sh: all
+	@cp $(BUILD)/maynix64.img $(BUILD)/test_sh64.img
+	@cp $(BUILD)/maynix32.img $(BUILD)/test_sh32.img
+	@echo "=== MAYNIX /bin/sh POSIX Shell Suite (64b) ==="
+	@printf '%s\n' \
+		'echo "q1:'\''hi'\'' $$(( (3 + 4) * 6 - 10 / 2 ))"' \
+		'x=10' \
+		'echo "arith:$$((x += 5)):$$x"' \
+		'echo "param:$${UNSET:-def}:$${SETME:=ok}:$${SETME:+yes}:$${#SETME}"' \
+		'trim=foo/bar/baz.c' \
+		'echo "trim:$${trim#*/}:$${trim##*/}:$${trim%/*}:$${trim%%/*}"' \
+		'if [ -f /etc/hostname ] && [ 5 -gt 2 ]; then echo "if:ok"; else echo "if:bad"; fi' \
+		'for i in a b c; do echo -n "$$i,"; done; echo ""' \
+		'n=0; sum=0; while [ $$n -lt 4 ]; do n=$$((n+1)); sum=$$((sum+n)); done; echo "while:$$sum"' \
+		'add() { local s=$$(( $$1 + $$2 )); echo $$s; return 7; }; r=$$(add 19 23); rc=$$?; echo "func:$$r:$$rc"' \
+		'( x=99; exit 3 ); echo "sub:$$?:$$x"' \
+		'case /src/hello.c in *.h) echo "case:h";; *.c) echo "case:c";; esac' \
+		'echo "herestr:" $$(cat <<< "hello-herestr")' \
+		'cat <<HDEND > /tmp/hd.txt' \
+		'line1' \
+		'line2' \
+		'HDEND' \
+		'wc /tmp/hd.txt' \
+		'printf "%s\n" "#!/bin/sh" '\''echo script:$$#:$$1:$$2'\'' > /tmp/t.sh' \
+		'sh /tmp/t.sh alpha beta' \
+		'/tmp/t.sh gamma delta' \
+		'alias greet="echo aliased"' \
+		'greet world' \
+		'unalias greet' \
+		'for f in /etc/*.conf; do echo "glob:$$f"; done' \
+		'echo "cmdsub:$$(echo hi | wc)"' \
+		'ls /no_such_dir 2> /tmp/err.txt || true; echo "e2:" $$(cat /tmp/err.txt | wc)' \
+		'echo "inc_ok=77" > /tmp/inc.sh; source /tmp/inc.sh; echo "src:$$inc_ok"' \
+		'u=0; until [ $$u -ge 5 ]; do u=$$((u+1)); if [ $$u -eq 2 ]; then continue; fi; if [ $$u -eq 4 ]; then break; fi; echo "u:$$u"; done' \
+		'set -- one two three; shift; echo "shf:$$#:$$1:$$2"' \
+		'sh -c '\''echo shc:$$((8*9)):$$1'\'' _ argx' \
+		'false || echo "or:ok"' \
+		'true && echo "and:ok"' \
+		'! false && echo "not:ok"' \
+		'halt' \
+		| $(EMU64) -n 4 --max-cycles 500000000 -s 16777216 -B $(BUILD)/test_sh64.img -c 0:$(BUILD)/stage1_64.bin | tee $(BUILD)/sh64-test.log
+	@grep -q "q1:'hi' 37" $(BUILD)/sh64-test.log
+	@grep -q "arith:15:15" $(BUILD)/sh64-test.log
+	@grep -q "param:def:ok:yes:2" $(BUILD)/sh64-test.log
+	@grep -q "trim:bar/baz.c:baz.c:foo/bar:foo" $(BUILD)/sh64-test.log
+	@grep -q "if:ok" $(BUILD)/sh64-test.log
+	@grep -q "a,b,c," $(BUILD)/sh64-test.log
+	@grep -q "while:10" $(BUILD)/sh64-test.log
+	@grep -q "func:42:7" $(BUILD)/sh64-test.log
+	@grep -q "sub:3:15" $(BUILD)/sh64-test.log
+	@grep -q "case:c" $(BUILD)/sh64-test.log
+	@grep -q "herestr: hello-herestr" $(BUILD)/sh64-test.log
+	@grep -q "2 2 12" $(BUILD)/sh64-test.log
+	@grep -q "script:2:alpha:beta" $(BUILD)/sh64-test.log
+	@grep -q "script:2:gamma:delta" $(BUILD)/sh64-test.log
+	@grep -q "aliased world" $(BUILD)/sh64-test.log
+	@grep -q "glob:/etc/mde.conf" $(BUILD)/sh64-test.log
+	@grep -q "src:77" $(BUILD)/sh64-test.log
+	@grep -q "u:1" $(BUILD)/sh64-test.log
+	@grep -q "u:3" $(BUILD)/sh64-test.log
+	@! grep -q "u:2" $(BUILD)/sh64-test.log
+	@! grep -q "u:4" $(BUILD)/sh64-test.log
+	@grep -q "shf:2:two:three" $(BUILD)/sh64-test.log
+	@grep -q "shc:72:argx" $(BUILD)/sh64-test.log
+	@grep -q "or:ok" $(BUILD)/sh64-test.log
+	@grep -q "and:ok" $(BUILD)/sh64-test.log
+	@grep -q "not:ok" $(BUILD)/sh64-test.log
+	@grep -q "MAYNIX halted" $(BUILD)/sh64-test.log
+	@echo "=== MAYNIX /bin/sh POSIX Shell Suite (32b) ==="
+	@printf '%s\n' \
+		'echo "arith32:$$(( (3 + 4) * 6 - 10 / 2 ))"' \
+		'for i in x y; do echo "for32:$$i"; done' \
+		'add() { local s=$$(( $$1 + $$2 )); echo $$s; return 5; }; r=$$(add 20 22); echo "func32:$$r:$$?"' \
+		'( z=9; exit 4 ); echo "sub32:$$?"' \
+		'halt' \
+		| $(EMU32) -n 4 --max-cycles 500000000 -s 2097152 -B $(BUILD)/test_sh32.img -c 0:$(BUILD)/stage1_32.bin | tee $(BUILD)/sh32-test.log
+	@grep -q "arith32:37" $(BUILD)/sh32-test.log
+	@grep -q "for32:x" $(BUILD)/sh32-test.log
+	@grep -q "func32:42:5" $(BUILD)/sh32-test.log
+	@grep -q "sub32:4" $(BUILD)/sh32-test.log
+	@grep -q "MAYNIX halted" $(BUILD)/sh32-test.log
+
 test-rtl: all
-	@echo "=== MAYNIX 1.0 (32b, True Single-Image SMP + Self-Hosted CC/AS) on 4-Core Verilator RTL ==="
-	@cd $(MAYN_ROOT) && printf 'uname\nsmpbench\ncores\nhwbench\nhalt\n' | build/mayn32_mp_rtl -v -c 0:maynix/build/maynix32.bin -c 1:maynix/build/maynix32.bin -c 2:maynix/build/maynix32.bin -c 3:maynix/build/maynix32.bin | tee maynix/build/rtl32-test.log
+	@cp $(BUILD)/maynix32.img $(BUILD)/test_rtl32.img
+	@cp $(BUILD)/maynix64.img $(BUILD)/test_rtl64.img
+	@echo "=== MAYNIX 1.0 (32b, 2-Stage Disk Boot + /bin/sh + SMP) on 4-Core Verilator RTL ==="
+	@cd $(MAYN_ROOT) && printf 'uname\necho "rtl32:$$((6*7))"\nsmpbench\ncores\nhwbench\nhalt\n' | build/mayn32_mp_rtl -v -B maynix/build/test_rtl32.img -c 0:maynix/build/stage1_32.bin | tee maynix/build/rtl32-test.log
+	@grep -q 'rtl32:42' $(BUILD)/rtl32-test.log
 	@grep -q 'SMP parallel tasks (6 C jobs): sum=91 core_mask=14' $(BUILD)/rtl32-test.log
 	@grep -q 'DMA bank-copy (64w): OK' $(BUILD)/rtl32-test.log
 	@grep -q 'MAYNIX halted' $(BUILD)/rtl32-test.log
 	@! grep -E 'OFFLINE|FAIL|command not found' $(BUILD)/rtl32-test.log
-	@echo "=== MAYNIX 1.0 (64b, True Single-Image SMP + Self-Hosted CC/AS) on 4-Core Verilator RTL ==="
-	@cd $(MAYN_ROOT) && printf 'uname\nsmpbench\ncores\nhwbench\nhalt\n' | build/mayn64_mp_rtl -v -c 0:maynix/build/maynix64.bin -c 1:maynix/build/maynix64.bin -c 2:maynix/build/maynix64.bin -c 3:maynix/build/maynix64.bin | tee maynix/build/rtl64-test.log
+	@echo "=== MAYNIX 1.0 (64b, 2-Stage Disk Boot + /bin/sh + SMP) on 4-Core Verilator RTL ==="
+	@cd $(MAYN_ROOT) && printf 'uname\necho "rtl64:$$((6*7))"\nsmpbench\ncores\nhwbench\nhalt\n' | build/mayn64_mp_rtl -v -B maynix/build/test_rtl64.img -c 0:maynix/build/stage1_64.bin | tee maynix/build/rtl64-test.log
+	@grep -q 'rtl64:42' $(BUILD)/rtl64-test.log
 	@grep -q 'SMP parallel tasks (6 C jobs): sum=91 core_mask=14' $(BUILD)/rtl64-test.log
 	@grep -q 'DMA bank-copy (64w): OK' $(BUILD)/rtl64-test.log
 	@grep -q 'MAYNIX halted' $(BUILD)/rtl64-test.log
 	@! grep -E 'OFFLINE|FAIL|command not found' $(BUILD)/rtl64-test.log
 
-test: test-apps test-emu test-rtl
+test: test-apps test-emu test-sh test-rtl
 
 clean:
 	rm -rf $(BUILD)

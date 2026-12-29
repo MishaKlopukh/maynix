@@ -26,3 +26,16 @@
 | `18` | `SYS_BANK_MAP` | `(slot, bank_id)` | Map `bank_id` into User Window A (`0x6000000000000`/`0x600000`) or B (`0x7000000000000`/`0x700000`) |
 | `19` | `SYS_SDIV` | `(a, b)` | Hardware signed division (`Tile 0x600`) |
 | `20` | `SYS_SMOD` | `(a, b)` | Hardware signed modulo (`Tile 0x600`) |
+| `36` | `SYS_DUP` | `(oldfd)` | Duplicate file descriptor (with pipe refcounting) |
+| `37` | `SYS_DUP2` | `(oldfd, newfd)` | Redirect `newfd` to `oldfd` (closes existing `newfd` first) |
+| `38` | `SYS_PIPE` | `(fds[2])` | Create refcounted SHRAM pipe (`0x18000..0x1BFFF`, 8×2048w) |
+| `40` | `SYS_SH_EXEC` | `(cmd)` | Stage `cmd` and invoke `/bin/sh -c <cmd>` |
+| `41..44` | `SYS_*ENV` | `getenv`/`setenv`/`unsetenv`/`env_at` | Kernel environment variable store |
+| `45` | `SYS_SPAWN` | `(path, argv, flags)` | Spawn `FT_BIN` (`SPAWN_FG=0` or `SPAWN_BG=1`) using SHRAM argv staging (`0x1C000..0x1FFFF`) |
+| `46` | `SYS_WAITPID` | `(pid, status*, opts)` | Reap finished child or SMP task (`WNOHANG=1`) |
+| `47` | `SYS_KILL` | `(pid, sig)` | Signal/probe PCB or queued SMP task (`sig=0` probes existence) |
+| `48` | `SYS_PROC_INFO` | `(idx, procinfo_t*)` | Enumerate active/done SMP and background WM jobs |
+| `49` | `SYS_HALT` | `()` | Shutdown SMP AP cores and halt the machine |
+| `50` | `SYS_MOUNT` | `()` | Mount MFS3 filesystem from block disk |
+| `51` | `SYS_ISATTY` | `(fd)` | Return 1 if `fd` refers to console/TTY |
+| `52` | `SYS_TTY_CTL` | `(op, arg)` | `op=0`: read UART status (bit0=rx, bit1=host TTY); `op=1`: toggle raw mode |

@@ -1,15 +1,23 @@
-# MAYNIX 1.0 Userland (`sh`, Coreutils & System Tools)
+# MAYNIX 1.0 Userland (`/bin/sh`, Coreutils & System Tools)
 
-## Shell (`sh`)
-- Multi-stage pipelines (`hello | wc`, `ls /bin | grep h`)
-- Redirection (`>`, `>>`, `<`, `/dev/null`), quoted args, `$?` exit status, `/bin` PATH resolution
+## Standalone Userspace Shell (`/bin/sh`, `sh/*.c`)
+`/bin/sh` is a standalone `MEX2` executable compiled with `mcc` (zero shell code in the kernel; `kernel/main.c` boots `/bin/sh` directly as `init`).
+
+- **Scripting:** `if`/`elif`/`else`/`fi`, `for`, `while`, `until`, `case`/`esac`, `break`/`continue`, functions with `local`/`return`, positional params (`$0..$9`, `$#`, `$@`, `$*`, `shift`), `test`/`[`, `eval`, `source`/`.`, `#!/bin/sh` scripts, `sh -c`, subshells `( ... )`, brace groups `{ ...; }`, `set -e/-x/--`
+- **Expansions & Redirection:** `;`, `&&`, `||`, `!`, multi-stage pipelines (`|`), `<`, `>`, `>>`, `2>`, `2>>`, `2>&1`, `>&2`, `&>`, `<<<`, `<<EOF`/`<<-EOF`, single/double quotes & escapes, `$((...))` arithmetic, `$(...)`/`` `...` `` command substitution, `${VAR:-/:=/:+/#/%}` parameter expansion, tilde `~`, globbing (`*`, `?`, `[...]`) via `opendir`/`readdir` + `fnmatch`
+- **Interactive Ergonomics:** raw TTY line editing (arrow keys, Home/End, Ctrl-A/E/K/U/W/L/C/D, Backspace/Delete), 64-entry history (`history`, `!!`, `!n`), Tab completion for commands and paths, `alias`/`unalias`, `/etc/profile`
+- **Jobs & SMP Backgrounding:** `&`, `jobs`, `wait [pid|%job]`, `kill`, `$!`
+
+## POSIX `libc` Headers (`include/libc/`, `libc/posix.c`)
+`stdio.h` (`dprintf`), `stdlib.h` (`realloc`, `strdup`, `strndup`), `unistd.h` (`spawn`, `waitpid`, `kill`, `proc_info`, `isatty`, `tty_ctl`, `mount_fs`, `sys_halt`, `exit`), `errno.h`, `wait.h`, `signal.h`, `fcntl.h`, `dirent.h`, `fnmatch.h`
 
 ## Command Reference
 | Category | Commands |
 |---|---|
-| **Files & Directories** | `ls`, `cat`, `head`, `cp`, `mv`, `rm`, `mkdir`, `touch`, `stat`, `pwd`, `cd` |
-| **Text & Filters** | `echo`, `wc`, `grep` |
-| **Self-Hosting Toolchain** | `cc [-O0\|-O2] <src.c> [-o <out>]`, `as <src.s> [-o <out>]`, `dis <bin>` |
-| **Memory & Resource Provisioning** | `lsmem` (windows & arch-scaled user banks: 64×64Kw on MAYN64, 32×16Kw on MAYN32), `lstiles` (hardware tiles), `free`, `df` |
-| **Multiprocessor & Kernel** | `uname`, `dmesg`, `uptime`, `ps`, `preempt`, `cores`, `smpbench` |
-| **Hardware Drivers & GUI** | `hwbench` (DMA bank-copy + DIV + FPU), `gui` (2D Blitter dashboard), `sync`, `mount`, `halt` |
+| **Shell Builtins** | `cd`, `pwd`, `echo`, `printf`, `export`, `unset`, `env`, `set`, `local`, `shift`, `return`, `break`, `continue`, `exit`, `true`, `false`, `:`, `test`/`[`, `eval`, `source`/`.`, `alias`, `unalias`, `type`, `which`, `read`, `jobs`, `wait`, `kill`, `history`, `sync`, `mount`, `uptime`, `help`, `halt`/`poweroff` |
+| **Files & Directories** | `ls`, `cat`, `head`, `tail`, `cp`, `mv`, `rm`, `mkdir`, `touch`, `stat`, `hexdump`, `diff`, `sort`, `uniq`, `vi` |
+| **Text & Filters** | `wc`, `grep` |
+| **Self-Hosting Toolchain** | `cc`, `as`, `ld`, `dis` |
+| **Memory & Resource Provisioning** | `lsmem` (windows & arch-scaled user banks: 64×64Kw on MAYN64, 32×16Kw on MAYN32), `lstiles`, `lshw`, `free`, `df` |
+| **Multiprocessor & Kernel** | `uname`, `dmesg`, `ps`, `preempt`, `cores`, `smpbench`, `schedtest` |
+| **Hardware Drivers & GUI** | `hwbench` (DMA bank-copy + DIV + FPU), `wm`, `mde`, `term`, `calc`, `edit`, `files`, `sysmon` |

@@ -37,7 +37,7 @@
 #define FT_BIN  4
 
 #define MAX_PACK_BINS  24
-#define MAX_PACK_FILES 160
+#define MAX_PACK_FILES 256
 
 typedef struct {
     int used;
@@ -426,28 +426,35 @@ int main(int argc, char **argv) {
         "menu=Spider 4-S:/bin/spider\n");
 
     /* Quick-compile on-chip sample programs in /src/ */
-    h_write_text("/src/hello.c", "int main(){puts(\"Hello from MAYNIX!\\n\");return 0;}\n");
+    h_write_text("/src/hello.c",
+        "#ifdef __MCC__\n#include <mexe_sys.h>\n#endif\n"
+        "int main(){puts(\"Hello from MAYNIX!\\n\");return 0;}\n");
     h_write_text("/src/fib.c",
+        "#ifdef __MCC__\n#include <mexe_sys.h>\n#endif\n"
         "int fib(int n){if(n<2)return n;return fib(n-1)+fib(n-2);}\n"
         "int main(){int r=fib(10);putint(r);putc(10);return r;}\n");
     h_write_text("/src/opt.c",
+        "#ifdef __MCC__\n#include <mexe_sys.h>\n#endif\n"
         "#define N 8\nint g_arr[8];\nint main(){int i;int s=0;\n"
         "for(i=0;i<N;i++){g_arr[i]=(i*4)+(2+3*2);}\n"
         "for(i=0;i<N;i++){s+=g_arr[i];}\n"
         "putint(s);putc(10);return s;}\n");
     h_write_text("/src/bank.c",
+        "#ifdef __MCC__\n#include <mexe_sys.h>\n#endif\n"
         "int main(){int b=bank_alloc();int p=bank_map(1,b);int i;int s=0;\n"
         "for(i=0;i<16;i++){poke(p+i,i*i);}\n"
         "for(i=0;i<16;i++){s+=peek(p+i);}\n"
         "bank_free(b);putint(s);putc(10);return s;}\n");
     h_write_text("/src/add.s", ".const A 19\nmain:\n    A ~> RA\n    ADD #RA, 23, RA\n    RET\n");
     h_write_text("/src/full_c.c",
+        "#ifdef __MCC__\n#include <mexe_sys.h>\n#endif\n"
         "#include \"defs.h\"\ntypedef struct{int x;int y;}pt;\nenum{K=5};\nint g[]={1,2,3};\n"
         "int main(){pt p;pt *q=&p;p.x=BASE;q->y=K+sizeof(pt);\n"
         "int r=0;int i=0;do{r+=g[i++];}while(i<3);\n"
         "switch(r){case 6:r+=q->x+q->y;break;default:r=0;}\n"
         "r=(r>20&&1)?r:0;putint(r);putc(10);return r;}\n");
     h_write_text("/src/bigfs.c",
+        "#ifdef __MCC__\n#include <mexe_sys.h>\n#endif\n"
         "char b[64];int main(){int fd=open(\"/tmp/big.dat\",13);int i,j,n=0,s=0;\n"
         "for(i=0;i<32;i++){for(j=0;j<64;j++){b[j]=65+((i+j)&15);}write(fd,b,64);}\n"
         "close(fd);fd=open(\"/tmp/big.dat\",0);\n"

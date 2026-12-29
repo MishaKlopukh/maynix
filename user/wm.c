@@ -25,7 +25,6 @@ void wm_term_putc(int ch)               { (void)ch; }
 #else
 #include "wm.h"
 #include "coreutils.h"
-#include "sh.h"
 #include "../include/maynix/hw.h"
 #include "../include/libc/stdio.h"
 #include "../include/libc/unistd.h"
@@ -86,6 +85,7 @@ static int  g_resize_oh;
 
 /* Per-slot launch metadata for preemptive MEX2 GUI processes (up to WM_MAX_WINS) */
 static int   g_task_pid[WM_MAX_WINS];
+static int   g_task_slot[WM_MAX_WINS];
 static int   g_task_entry[WM_MAX_WINS];
 static int   g_task_argc[WM_MAX_WINS];
 static char *g_task_argv[WM_MAX_WINS * 4];
@@ -255,16 +255,21 @@ static void wm_trigger_full_repaint(void) {
 
 void wm_on_pid_exit(int pid) {
     int i;
+    int slot = pid;
     for (i = 0; i < WM_MAX_WINS; i++) {
         if (g_win_used[i] && g_win_pid[i] == pid) {
             g_win_used[i] = 0;
             g_win_pending_ev[i] = 0;
             wm_z_remove(i);
         }
-        if (g_task_pid[i] == pid) g_task_pid[i] = 0;
+        if (g_task_pid[i] == pid) {
+            slot = g_task_slot[i];
+            g_task_pid[i] = 0;
+            g_task_slot[i] = 0;
+        }
     }
     proc_set_sh_off(pid, 0);
-    mexe_free_slot(pid);
+    mexe_free_slot(slot);
     if (g_zcount > 0) {
         g_wm_focus_wid = g_zorder[g_zcount - 1];
     } else {
@@ -324,23 +329,26 @@ static int wm_spawn_cmd(const char *cmd) {
         ino = mfs_resolve(0, g_wm_binp);
     }
 
-    /* Spawn preemptive PID first so slot = pid matches the PCB */
+    /* Spawn preemptive PID; pick a MEX2 slot clear of /bin/sh & /bin/mde */
     mfs_ino_get_name(ino, g_wm_pname);
     int pid = proc_spawn_ex(g_wm_pname, fn_addr(wm_proc_trampoline), PRIO_NORMAL, 0);
     if (pid <= 0) { proc_irq_unmask(); return -1; }
 
+    int slot = (g_hw.shram_words >= 0x1000000) ? (4 + pid) : (g_mex2_depth + pid);
     int entry = 0;
-    if (ino <= 0 || mexe_load_slot(ino, pid, &entry) < 0) {
+    if (ino <= 0 || mexe_load_slot(ino, slot, &entry) < 0) {
         proc_set_state(pid, 0);
         proc_irq_unmask();
-        sh_exec_line(cmd);
+        ksys_sh_exec(cmd);
         return 0;
     }
 
-    int sh_off = mexe_slot_sh_off(pid);
-    proc_set_sh_off(0, mexe_slot_sh_off(0));
+    int caller_sh_off = g_win_off[USER_WIN_A];
+    int sh_off = mexe_slot_sh_off(slot);
+    proc_set_sh_off(0, caller_sh_off);
     proc_set_sh_off(pid, sh_off);
     g_task_pid[ts] = pid;
+    g_task_slot[ts] = slot;
     g_task_entry[ts] = entry;
     g_task_argc[ts] = argc;
 
@@ -356,7 +364,7 @@ static int wm_spawn_cmd(const char *cmd) {
         while (wm_any_gui_proc()) {}
         proc_preempt_stop();
         proc_set_sh_off(0, 0);
-        vmm_map_win(USER_WIN_A, TILE_SHRAM, mexe_slot_sh_off(0));
+        vmm_map_win(USER_WIN_A, TILE_SHRAM, caller_sh_off);
     }
     return 0;
 }
@@ -686,7 +694,15 @@ int cmd_wm(int interactive) {
         printf("wm: %dx%d pure WM server (run 'mde' for desktop environment)\n", g_wm_w, g_wm_h);
         return 0;
     }
-    sh_exec_line("/bin/mde");
-    return 0;
+    int mde_ino = mfs_resolve(0, "/bin/mde");
+    if (mde_ino > 0 && g_inodes[mde_ino].type == FT_BIN) {
+        char *av[2];
+        av[0] = "/bin/mde";
+        av[1] = (char *)0;
+        int rc = 0;
+        mexe_exec_argv(mde_ino, 1, av, &rc);
+        return rc;
+    }
+    return 1;
 }
 #endif

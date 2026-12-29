@@ -24,6 +24,15 @@ int   getcwd(char *buf, int cap);
 int   getpid(void);
 int   usleep(int cycles);
 int   sync(void);
+int   spawn(const char *path, char **argv, int flags);
+int   waitpid(int pid, int *status, int options);
+int   kill(int pid, int sig);
+int   proc_info(int idx, procinfo_t *out);
+int   sys_halt(void);
+int   mount_fs(void);
+int   isatty(int fd);
+int   tty_ctl(int op, int arg);
+void  exit(int code);
 
 /* MAYN hardware provisioning & query extensions */
 int   hwinfo(hwinfo_t *info);

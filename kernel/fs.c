@@ -741,16 +741,24 @@ void mfs_init_root(void) {
     mfs_append_text(mdec, "panel=TERM:/bin/term\npanel=EDIT:/bin/edit /etc/mde.conf\n");
     mfs_append_text(mdec, "panel=FILE:/bin/files /\npanel=CALC:/bin/calc\npanel=SYS:/bin/sysmon\n");
 
-    mfs_write_text(0, "/src/hello.c", "int main(){puts(\"Hello from MAYNIX!\\n\");return 0;}\n");
-    int f_ino = mfs_write_text(0, "/src/fib.c", "int fib(int n){if(n<2)return n;return fib(n-1)+fib(n-2);}\n");
+    mfs_write_text(0, "/src/hello.c",
+        "#ifdef __MCC__\n#include <mexe_sys.h>\n#endif\n"
+        "int main(){puts(\"Hello from MAYNIX!\\n\");return 0;}\n");
+    int f_ino = mfs_write_text(0, "/src/fib.c",
+        "#ifdef __MCC__\n#include <mexe_sys.h>\n#endif\n"
+        "int fib(int n){if(n<2)return n;return fib(n-1)+fib(n-2);}\n");
     mfs_append_text(f_ino, "int main(){int r=fib(10);putint(r);putc(10);return r;}\n");
 
-    int o_ino = mfs_write_text(0, "/src/opt.c", "#define N 8\nint g_arr[8];\nint main(){int i;int s=0;\n");
+    int o_ino = mfs_write_text(0, "/src/opt.c",
+        "#ifdef __MCC__\n#include <mexe_sys.h>\n#endif\n"
+        "#define N 8\nint g_arr[8];\nint main(){int i;int s=0;\n");
     mfs_append_text(o_ino, "for(i=0;i<N;i++){g_arr[i]=(i*4)+(2+3*2);}\n");
     mfs_append_text(o_ino, "for(i=0;i<N;i++){s+=g_arr[i];}\n");
     mfs_append_text(o_ino, "putint(s);putc(10);return s;}\n");
 
-    int b_ino = mfs_write_text(0, "/src/bank.c", "int main(){int b=bank_alloc();int p=bank_map(0,b);int i;int s=0;\n");
+    int b_ino = mfs_write_text(0, "/src/bank.c",
+        "#ifdef __MCC__\n#include <mexe_sys.h>\n#endif\n"
+        "int main(){int b=bank_alloc();int p=bank_map(1,b);int i;int s=0;\n");
     mfs_append_text(b_ino, "for(i=0;i<16;i++){poke(p+i,i*i);}\n");
     mfs_append_text(b_ino, "for(i=0;i<16;i++){s+=peek(p+i);}\n");
     mfs_append_text(b_ino, "bank_free(b);putint(s);putc(10);return s;}\n");
@@ -758,6 +766,7 @@ void mfs_init_root(void) {
     mfs_write_text(0, "/src/add.s", ".const A 19\nmain:\n    A ~> RA\n    ADD #RA, 23, RA\n    RET\n");
 
     int fc = mfs_write_text(0, "/src/full_c.c",
+        "#ifdef __MCC__\n#include <mexe_sys.h>\n#endif\n"
         "#include \"/etc/defs.h\"\ntypedef struct{int x;int y;}pt;\nenum{K=5};\nint g[]={1,2,3};\n");
     mfs_append_text(fc, "int main(){pt p;pt *q=&p;p.x=BASE;q->y=K+sizeof(pt);\n");
     mfs_append_text(fc, "int r=0;int i=0;do{r+=g[i++];}while(i<3);\n");
@@ -765,6 +774,7 @@ void mfs_init_root(void) {
     mfs_append_text(fc, "r=(r>20&&1)?r:0;putint(r);putc(10);return r;}\n");
 
     int bf = mfs_write_text(0, "/src/bigfs.c",
+        "#ifdef __MCC__\n#include <mexe_sys.h>\n#endif\n"
         "char b[64];int main(){int fd=open(\"/tmp/big.dat\",13);int i,j,n=0,s=0;\n");
     mfs_append_text(bf, "for(i=0;i<32;i++){for(j=0;j<64;j++){b[j]=65+((i+j)&15);}write(fd,b,64);}\n");
     mfs_append_text(bf, "close(fd);fd=open(\"/tmp/big.dat\",0);\n");

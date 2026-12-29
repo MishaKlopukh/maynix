@@ -273,7 +273,7 @@ void proc_init(void) {
     asm("    0xFE00 ~> SP");
     asm("    0xFE00 ~> FP");
     asm("    0 ~> 0x3E");
-    asm("    JMP fn_sh_main");
+    asm("    JMP fn_kernel_init_shell");
     asm("_mx_fault_reti:");
     asm("    #_g_g_isr_alua ~> ALU_A");
     asm("    #_g_g_isr_alub ~> ALU_B");

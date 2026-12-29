@@ -8,6 +8,7 @@ void putchar(int c);
 void puts(const char *s);
 int  getchar(void);
 int  printf(const char *fmt, ...);
+int  dprintf(int fd, const char *fmt, ...);
 int  snprintf(char *buf, int cap, const char *fmt, ...);
 
 /* Convenience helpers */

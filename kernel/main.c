@@ -18,7 +18,26 @@
 #include "syscall.h"
 #include "../drivers/smp.h"
 #include "../user/coreutils.h"
-#include "../user/sh.h"
+
+void kernel_init_shell(void) {
+    g_mex2_depth = 0;
+    ksys_reset_stdio();
+    int sh_ino = mfs_resolve(0, "/bin/sh");
+    if (sh_ino <= 0 || g_inodes[sh_ino].type != FT_BIN) {
+        k_puts("init: /bin/sh not found\n");
+        smp_shutdown_all();
+        halt();
+        return;
+    }
+    char *av[2];
+    av[0] = "/bin/sh";
+    av[1] = (char *)0;
+    int rc = 0;
+    mexe_exec_argv(sh_ino, 1, av, &rc);
+    smp_shutdown_all();
+    k_puts("MAYNIX halted.\n");
+    halt();
+}
 
 int main(void) {
     if (hw_core_id() != 0) {
@@ -38,8 +57,6 @@ int main(void) {
     proc_init();
 
     cmd_cat("/etc/motd");
-    sh_main();
-    smp_shutdown_all();
-    halt();
+    kernel_init_shell();
     return 0;
 }

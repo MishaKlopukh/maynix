@@ -57,6 +57,15 @@ int readdir_at(const char *dir, int idx, char *name_out, mstat_t *st_out) {
 int getcwd(char *buf, int cap)                  { return syscall(SYS_GETCWD, (int)buf, cap, 0); }
 int getpid(void)                                { return syscall(SYS_GETPID, 0, 0, 0); }
 int sync(void)                                  { return syscall(SYS_SYNC, 0, 0, 0); }
+int spawn(const char *p, char **av, int fl)     { return syscall(SYS_SPAWN, (int)p, (int)av, fl); }
+int waitpid(int pid, int *st, int opt)          { return syscall(SYS_WAITPID, pid, (int)st, opt); }
+int kill(int pid, int sig)                      { return syscall(SYS_KILL, pid, sig, 0); }
+int proc_info(int idx, procinfo_t *out)         { return syscall(SYS_PROC_INFO, idx, (int)out, 0); }
+int sys_halt(void)                              { return syscall(SYS_HALT, 0, 0, 0); }
+int mount_fs(void)                              { return syscall(SYS_MOUNT, 0, 0, 0); }
+int isatty(int fd)                              { return syscall(SYS_ISATTY, fd, 0, 0); }
+int tty_ctl(int op, int arg)                    { return syscall(SYS_TTY_CTL, op, arg, 0); }
+void exit(int code)                             { syscall(SYS_EXIT, code, 0, 0); }
 int hwinfo(hwinfo_t *info)                      { return syscall(SYS_SYSINFO, (int)info, 0, 0); }
 int bank_alloc(void)                            { return syscall(SYS_BANK_ALLOC, 0, 0, 0); }
 int bank_free(int b)                            { return syscall(SYS_BANK_FREE, b, 0, 0); }
@@ -389,6 +398,39 @@ void *calloc(int count, int words) {
     return ptr;
 }
 
+void *realloc(void *ptr, int new_words) {
+    if (!ptr) return malloc(new_words);
+    if (new_words <= 0) { free(ptr); return (void *)0; }
+    int *h = (int *)ptr - 2;
+    int old_words = h[0] - 2;
+    if (old_words >= new_words) return ptr;
+    void *np = malloc(new_words);
+    if (!np) return (void *)0;
+    memcpy(np, ptr, old_words);
+    free(ptr);
+    return np;
+}
+
+char *strdup(const char *s) {
+    if (!s) return (char *)0;
+    int n = strlen(s);
+    char *p = (char *)malloc(n + 1);
+    if (!p) return (char *)0;
+    memcpy(p, s, n + 1);
+    return p;
+}
+
+char *strndup(const char *s, int n) {
+    if (!s) return (char *)0;
+    int len = 0;
+    while (len < n && s[len]) len++;
+    char *p = (char *)malloc(len + 1);
+    if (!p) return (char *)0;
+    if (len > 0) memcpy(p, s, len);
+    p[len] = 0;
+    return p;
+}
+
 void free(void *ptr) {
     if (!ptr || g_uheap_mode == 0) return;
     int p = (int)ptr - 2;
@@ -428,6 +470,44 @@ void free(void *ptr) {
     nh = (int *)(p + bsz);
     nh[1] = nh[1] | 2;
     uheap_fl_insert(p);
+}
+
+int dprintf(int fd, const char *fmt, ...) {
+    if (fd < 0 || !fmt) return -1;
+    char buf[256];
+    int *ap = (int *)&fmt;
+    int ai = 1, i = 0, pos = 0;
+    while (fmt[i] && pos < 255) {
+        if (fmt[i] == '%' && fmt[i + 1]) {
+            i++;
+            if (fmt[i] == 'd') {
+                char num[20];
+                itoa(ap[ai++], num, 10);
+                int k = 0;
+                while (num[k] && pos < 255) buf[pos++] = num[k++];
+            } else if (fmt[i] == 'x') {
+                char num[20];
+                itoa(ap[ai++], num, 16);
+                int k = 0;
+                while (num[k] && pos < 255) buf[pos++] = num[k++];
+            } else if (fmt[i] == 's') {
+                const char *s = (const char *)ap[ai++];
+                if (!s) s = "(null)";
+                int k = 0;
+                while (s[k] && pos < 255) buf[pos++] = s[k++];
+            } else if (fmt[i] == 'c') {
+                buf[pos++] = ap[ai++];
+            } else {
+                buf[pos++] = fmt[i];
+            }
+            i++;
+        } else {
+            buf[pos++] = fmt[i++];
+        }
+    }
+    buf[pos] = 0;
+    if (pos > 0) write(fd, buf, pos);
+    return pos;
 }
 
 int snprintf(char *buf, int cap, const char *fmt, ...) {
