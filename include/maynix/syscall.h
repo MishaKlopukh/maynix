@@ -208,6 +208,7 @@ typedef struct {
 #define SPAWN_BG       1
 #define SPAWN_PREEMPT  2
 #define SPAWN_NOWAIT   4
+#define SPAWN_CORE0    8 /* keep a preemptive process on Core 0 */
 #define WNOHANG        1
 #define WUNTRACED      2
 

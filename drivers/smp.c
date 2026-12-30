@@ -79,6 +79,7 @@ void drv_smp_boot_all(void) {
     poke(SMP_CORE_TABLE + 0, SMP_CORE_BSP);
     for (i = 0; i < SMP_RQ_SLOTS; i++) {
         poke(SMP_RQ_BASE + i * 16 + 0, SMP_TASK_FREE);
+        poke(SMP_PARENTS + i, 0);
     }
 
     if (nc <= 1 || g_boot_kern_words <= 0) return;
@@ -121,6 +122,7 @@ void smp_ap_main(void) {
         g_win_off[w] = 0;
     }
     vmm_map_win(SHRAM_WIN, TILE_SHRAM, 0);
+    res_core_attach();
     vmm_map_win(MFS_WIN, TILE_SHRAM, MFS_CACHE_SH_OFF);
     mfs_ap_attach();
     io_reset();
@@ -259,6 +261,10 @@ void smp_ap_main(void) {
         int dt = hw_cycles() - t0;
         poke(base + 6, rc);
         poke(base + 8, dt);
+        int child;
+        for (child = 0; child < SMP_RQ_SLOTS; child++) {
+            if (peek(SMP_PARENTS + child) == pid) poke(SMP_PARENTS + child, 0);
+        }
         poke(base + 0, SMP_TASK_DONE);
         smp_wake_signal(1); /* WCHAN_WAIT */
 
@@ -281,12 +287,6 @@ static int smp_enqueue_ex(int kind, int target, int arg0, int arg1, int prio, in
         int st = peek(SMP_RQ_BASE + i * 16 + 0);
         if (st == SMP_TASK_FREE) { slot = i; break; }
     }
-    if (slot < 0) {
-        for (i = 0; i < SMP_RQ_SLOTS; i++) {
-            int st = peek(SMP_RQ_BASE + i * 16 + 0);
-            if (st == SMP_TASK_DONE) { slot = i; break; }
-        }
-    }
     if (slot < 0) { res_unlock(); return -1; }
 
     int pid = peek(SMP_NEXT_PID);
@@ -299,6 +299,7 @@ static int smp_enqueue_ex(int kind, int target, int arg0, int arg1, int prio, in
     }
 
     int base = SMP_RQ_BASE + slot * 16;
+    poke(SMP_PARENTS + slot, hw_core_id() ? smp_cur_pid() : g_cur_pid);
     poke(base + 1, pid);
     poke(base + 2, kind);
     poke(base + 3, target);

@@ -7,6 +7,7 @@
 #define SMP_MAX_CORES    16
 #define SMP_CORE_TABLE   (SHRAM_BASE + 0x0020) /* 16 cores * 8 words = 0x80 */
 #define SMP_SHUTDOWN     (SHRAM_BASE + 0x00E0)
+#define SMP_PARENTS     (SHRAM_BASE + 0x00E2) /* 16 run-queue parent PIDs */
 #define SMP_NEXT_PID     (SHRAM_BASE + 0x00E1)
 #define SMP_RQ_BASE      (SHRAM_BASE + 0x0100) /* 16 slots * 16 words */
 #define SMP_RQ_SLOTS     16
@@ -20,6 +21,7 @@
 #define SMP_CTX_F_NOWAIT  2
 
 /* Core 0 spawn relay mailbox (0x1DFF0..0x1DFFF, 16w) */
+#define SMP_REAP_BASE     (SHRAM_BASE + 0x1DC00) /* 16 shared exit records * 4w */
 #define C0REQ_BASE        (SHRAM_BASE + 0x1DFF0)
 
 /* Core states */

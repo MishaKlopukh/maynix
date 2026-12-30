@@ -160,6 +160,10 @@ int res_bind_manifest(int owner, mexe_resource_req_t *req, int nreq,
     return 0;
 }
 
+void res_core_attach(void) {
+    res_probe_hw();
+}
+
 void res_init(void) {
     int i;
     vmm_map_win(SHRAM_WIN, TILE_SHRAM, 0);

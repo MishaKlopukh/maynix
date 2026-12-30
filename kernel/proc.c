@@ -196,6 +196,7 @@ int  proc_get_ticks(int pid)           { return pcb_rd(pid, PCB_TICKS); }
 int  proc_get_sh_off(int pid)          { return pcb_rd(pid, PCB_SH_OFF); }
 void proc_set_sh_off(int pid, int off) { pcb_wr(pid, PCB_SH_OFF, off); }
 int  proc_get_ppid(int pid)            { return pcb_rd(pid, PCB_PPID); }
+void proc_set_ppid(int pid, int parent) { pcb_wr(pid, PCB_PPID, parent); }
 int  proc_get_wchan(int pid)           { return pcb_rd(pid, PCB_WCHAN); }
 void proc_set_wchan(int pid, int wc)   { pcb_wr(pid, PCB_WCHAN, wc); }
 int  proc_get_sig_pend(int pid)        { return pcb_rd(pid, PCB_SIG_PEND); }

@@ -50,6 +50,7 @@ void res_unlock(void);
 void klock_acquire(int addr);
 void klock_release(int addr);
 void res_init(void);
+void res_core_attach(void);
 
 /* Atomic multi-resource provisioning for SMP tasks & userspace */
 int  res_acquire_unit(int kind, int pid);

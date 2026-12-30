@@ -431,6 +431,8 @@ int main(int argc, char **argv) {
     /* Pre-format MFS3 root filesystem at LBA 256..3327 */
     h_mfs_init(disk);
     h_mkdir_p("/bin");
+    h_mkdir_p("/sbin");
+    h_write_text("/etc/rc", "#!/bin/sh\n# System startup commands.\necho init-rc-once\n");
     h_mkdir_p("/etc");
     h_mkdir_p("/src");
     h_mkdir_p("/tmp");
@@ -514,7 +516,7 @@ int main(int argc, char **argv) {
         size_t bn = 0;
         uint64_t *bbuf = read_bin_words(bin_paths[b], is64, &bn);
         char bpath[48];
-        snprintf(bpath, sizeof(bpath), "/bin/%s", bin_names[b]);
+        snprintf(bpath, sizeof(bpath), strcmp(bin_names[b], "init") == 0 ? "/sbin/%s" : "/bin/%s", bin_names[b]);
         int ino = h_create_path(bpath, FT_BIN);
         h_write_words(ino, bbuf, bn);
         free(bbuf);

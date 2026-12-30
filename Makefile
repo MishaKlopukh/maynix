@@ -153,7 +153,7 @@ GAMES32 := $(patsubst %,$(BUILD)/game_%32.mexe,$(GAMES))
 BINS_TOOLS := ls cat wc grep head tail cp mv rm mkdir touch stat chmod ln mkfifo fsck hexdump diff sort uniq echo man lshw
 SYS_TOOLS  := uname dmesg free df lsmem lstiles ps cores preempt hwbench smpbench schedtest kfstest
 NET_TOOLS  := ifconfig arp ping nc httpget nettest
-ALL_USER_BINS := $(BINS_TOOLS) $(SYS_TOOLS) $(NET_TOOLS) telnet telnetd ssh sshd curl vi dis make mdb
+ALL_USER_BINS := init proccheck orphancheck $(BINS_TOOLS) $(SYS_TOOLS) $(NET_TOOLS) telnet telnetd ssh sshd curl vi dis make mdb
 BINS64 := $(patsubst %,$(BUILD)/bin_%64.mexe,$(ALL_USER_BINS))
 BINS32 := $(patsubst %,$(BUILD)/bin_%32.mexe,$(ALL_USER_BINS))
 
@@ -175,6 +175,9 @@ endef
 $(foreach t,$(BINS_TOOLS),$(eval $(call BIN_RULE,$(t),user/bins.c,-DCMD_$(shell echo $(t) | tr a-z A-Z)=1)))
 $(foreach t,$(SYS_TOOLS),$(eval $(call BIN_RULE,$(t),user/sysutils.c,-DCMD_$(shell echo $(t) | tr a-z A-Z)=1)))
 $(foreach t,$(NET_TOOLS),$(eval $(call BIN_RULE,$(t),user/netutils.c,-DCMD_$(shell echo $(t) | tr a-z A-Z)=1)))
+$(eval $(call BIN_RULE,init,user/init.c,))
+$(eval $(call BIN_RULE,proccheck,user/proccheck.c,))
+$(eval $(call BIN_RULE,orphancheck,user/orphancheck.c,))
 $(eval $(call BIN_RULE,curl,user/curl.c,))
 $(eval $(call BIN_RULE,telnet,user/telnet.c,))
 $(eval $(call BIN_RULE,telnetd,user/telnet.c,-DCMD_TELNETD=1))

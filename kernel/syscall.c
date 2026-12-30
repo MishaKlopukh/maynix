@@ -165,11 +165,12 @@ static int  g_pty_rows[MAX_PTYS];
 static int  g_pty_eof[MAX_PTYS];
 
 /* Reaped foreground / synthetic background / preemptive exit status table */
-#define REAP_MAX 16
-static int g_reap_pid[REAP_MAX];
-static int g_reap_rc[REAP_MAX];
-static int g_reap_valid[REAP_MAX];
-static int g_next_fg_pid = 100;
+#define REAP_MAX 235
+#define REAP_NEXT_PID (SMP_REAP_BASE + REAP_MAX * 4)
+#define REAP_PID(i)    peek(SMP_REAP_BASE + (i) * 4 + 0)
+#define REAP_STATUS(i) peek(SMP_REAP_BASE + (i) * 4 + 1)
+#define REAP_PARENT(i) peek(SMP_REAP_BASE + (i) * 4 + 2)
+#define REAP_VALID(i)  peek(SMP_REAP_BASE + (i) * 4 + 3)
 
 static int kirq_save(void) {
     int en = peek(MMIO_INT_ENABLE);
@@ -180,6 +181,18 @@ static int kirq_save(void) {
 static void kirq_restore(int en) {
     if (en && (g_preempt_active || g_debug_active)) poke(MMIO_INT_ENABLE, 1);
 }
+
+static int reap_next_synthetic_pid(void) {
+    int irq = kirq_save();
+    klock_acquire(KLOCK_SYS);
+    int pid = peek(REAP_NEXT_PID);
+    if (pid < 0x40000000) pid = 0x40000000;
+    poke(REAP_NEXT_PID, pid + 1);
+    klock_release(KLOCK_SYS);
+    kirq_restore(irq);
+    return pid;
+}
+
 
 static int pid_to_task_slot(int pid) {
     if (pid <= 0) return 0;
@@ -1120,13 +1133,24 @@ static int ksys_resolve_bin(const char *path) {
 static void reap_record_status(int pid, int status) {
     int irq = kirq_save();
     int i, slot = -1;
+    klock_acquire(KLOCK_SYS);
     for (i = 0; i < REAP_MAX; i++) {
-        if (!g_reap_valid[i]) { slot = i; break; }
+        if (!REAP_VALID(i)) { slot = i; break; }
     }
-    if (slot < 0) slot = 0;
-    g_reap_pid[slot] = pid;
-    g_reap_rc[slot] = status;
-    g_reap_valid[slot] = 1;
+    if (slot < 0) {
+        klock_release(KLOCK_SYS);
+        kirq_restore(irq);
+        return;
+    }
+    int parent;
+    if (pid > 0 && pid < proc_max()) parent = proc_get_ppid(pid);
+    else if (hw_core_id()) parent = smp_cur_pid();
+    else parent = g_cur_pid;
+    poke(SMP_REAP_BASE + slot * 4 + 2, parent);
+    poke(SMP_REAP_BASE + slot * 4 + 0, pid);
+    poke(SMP_REAP_BASE + slot * 4 + 1, status);
+    poke(SMP_REAP_BASE + slot * 4 + 3, 1);
+    klock_release(KLOCK_SYS);
     proc_wake_chan(WCHAN_WAIT);
     kirq_restore(irq);
 }
@@ -1223,6 +1247,19 @@ static void maybe_stop_preempt(void) {
 
 void ksys_on_preempt_exit(int pid) {
     int i, ts = -1, slot = -1;
+    int have_status = 0;
+    for (i = 0; i < REAP_MAX; i++)
+        if (REAP_VALID(i) && REAP_PID(i) == pid) { have_status = 1; break; }
+    if (!have_status) {
+        int sig = proc_get_exit_sig(pid);
+        reap_record_status(pid, sig ? (sig & 0x7F) : 0);
+    }
+    for (i = 1; i < proc_max(); i++)
+        if (proc_get_ppid(i) == pid) proc_set_ppid(i, 0);
+    for (i = 0; i < REAP_MAX; i++)
+        if (REAP_VALID(i) && REAP_PARENT(i) == pid) poke(SMP_REAP_BASE + i * 4 + 2, 0);
+    for (i = 0; i < SMP_RQ_SLOTS; i++)
+        if (peek(SMP_PARENTS + i) == pid) poke(SMP_PARENTS + i, 0);
     for (i = 0; i < PREEMPT_MAX_TASKS; i++) {
         if (g_ptask_pid[i] == pid) {
             ts = i;
@@ -1360,7 +1397,7 @@ static int smp_ctx_alloc_copy(int argc, char **ptrs, int flags, int parent_ts) {
     for (i = 0; i < SMP_CTX_SLOTS; i++) {
         if (peek(smp_ctx_base(i) + 0) == 0) { idx = i; break; }
     }
-    if (idx < 0) { klock_release(KLOCK_SYS); kirq_restore(irq); return -1; }
+    if (idx < 0) { k_puts("[ctx full]\n"); klock_release(KLOCK_SYS); kirq_restore(irq); return -1; }
     int cb = smp_ctx_base(idx);
     poke(cb + 0, 1);
     poke(cb + 1, 0);
@@ -1445,6 +1482,7 @@ void ksys_ap_enter(int ctx_idx) {
 
 void ksys_ap_exit(int ctx_idx, int mex2_slot) {
     int fd;
+    k_puts("[ap exit enter]\n");
     klock_acquire(KLOCK_SYS);
     for (fd = 0; fd < MAX_FDS; fd++) {
         ksys_close_task(0, fd);
@@ -1462,6 +1500,7 @@ void ksys_ap_exit(int ctx_idx, int mex2_slot) {
     }
     if (mex2_slot >= 0) mexe_free_slot(mex2_slot);
     if (ctx_idx >= 0) smp_ctx_free(ctx_idx);
+    k_puts("[ap exit done]\n");
 }
 
 static int mexe_max_slots(void);
@@ -1493,19 +1532,6 @@ static int smp_count_preempt_active(void) {
         }
     }
     return cnt;
-}
-
-static void smp_reap_done_preempt(void) {
-    int i;
-    for (i = 0; i < SMP_RQ_SLOTS; i++) {
-        int b = SMP_RQ_BASE + i * 16;
-        if (peek(b + 0) == SMP_TASK_DONE &&
-            peek(b + 2) == SMP_KIND_MEX2 &&
-            (peek(b + 10) & SMP_M10_PREEMPT) != 0 &&
-            (peek(b + 10) & SMP_M10_NOWAIT) == 0) {
-            poke(b + 0, SMP_TASK_FREE);
-        }
-    }
 }
 
 static int smp_find_idle_ap(void) {
@@ -1712,6 +1738,7 @@ static void smp_poll_c0_spawn_req(void) {
     } else {
         smp_ctx_free(cidx);
     }
+    if (pid > 0) proc_set_ppid(pid, peek(C0REQ_BASE + 7));
     poke(C0REQ_BASE + 4, pid);
     poke(C0REQ_BASE + 0, 2);
 }
@@ -1721,7 +1748,6 @@ static void ksys_gui_coord_loop(int caller_sh_off, int on_ap) {
     if (!on_ap && has_sh) poke(C0REQ_BASE + 5, 1);
     while (smp_count_preempt_active() > 0 ||
            (on_ap ? (has_sh && peek(C0REQ_BASE + 6) > 0) : (proc_count_active() > 0))) {
-        smp_reap_done_preempt();
         if (on_ap) {
             if (peek(SMP_SHUTDOWN) != 0 || smp_check_killed()) break;
         } else {
@@ -1733,7 +1759,6 @@ static void ksys_gui_coord_loop(int caller_sh_off, int on_ap) {
             for (w = 0; w < 64; w++) {}
         }
     }
-    smp_reap_done_preempt();
     if (!on_ap) {
         if (has_sh) poke(C0REQ_BASE + 5, 0);
         if (g_preempt_active) {
@@ -1751,13 +1776,14 @@ static int ksys_spawn_preempt(int ino, int argc, char **ptrs, int flags) {
     int caller_sh_off = g_win_off[USER_WIN_A];
 
     /* Path 1: dispatch onto an idle AP core (true multi-core GUI execution!) */
-    if (smp_find_idle_ap() > 0) {
+    if (!(flags & SPAWN_CORE0) && smp_find_idle_ap() > 0) {
         int cfl = SMP_CTX_F_PREEMPT | ((flags & SPAWN_NOWAIT) ? SMP_CTX_F_NOWAIT : 0);
         int spid = smp_spawn_mex2_ctx(ino, argc, ptrs, cfl);
         if (spid > 0) {
             if (caller_is_root && !(flags & SPAWN_NOWAIT)) {
                 ksys_gui_coord_loop(caller_sh_off, on_ap);
             }
+            vmm_map_win(USER_WIN_A, TILE_SHRAM, caller_sh_off);
             return spid;
         }
     }
@@ -1765,15 +1791,16 @@ static int ksys_spawn_preempt(int ino, int argc, char **ptrs, int flags) {
     /* Path 2: all AP cores busy and caller is on an AP -> relay to Core 0 */
     if (on_ap) {
         if (g_hw.shram_words < 0x140000) return -11;
-        if (peek(C0REQ_BASE + 5) == 0) return -11;
         int cidx = smp_ctx_alloc_copy(argc, ptrs, 0, 0);
         if (cidx < 0) return -11;
         klock_acquire(KLOCK_C0REQ);
         poke(C0REQ_BASE + 1, ino);
         poke(C0REQ_BASE + 2, cidx);
         poke(C0REQ_BASE + 3, flags);
+        poke(C0REQ_BASE + 7, smp_cur_pid());
         poke(C0REQ_BASE + 4, 0);
         poke(C0REQ_BASE + 0, 1);
+        proc_wake_chan(WCHAN_WAIT); /* wake C0 if blocked waiting for a child */
         while (peek(C0REQ_BASE + 0) != 2) {
             if (peek(SMP_SHUTDOWN) != 0 || smp_check_killed()) {
                 if (peek(C0REQ_BASE + 0) == 1) {
@@ -1877,7 +1904,7 @@ static int ksys_spawn(const char *path, char **argv, int flags) {
         int rc = 0;
         if (mexe_exec_argv(ino, argc, ptrs, &rc) < 0) { stage_free(d); return -8; }
         stage_free(d);
-        int pid = g_next_fg_pid++;
+        int pid = reap_next_synthetic_pid();
         reap_record(pid, rc);
         return pid;
     }
@@ -1885,7 +1912,7 @@ static int ksys_spawn(const char *path, char **argv, int flags) {
     int rc = 0;
     if (mexe_exec_argv(ino, argc, ptrs, &rc) < 0) { stage_free(d); return -8; }
     stage_free(d);
-    int pid = g_next_fg_pid++;
+    int pid = reap_next_synthetic_pid();
     reap_record(pid, rc);
     return pid;
 }
@@ -1902,34 +1929,53 @@ int ksys_debug_spawn(const char *path, char **argv) {
 }
 
 static int ksys_waitpid(int pid, int *status, int options) {
-    int i;
+    int caller = hw_core_id() ? smp_cur_pid() : g_cur_pid;
+    int i, tpid;
     for (;;) {
+        if (hw_core_id() == 0 && peek(C0REQ_BASE + 0) == 1)
+            smp_poll_c0_spawn_req();
         /* 1. Check reaped exit table */
         int found_active = 0;
         int irq = kirq_save();
         int pmax = proc_max();
+        klock_acquire(KLOCK_SYS);
         for (i = 0; i < REAP_MAX; i++) {
-            if (!g_reap_valid[i]) continue;
-            if (pid <= 0 || g_reap_pid[i] == pid) {
-                int rpid = g_reap_pid[i];
+            if (!REAP_VALID(i)) continue;
+            if (REAP_PARENT(i) >= 2048) {
+                int owner_live = 0, q;
+                for (q = 0; q < SMP_RQ_SLOTS; q++) {
+                    int qb = SMP_RQ_BASE + q * 16;
+                    if (peek(qb + 1) == REAP_PARENT(i) &&
+                        (peek(qb + 0) == SMP_TASK_READY || peek(qb + 0) == SMP_TASK_RUNNING)) {
+                        owner_live = 1;
+                        break;
+                    }
+                }
+                if (!owner_live) poke(SMP_REAP_BASE + i * 4 + 2, 0);
+            }
+            if (REAP_PARENT(i) != caller) continue;
+            if (pid <= 0 || REAP_PID(i) == pid) {
+                int rpid = REAP_PID(i);
                 if (rpid > 0 && rpid < pmax && proc_get_state(rpid) != 0) {
                     found_active = 1;
                     continue;
                 }
-                int wstat = g_reap_rc[i];
-                g_reap_valid[i] = 0;
+                int wstat = REAP_STATUS(i);
+                poke(SMP_REAP_BASE + i * 4 + 3, 0);
+                klock_release(KLOCK_SYS);
                 kirq_restore(irq);
                 maybe_stop_preempt();
                 if (status) *status = wstat;
                 return rpid;
             }
         }
+        klock_release(KLOCK_SYS);
         kirq_restore(irq);
 
         /* 2. Check active / stopped preemptive tasks */
         irq = kirq_save();
         if (pid > 0) {
-            if (pid < pmax) {
+            if (pid < pmax && proc_get_ppid(pid) == caller) {
                 int st_p = proc_get_state(pid);
                 if (st_p == PROC_STOPPED && (options & WUNTRACED) && proc_get_exit_sig(pid) != 0) {
                     int ssig = proc_get_exit_sig(pid);
@@ -1941,9 +1987,8 @@ static int ksys_waitpid(int pid, int *status, int options) {
                 if (st_p != PROC_FREE) found_active = 1;
             }
         } else {
-            for (i = 0; i < PREEMPT_MAX_TASKS; i++) {
-                int tpid = g_ptask_pid[i];
-                if (tpid > 0 && tpid < pmax) {
+            for (tpid = 1; tpid < pmax; tpid++) {
+                if (proc_get_ppid(tpid) == caller) {
                     int st_p = proc_get_state(tpid);
                     if (st_p == PROC_STOPPED && (options & WUNTRACED) && proc_get_exit_sig(tpid) != 0) {
                         int ssig = proc_get_exit_sig(tpid);
@@ -1952,7 +1997,7 @@ static int ksys_waitpid(int pid, int *status, int options) {
                         if (status) *status = ((ssig & 0xFF) << 8) | 0x7F;
                         return tpid;
                     }
-                    found_active = 1;
+                    if (st_p != PROC_FREE) found_active = 1;
                 }
             }
         }
@@ -1960,19 +2005,21 @@ static int ksys_waitpid(int pid, int *status, int options) {
 
         /* 3. Check SMP run queue */
         int my_spid = (hw_core_id() != 0) ? smp_cur_pid() : 0;
+        res_lock();
         for (i = 0; i < SMP_RQ_SLOTS; i++) {
             int base = SMP_RQ_BASE + i * 16;
             int st = peek(base + 0);
             if (st == SMP_TASK_FREE) continue;
             int spid = peek(base + 1);
+            if (peek(SMP_PARENTS + i) != caller) continue;
             if (my_spid > 0 && spid == my_spid) continue;
-            if (pid <= 0 && (peek(base + 10) & SMP_M10_PREEMPT) != 0 &&
-                (peek(base + 10) & SMP_M10_NOWAIT) == 0) continue;
             if (pid > 0 && spid != pid) continue;
             if (st == SMP_TASK_DONE) {
                 int rc = peek(base + 6);
                 int sig_flag = (peek(base + 10) >> 16) & 0x7F;
                 poke(base + 0, SMP_TASK_FREE);
+                poke(SMP_PARENTS + i, 0);
+                res_unlock();
                 if (hw_core_id() == 0) maybe_stop_preempt();
                 if (status) *status = sig_flag ? sig_flag : ((rc & 0xFF) << 8);
                 return spid;
@@ -1981,6 +2028,7 @@ static int ksys_waitpid(int pid, int *status, int options) {
                 found_active = 1;
             }
         }
+        res_unlock();
         if (!found_active) {
             if (hw_core_id() == 0) maybe_stop_preempt();
             return -10; /* -ECHILD */
@@ -2917,7 +2965,8 @@ void ksys_init(void) {
         g_pty_eof[i] = 0;
     }
     for (i = 0; i < STAGE_DEPTHS; i++) { stage_used_set(i, 0); stage_own_set(i, 0); }
-    for (i = 0; i < REAP_MAX; i++) g_reap_valid[i] = 0;
+    for (i = 0; i < REAP_MAX; i++) poke(SMP_REAP_BASE + i * 4 + 3, 0);
+    poke(REAP_NEXT_PID, 0x40000000);
     for (i = 0; i < MEX2_MAX_SLOTS; i++) { mex2_pid_set(i, 0); mex2_own_set(i, 0); mex2_name_ptr(i)[0] = 0; }
     for (i = 0; i < PREEMPT_MAX_TASKS; i++) { g_ptask_pid[i] = 0; g_ptask_slot[i] = 0; }
     g_mex2_depth = 0;

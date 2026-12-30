@@ -39,6 +39,7 @@ int  proc_get_ticks(int pid);
 int  proc_get_sh_off(int pid);
 void proc_set_sh_off(int pid, int off);
 int  proc_get_ppid(int pid);
+void proc_set_ppid(int pid, int parent);
 int  proc_get_wchan(int pid);
 void proc_set_wchan(int pid, int wchan);
 int  proc_get_sig_pend(int pid);
