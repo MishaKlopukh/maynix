@@ -1,35 +1,38 @@
 CC(1)                      MAYNIX General Commands                      CC(1)
 
 NAME
-    cc - MAYNIX self-hosting optimizing C compiler
+    cc - MAYNIX self-hosted C compiler
 
 SYNOPSIS
-    cc [-O0|-O1|-O2] [-c] <src.c> [-o <out>]
+    cc [options] source.c [-o output]
 
 DESCRIPTION
-    cc compiles C source files natively on MAYN64 and MAYN32 by dispatching
-    the full self-hosted `maynix_cc` binary (loaded from disk onto a worker
-    core via SHRAM IPC). The exact same compiler source runs both on host and
-    on-chip (/src/toolchain/maynix_cc.c).
+    /bin/cc is the native build of mcc. It compiles a C source file into an
+    MOBJ v2 object and, unless -c is given, invokes /bin/ld to link an
+    executable. The default executable name is a.out; with -c the default
+    object name is out.mo. Native linking uses /tmp/.mcc_out.mo as a
+    temporary file, so simultaneous invocations may conflict.
 
 OPTIONS
-    -O0         Disable optimizations.
-    -O1         Constant folding, algebraic simplification, strength reduction.
-    -O2         Full optimization (default): adds copy propagation, dead code
-                elimination, and peephole optimization.
-    -c          Compile to a relocatable MOBJ v2 object file (.mo) instead of
-                linking directly to an MEXE executable.
-    -o <out>    Output path (default a.out).
+    -c              Write a relocatable object instead of linking.
+    -o output       Select the output path.
+    -O0, -O1, -O2   Select optimization level (default -O2).
+    -m32, -m64      Select MAYN32 or MAYN64 target architecture.
+    -mdiv=soft|syscall|portal  Select division lowering.
+    -mno-mul        Disable hardware multiply.
+    -mno-div        Use software division.
+    -mdma, -mfpu    Enable the corresponding hardware feature macros.
+    -I dir          Add an include search directory; -Idir also works.
+    -D name[=value] Define a preprocessor macro; -Dname also works.
+    -Wall, -Wextra  Enable warning sets.
+    -Werror[=name]  Treat warnings as errors.
+    -Wname, -Wno-name  Enable or disable an individual warning.
+    -w              Suppress warnings.
+    -ferror-limit=N Stop after N errors.
+    --mexe          Emit executable entry and syscall divide trampolines.
 
-LANGUAGE SUPPORT
-    Types: int, char, void, pointers, arrays, structs, typedef, enum, static,
-    extern. Control flow: if/else, while, do/while, for, switch/case, break,
-    continue, ternary ?:, && / || short-circuiting, sizeof, #include, #define.
-
-MEXE BUILT-IN SYSCALL WRAPPERS
-    puts, putc, putint, getc, open, close, read, write, unlink, mkdir,
-    getpid, ticks, sync, bank_alloc, bank_free, bank_map, sdiv, smod,
-    sys_argc, sys_argv, gfx_sys, peek, poke.
+    Native cc defaults to the running architecture and executable mode.
+    The host mcc driver emits an object rather than invoking the linker.
 
 SEE ALSO
-    as(1), ld(1), dis(1), syscalls(2), mexe(5), selfhost(3)
+    as(1), ld(1), dis(1), mexe(5)

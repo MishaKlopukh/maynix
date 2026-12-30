@@ -1,0 +1,20 @@
+TERM(1)                       MAYNIX Manual                       TERM(1)
+
+NAME
+    term - windowed terminal emulator
+
+SYNOPSIS
+    term [command [arg ...]]
+    term -d
+
+DESCRIPTION
+    term opens a resizable window and connects a child process to a PTY.
+    By default it runs /bin/sh -i. A supplied command is passed directly to
+    spawn; use an executable path, such as term /bin/sh -c 'ls /'.
+    It supports ANSI cursor control, colors, scrolling and alternate-screen
+    applications. Page Up and Page Down browse its 128-line scrollback;
+    in the alternate screen they are passed to the application.
+    The -d option runs the terminal demonstration and exits.
+
+SEE ALSO
+    sh(1), wm(1), pty(3)

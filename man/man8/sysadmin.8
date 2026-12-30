@@ -2,7 +2,7 @@ SYSADMIN(8)              MAYNIX System Administration             SYSADMIN(8)
 
 NAME
     uname, dmesg, df, free, lsmem, lstiles, ps, cores, preempt,
-    hwbench, smpbench, sync, mount - MAYNIX system utilities
+    hwbench, smpbench, schedtest, sync, mount - MAYNIX system utilities
 
 SYNOPSIS
     uname           Print OS name, architecture (mayn64/mayn32), SMP count.
@@ -15,6 +15,7 @@ SYNOPSIS
     preempt         Run preemptive timer-IRQ multitasking benchmark.
     hwbench         Benchmark hardware DMA, Divider, and FPU tiles.
     smpbench        Run 6 parallel C jobs across AP cores and report core mask.
+    schedtest       Run a scheduler test with priority, DIV and FPU jobs.
     sync            Flush all dirty MFS3 blocks, bitmap, and inodes to disk.
     mount           Re-mount MFS3 volume from Block Disk (LBA 256).
 

@@ -1,0 +1,36 @@
+PROCESS(2)                       MAYNIX Manual                       PROCESS(2)
+
+NAME
+    process - spawn, wait for and signal processes
+
+SYNOPSIS
+    #include <libc/unistd.h>
+    #include <libc/wait.h>
+    int spawn(const char *path, char **argv, int flags);
+    int waitpid(int pid, int *status, int options);
+    int wait(int *status);
+    int kill(int pid, int sig);
+    int proc_info(int idx, procinfo_t *out);
+    void exit(int code);
+
+DESCRIPTION
+    spawn loads a program using a null-terminated argument vector. Flags
+    include SPAWN_FG (zero), SPAWN_BG, SPAWN_PREEMPT and SPAWN_NOWAIT.
+    It returns a process ID on success or a negative result on failure.
+    Child processes inherit descriptors and working-directory state.
+
+    waitpid waits for a process; a negative pid selects any eligible child.
+    WNOHANG requests a nonblocking check. The result is a process ID, zero
+    when no status is ready with WNOHANG, or a negative result on failure.
+    The current kernel stores the result as (rc & 255) << 8; use
+    WEXITSTATUS to extract it. Killed tasks use rc = 128 + signal rather
+    than a POSIX signal-status encoding.
+    wait(status) calls waitpid(-1, status, 0).
+
+    kill sends a signal; signal zero tests for existence. Signal constants
+    are declared in <libc/signal.h>. proc_info enumerates process records
+    by index into procinfo_t, including pid, core, state, rc and name.
+    exit terminates the calling process.
+
+SEE ALSO
+    sh(1), syscalls(2), unistd(3), pty(3)

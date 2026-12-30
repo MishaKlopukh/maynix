@@ -1,32 +1,41 @@
 SH(1)                      MAYNIX General Commands                      SH(1)
 
 NAME
-    sh - MAYNIX Unix command interpreter (shell)
+    sh - MAYNIX command interpreter
 
 SYNOPSIS
-    sh
+    sh [-i]
+    sh script [arg ...]
+    sh -c command [name [arg ...]]
 
 DESCRIPTION
-    sh is the interactive command shell for MAYNIX 1.0. Commands are resolved
-    against /bin/<cmd> (or explicit paths) and executed via the kernel MEXE,
-    MEX2, or MEXT loader with full argc/argv support.
+    sh runs commands interactively, from a script, or from a command string.
+    It searches PATH for commands and accepts explicit paths. Interactive
+    startup reads /etc/profile when present. The -i option forces interactive
+    mode; with -c, name supplies $0 and subsequent arguments supply $1, etc.
 
-FEATURES
-    Pipelines       cmd1 | cmd2 (up to 4 stages via SHRAM pipe buffers)
-    Redirection     cmd > file (overwrite), cmd >> file (append), cmd < file
-    Background SMP  cmd & dispatches standalone MEXE binaries onto idle AP
-                    cores via the SMP run queue; use `wait` to join them.
-    Exit status     $? expands to the return code of the last command.
+    The shell supports if/elif/else, for, while, until, case, functions,
+    subshells and brace groups; lists with ;, &&, || and !; and pipelines.
+    Redirections include <, >, >>, 2>, 2>>, 2>&1, >&2, &>, here documents
+    and here strings. Quoting, globbing, tilde, parameter, arithmetic and
+    command substitution are supported. Positional parameters include $0
+    through $9, $#, $@ and $*. $? is the last status and $! the last
+    background process ID.
+
+    Interactive editing includes arrow keys, history and tab completion.
+    Commands ending in & run in the background; jobs lists them and wait
+    [pid|%job] waits for a job or, without an argument, all jobs.
 
 BUILTINS
-    cd [dir]        Change current working directory (default /).
-    pwd             Print current working directory.
-    wait            Wait for all background SMP jobs to complete.
-    sync            Flush dirty MFS3 cache blocks and metadata to Block Disk.
-    mount           Mount an MFS3 filesystem from Block Disk (LBA 256).
-    uptime          Display hardware cycle counter since boot.
-    help            Print brief command summary.
-    exit / halt     Shut down AP cores cleanly and halt the machine.
+    cd, pwd, echo, printf, export, unset, env, set, local, shift, return,
+    break, continue, exit, true, false, :, test, [, eval, source, ., alias,
+    unalias, type, which, read, jobs, wait, kill, history, sync, mount,
+    uptime, help, halt and poweroff.
+
+    exit leaves the shell; halt and poweroff halt the machine.
+
+FILES
+    /etc/profile    Interactive startup commands.
 
 SEE ALSO
-    coreutils(1), cc(1), vi(1), wm(1), man(1), sysadmin(8)
+    builtins(1), coreutils(1), make(1), vi(1), man(1), sysadmin(8)

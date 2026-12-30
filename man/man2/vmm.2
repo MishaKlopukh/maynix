@@ -4,24 +4,27 @@ NAME
     bank_alloc, bank_free, bank_map - banked SHRAM memory provisioning
 
 SYNOPSIS
+    #include <libc/unistd.h>
     int bank_alloc(void);
     int bank_free(int bank_id);
     int bank_map(int slot, int bank_id);
 
 DESCRIPTION
-    MAYNIX uses architecture-scaled banked SHRAM VMM windows:
-    - MAYN64: 48-bit word offsets, 64 x 64Kw (512 KB) user banks.
-    - MAYN32: 20-bit word offsets, 32 x 16Kw (64 KB) user banks.
+    bank_alloc reserves an available user bank and returns its ID, or -1
+    if none is available. IDs start at 8; the table has 64 entries on
+    MAYN64 and 32 on MAYN32, including reserved entries. Actual availability
+    and bank placement depend on installed SHRAM.
 
-    Banks 0..1      Kernel & MFS3 256-inode table (SHRAM + 0x0000..0x1FFF)
-    SHRAM offsets 0x2000..0xFEFF: MFS3 223-block LRU cache.
-    Banks 8..N-1    User allocatable banks (via bank_alloc / vmm_bank_sh_off)
+    Banks are 4096 words on systems with less than 1.25Mw of SHRAM;
+    otherwise they are 65536 words on MAYN64 or 16384 words on MAYN32.
+    User-bank storage is placed separately from executable slots and the
+    filesystem cache; a bank ID is not a physical SHRAM offset.
 
-    bank_alloc() reserves a free user bank (8..N-1) and returns its ID (or -1).
-    bank_map(slot, bank_id) maps bank_id into USER_WIN_A (slot 0: 0x6000000000000 on
-    MAYN64 / 0x600000 on MAYN32) or USER_WIN_B (slot 1: 0x7000000000000 / 0x700000)
-    and returns the mapped base address.
-    bank_free(bank_id) releases the bank back to the VMM pool.
+    bank_map(0, id) maps the bank at 0x6000000000000 on MAYN64 or 0x600000
+    on MAYN32. Slot 1 selects 0x7000000000000 or 0x700000 respectively.
+    It returns the mapped address, or zero for an invalid/unallocated bank.
+    Remapping replaces the previous mapping. bank_free returns zero on
+    success or -1 for an invalid ID.
 
 SEE ALSO
-    syscalls(2), tiles(4), mexe(5)
+    syscalls(2), tiles(4), mexe(5), stdlib(3)

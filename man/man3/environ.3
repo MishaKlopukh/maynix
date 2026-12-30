@@ -1,0 +1,29 @@
+ENVIRON(3)                       MAYNIX Manual                       ENVIRON(3)
+
+NAME
+    environ - shared kernel environment variables
+
+SYNOPSIS
+    #include <libc/stdlib.h>
+    char *getenv(const char *name);
+    int setenv(const char *name, const char *value, int overwrite);
+    int unsetenv(const char *name);
+    int env_at(int idx, char *buf, int cap);
+
+DESCRIPTION
+    getenv returns a pointer to a stored value or NULL when absent. Do not
+    free the pointer; later updates can change the referenced storage.
+    setenv returns zero on success, retaining an existing value when
+    overwrite is zero. unsetenv returns zero when a variable was removed
+    and -1 when absent or invalid. env_at enumerates populated entries by
+    zero-based index as name=value, returning zero or -1 at end/on error.
+    Output is terminated and may be truncated to fit cap.
+
+    The store is shared by processes: it is not a private POSIX environ
+    array. It holds 16 entries with 20-word key and 60-word value buffers,
+    including terminators; long inputs are truncated. setenv returns -1
+    for invalid arguments or a full store. Shell variables are separate
+    until exported. Defaults include PATH=/bin and HOME=/.
+
+SEE ALSO
+    builtins(1), stdlib(3), syscalls(2)

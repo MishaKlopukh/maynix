@@ -17,7 +17,8 @@ DESCRIPTION
     listed in /etc/mde.conf.
 
     Clicking any panel button or APPS menu entry launches the target
-    command via system() (SYS_SH_EXEC).
+    command via spawn(..., SPAWN_PREEMPT). Commands are split on whitespace
+    into at most seven arguments; shell quoting and operators are not parsed.
 
 OPTIONS
     -d  Demo/snapshot mode: loads /etc/mde.conf, runs /bin auto-discovery,

@@ -10,11 +10,14 @@ DESCRIPTION
     wm manages the MAYNIX framebuffer display (default 640x480, configurable
     via /etc/wm.conf) and serves window creation, chrome, titlebar dragging,
     corner resizing, and event routing for standalone <libc/wm.h> clients
-    over SYS_WM (syscall #39).
+    through the shared-state <libc/wm.h> implementation.
 
     wm contains no hardcoded applications or launchers. Desktop panels and
     application menus are provided by the separate, config-driven MAYNIX
     Desktop Environment mde(1) configured via /etc/mde.conf.
+
+    Without -i, wm initializes and draws the desktop, prints its dimensions,
+    and exits. GUI clients cooperate through the shared window state.
 
 OPTIONS
     -i  Initialize the WM server and launch /bin/mde interactively.

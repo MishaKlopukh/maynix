@@ -11,9 +11,12 @@ SYNOPSIS
 DESCRIPTION
     Provides a self-contained C library (coalescing LRAM malloc/free heap,
     strcmp/strncmp/strcpy/strlen/memcpy/memset, snprintf, and SHRAM IPC
-    input/output streams) enabling `maynix_cc.c`, `maynix_as.c`, and
+    input/output streams) enabling the legacy `maynix_cc.c`, `maynix_as.c`, and
     `maynix_ld.c` to compile unmodified for both host POSIX systems and
     bare-metal MAYN64 / MAYN32 worker cores.
+
+    Native MEX2 builds also use filesystem-backed I/O through the syscall
+    ABI. The current /bin/cc uses mcc and its separate runtime support.
 
 FILES
     /include/libc/selfhost.h

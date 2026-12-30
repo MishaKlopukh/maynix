@@ -370,23 +370,68 @@ int main(void) {
 
 /* ---- /bin/man (Manual Page Viewer & Apropos Search) ---- */
 #ifdef CMD_MAN
-static const char *man_alias(const char *t) {
-    if (k_strcmp(t, "ls") == 0 || k_strcmp(t, "cat") == 0 || k_strcmp(t, "wc") == 0 ||
-        k_strcmp(t, "grep") == 0 || k_strcmp(t, "head") == 0 || k_strcmp(t, "tail") == 0 ||
-        k_strcmp(t, "cp") == 0 || k_strcmp(t, "mv") == 0 || k_strcmp(t, "rm") == 0 ||
-        k_strcmp(t, "mkdir") == 0 || k_strcmp(t, "touch") == 0 || k_strcmp(t, "stat") == 0 ||
-        k_strcmp(t, "hexdump") == 0 || k_strcmp(t, "diff") == 0 || k_strcmp(t, "sort") == 0 ||
-        k_strcmp(t, "uniq") == 0 || k_strcmp(t, "echo") == 0) return "coreutils";
-    if (k_strcmp(t, "uname") == 0 || k_strcmp(t, "dmesg") == 0 || k_strcmp(t, "df") == 0 ||
-        k_strcmp(t, "free") == 0 || k_strcmp(t, "lsmem") == 0 || k_strcmp(t, "lstiles") == 0 ||
-        k_strcmp(t, "ps") == 0 || k_strcmp(t, "cores") == 0 || k_strcmp(t, "preempt") == 0 ||
-        k_strcmp(t, "hwbench") == 0 || k_strcmp(t, "smpbench") == 0 ||
-        k_strcmp(t, "sync") == 0 || k_strcmp(t, "mount") == 0) return "sysadmin";
-    if (k_strcmp(t, "read") == 0 || k_strcmp(t, "write") == 0 || k_strcmp(t, "close") == 0) return "open";
-    if (k_strcmp(t, "gui") == 0) return "wm";
-    if (k_strcmp(t, "ctype") == 0) return "string";
-    if (k_strcmp(t, "mex2") == 0 || k_strcmp(t, "mobj") == 0) return "mexe";
-    if (k_strcmp(t, "bank_alloc") == 0 || k_strcmp(t, "bank_map") == 0 || k_strcmp(t, "bank_free") == 0) return "vmm";
+static int man_in_group(const char *topic, const char *names) {
+    int i = 0;
+    while (names[i]) {
+        int j = 0;
+        while (names[i + j] && names[i + j] != ' ' && topic[j] &&
+               names[i + j] == topic[j]) j++;
+        if (!topic[j] && (!names[i + j] || names[i + j] == ' ')) return 1;
+        while (names[i] && names[i] != ' ') i++;
+        if (names[i]) i++;
+    }
+    return 0;
+}
+
+static const char *man_alias(const char *t, int section) {
+    if ((!section || section == 1) &&
+        man_in_group(t, "ls cat wc grep head tail cp mv rm mkdir touch stat hexdump diff sort uniq echo")) return "coreutils";
+    if ((!section || section == 8) &&
+        man_in_group(t, "uname dmesg df free lsmem lstiles ps cores preempt hwbench smpbench schedtest sync mount")) return "sysadmin";
+    if ((!section || section == 1) &&
+        man_in_group(t, "gui")) return "wm";
+    if ((!section || section == 1) &&
+        man_in_group(t, "cd pwd echo printf export unset env set local shift return break continue exit true false : test [ eval source . alias unalias type which read jobs wait kill history help sync mount uptime halt poweroff")) return "builtins";
+    if ((!section || section == 2) &&
+        man_in_group(t, "read write close")) return "open";
+    if ((!section || section == 2) &&
+        man_in_group(t, "spawn waitpid wait kill proc_info exit signal")) return "process";
+    if ((!section || section == 2) &&
+        man_in_group(t, "bank_alloc bank_free bank_map")) return "vmm";
+    if ((!section || section == 2) &&
+        man_in_group(t, "gfx_sys")) return "gfx";
+    if ((!section || section == 5) &&
+        man_in_group(t, "mex2 mxr2 mobj")) return "mexe";
+    if ((!section || section == 3) &&
+        man_in_group(t, "errno strerror perror")) return "errno";
+    if ((!section || section == 3) &&
+        man_in_group(t, "va_start va_arg va_copy va_end va_list")) return "stdarg";
+    if ((!section || section == 3) &&
+        man_in_group(t, "isatty tty_ctl")) return "tty";
+    if ((!section || section == 3) &&
+        man_in_group(t, "openpty pty_set_size pty_get_size pty_avail")) return "pty";
+    if ((!section || section == 3) &&
+        man_in_group(t, "hwinfo res_req res_rel kstat dma_bank_fill dma_bank_copy fpu_op thread_spawn thread_run smp_job_spawn smp_job_wait u_ticks u_sdiv u_smod u_hwinfo u_res_req u_res_rel")) return "hardware";
+    if ((!section || section == 3) &&
+        man_in_group(t, "malloc calloc realloc free strdup strndup u_malloc u_calloc u_free")) return "malloc";
+    if ((!section || section == 3) &&
+        man_in_group(t, "getenv setenv unsetenv env_at")) return "environ";
+    if ((!section || section == 3) &&
+        man_in_group(t, "syscall open close read write lseek dup dup2 pipe unlink mkdir chdir rename stat readdir_at getcwd getpid usleep sync spawn waitpid kill proc_info sys_halt mount_fs exit bank_alloc bank_free bank_map u_argc u_argv wait u_syscall u_open u_close u_read u_write u_lseek u_dup u_dup2 u_pipe u_unlink u_mkdir u_chdir u_rename u_stat u_readdir u_getcwd u_getpid u_sleep_cyc u_sync u_bank_alloc u_bank_free u_bank_map")) return "unistd";
+    if ((!section || section == 3) &&
+        man_in_group(t, "putchar puts getchar printf dprintf snprintf u_putint u_puthex u_read_file u_write_file u_putc u_puts u_getc u_printf u_snprintf")) return "stdio";
+    if ((!section || section == 3) &&
+        man_in_group(t, "atoi strtol itoa abs srand rand u_min u_max u_atoi u_strtol u_itoa u_abs u_srand u_rand")) return "stdlib";
+    if ((!section || section == 3) &&
+        man_in_group(t, "strlen strcmp strncmp strcpy strncpy strcat strncat strchr strrchr strstr memcpy memmove memset memcmp k_isspace k_isdigit k_isalpha k_isalnum k_atoi isspace isdigit isupper islower isalpha isalnum isxdigit isprint ispunct toupper tolower ctype k_strlen k_strcmp k_strncmp k_strcpy k_strncpy k_strcat k_strncat k_strchr k_strrchr k_strstr k_memcpy k_memmove k_memset k_memcmp u_isspace u_isdigit u_isupper u_islower u_isalpha u_isalnum u_isxdigit u_isprint u_ispunct u_toupper u_tolower")) return "string";
+    if ((!section || section == 3) &&
+        man_in_group(t, "readdir closedir opendir")) return "dirent";
+    if ((!section || section == 3) &&
+        man_in_group(t, "fnmatch")) return "fnmatch";
+    if ((!section || section == 3) &&
+        man_in_group(t, "rgb gfx_clear gfx_rect gfx_box gfx_text gfx_char gfx_int gfx_present gfx_width gfx_height gfx_set_mode ps2_count ps2_pop ps2_wait ev_type ev_key ev_mx ev_my rng_next rng_seed rng_mod delay_cyc")) return "gfx";
+    if ((!section || section == 3) &&
+        man_in_group(t, "wm_create wm_destroy wm_set_title wm_panel_reset wm_panel_add wm_begin_draw wm_end_draw wm_width wm_height wm_wait_event wm_poll_event wm_clear wm_rect wm_box wm_text wm_char wm_int")) return "wm";
     return t;
 }
 
@@ -494,7 +539,7 @@ int main(void) {
         want_sec = topic[0] - '0';
         topic = u_argv(2);
     }
-    const char *resolved = man_alias(topic);
+    const char *resolved = man_alias(topic, want_sec);
 
     char path[64];
     if (want_sec > 0) {

@@ -4,23 +4,29 @@ NAME
     man - display MAYNIX online reference manuals
 
 SYNOPSIS
+    man
     man [section] <topic>
     man -k <keyword>
     man -l
 
 DESCRIPTION
-    man formats and displays manual pages stored under /usr/man/man<sec>/.
+    man displays preformatted manual pages stored under /usr/man/man<sec>/.
     When no section is specified, man searches sections 1, 2, 3, 4, 5, 6, 8
-    in order and resolves common command/library aliases automatically.
+    in order and resolves command/library aliases automatically. A section
+    restricts alias lookup too: man 1 printf shows the shell builtin, while
+    man 3 printf shows libc I/O. Likewise man 1 mkdir describes the command
+    and man 3 mkdir describes the library wrapper. Exact page names are
+    searched before aliases.
 
 OPTIONS
-    -l              List all available manual pages by section.
-    -k <keyword>    Search all manual pages for <keyword> (apropos).
+    -l              List all available manual pages by section (also the
+                    default when no arguments are given).
+    -k <keyword>    Search the first 255 bytes of each page, ignoring case.
 
 SECTIONS
-    1   User commands and toolchain (sh, coreutils, vi, cc, as, ld, dis, wm)
+    1   User commands and toolchain (sh, coreutils, make, vi, cc, as, ld, dis, wm)
     2   Kernel system calls (syscalls, open, vmm, gfx)
-    3   C standard and system libraries (stdio, unistd, string, stdlib, gfx)
+    3   C standard and system libraries (stdio, unistd, string, stdlib, gfx, pty, dirent, fnmatch)
     4   Hardware tiles and devices (tiles)
     5   File formats and configuration (mfs3, mexe, wm.conf)
     6   Graphical games (flappy, snake, mines, solitaire, spider)

@@ -15,5 +15,9 @@ KEYS
     bar         Taskbar color (default 0x1b2a44)
     accent      Focused window titlebar accent color (default 0x3874cb)
 
+    Configuration is read on first shared WM initialization. The reader
+    consumes up to 255 characters. Values outside 16..32 for taskbar reset
+    to 22; the display device determines the final supported resolution.
+
 SEE ALSO
     wm(1), vi(1)

@@ -13,7 +13,11 @@ SYNOPSIS
     int   rand(void);
     void *malloc(int words);
     void *calloc(int count, int words);
+    void *realloc(void *ptr, int new_words);
     void  free(void *ptr);
+    char *strdup(const char *s);
+    char *strndup(const char *s, int n);
+    int   env_at(int idx, char *buf, int cap);
     char *getenv(const char *name);
     int   setenv(const char *name, const char *val, int overwrite);
     int   unsetenv(const char *name);
@@ -21,12 +25,20 @@ SYNOPSIS
 DESCRIPTION
     Provides standard C89 numeric conversion, PRNG, environment variable
     access (getenv / setenv / unsetenv over SYS_GETENV..SYS_ENV_AT), and
-    a coalescing first-fit userspace heap (malloc / calloc / free) backed
+    a coalescing first-fit userspace heap (malloc / calloc / realloc / free) backed
     by a dedicated SHRAM bank allocated via bank_alloc().
+
+FUNCTIONS
+    atoi converts a decimal string. strtol takes only a string and a base
+    in this libc; it has no end-pointer argument. itoa writes a numeric
+    representation in the requested base to a caller-provided buffer.
+    abs returns the absolute value. srand seeds rand's pseudorandom state.
+    u_min(a,b) and u_max(a,b) return the smaller or larger integer.
+    See malloc(3) for allocation and environ(3) for environment operations.
 
 FILES
     /include/libc/stdlib.h
     /src/libc/syscalls.c
 
 SEE ALSO
-    syscalls(2), stdio(3), string(3), unistd(3)
+    syscalls(2), stdio(3), string(3), unistd(3), malloc(3), environ(3)

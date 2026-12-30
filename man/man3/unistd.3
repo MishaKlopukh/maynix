@@ -23,7 +23,19 @@ SYNOPSIS
     int   getcwd(char *buf, int cap);
     int   getpid(void);
     int   usleep(int cycles);
+    int   u_argc(void);
+    char *u_argv(int i);
     int   sync(void);
+
+    int   spawn(const char *path, char **argv, int flags);
+    int   waitpid(int pid, int *status, int options);
+    int   kill(int pid, int sig);
+    int   proc_info(int idx, procinfo_t *out);
+    int   isatty(int fd);
+    int   tty_ctl(int op, int arg);
+    int   mount_fs(void);
+    int   sys_halt(void);
+    void  exit(int code);
 
     /* MAYN hardware provisioning extensions */
     int   hwinfo(hwinfo_t *info);
@@ -38,9 +50,25 @@ DESCRIPTION
     syscall dispatch vector (0x1000000000011 on MAYN64, 0x100011 on MAYN32). Used by
     /bin/* coreutils, vi, sh, wm, mde, and standalone MEX2 applications.
 
+FUNCTIONS
+    lseek selects a file position using SEEK_SET, SEEK_CUR or SEEK_END.
+    dup and dup2 duplicate descriptors; pipe fills a two-element array with
+    read/write endpoints. unlink removes a path; mkdir creates a directory;
+    chdir selects the working directory; rename changes a pathname.
+    stat fills mstat_t (type, size, ino). readdir_at enumerates a directory
+    by zero-based index and optionally fills metadata; it returns a packed
+    nonnegative record on success, negative at end/on error. getcwd writes
+    the current path into a buffer of cap words. getpid returns the PID.
+    usleep busy-waits for hardware cycles, despite its conventional name.
+    sync flushes disk data; mount_fs mounts the volume; sys_halt halts.
+    u_argc() and u_argv(index) read the current program's arguments.
+
+    For error conventions see errno(3); wrappers return raw kernel results.
+    Hardware and scheduler helpers are described in hardware(3).
+
 FILES
     /include/libc/unistd.h
     /src/libc/syscalls.c
 
 SEE ALSO
-    open(2), syscalls(2), stdio(3), stdlib(3)
+    open(2), process(2), pty(3), tty(3), hardware(3), errno(3), stdio(3)

@@ -1,0 +1,48 @@
+HARDWARE(3)                       MAYNIX Manual                       HARDWARE(3)
+
+NAME
+    hardware - hardware queries, DMA, arithmetic and scheduling helpers
+
+SYNOPSIS
+    #include <libc/unistd.h>
+    int hwinfo(hwinfo_t *info);
+    int res_req(int kind);
+    void res_rel(int kind, int unit_idx);
+    int kstat(int op, int a1, int a2);
+    int dma_bank_fill(int bank_id, int words, int value);
+    int dma_bank_copy(int src_bank, int dst_bank, int words);
+    int fpu_op(int op, int a, int b);
+    int thread_spawn(const char *name, int entry_addr);
+    int thread_run(int period, int *stats_out);
+    int smp_job_spawn(void *req);
+    int smp_job_wait(int slot, int *out_rc_cid);
+    int u_ticks(void);
+    int u_sdiv(int a, int b);
+    int u_smod(int a, int b);
+
+DESCRIPTION
+    hwinfo fills hwinfo_t with detected hardware and usage information.
+    res_req acquires a unit from a hardware resource pool; res_rel releases
+    its unit index. kstat multiplexes KSTAT_* operations: CORE_INFO writes
+    state/job count to the buffer in a2 for core a1; MEM_INFO writes
+    meminfo_t to a1; PREEMPT_ACTIVE queries scheduling; IRQ_MASK and
+    IRQ_UNMASK control interrupts.
+
+    DMA helpers fill or copy allocated banks. Their word count is encoded
+    in 16 bits; pass a positive count fitting both the field and each bank.
+    FPU_OP_ITOF/FTOI convert integers and floating-point bit patterns;
+    ADD/SUB/MUL/DIV operate on those patterns, not C integer arithmetic.
+
+    thread_spawn creates an entry-address task. thread_run runs the
+    preemptive scheduler with the supplied period; an optional two-word
+    output receives context-switch and IRQ counts. smp_job_spawn accepts
+    a pointer to smp_job_req_t (fn_addr, arg0, prio, res_mask, name).
+    smp_job_wait joins a queue slot and writes result and core ID to an
+    optional two-word buffer. These are MAYNIX scheduling extensions.
+
+    u_ticks reads the hardware cycle counter. u_sdiv and u_smod use the
+    divider for quotient and remainder. Consult return values for failures.
+    Operation codes and structures are in maynix/syscall.h and hwinfo.h.
+
+SEE ALSO
+    lshw(1), sysadmin(8), syscalls(2), vmm(2), tiles(4)

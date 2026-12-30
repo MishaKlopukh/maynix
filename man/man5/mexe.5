@@ -6,16 +6,19 @@ NAME
 DESCRIPTION
     All MAYNIX binary files are big-endian (64-bit or 32-bit words).
 
-    MEXE ("MEXE", 0x4D455845) — LRAM User Executable (up to 1020 words)
+    MEXE ("MEXE", 0x4D455845) — LRAM User Executable (up to 508 payload words)
         Word 0: 0x4D455845    Word 1: arch (64 or 32)
         Word 2: entry_off     Word 3: code_words
         Word 4..: machine code linked for kernel g_exec_buf[].
 
     MEX2 ("MEX2", 0x4D455832) — SHRAM User Executable
         Same 4-word header with magic 0x4D455832. Linked at USER_WIN_A_BASE
-        (--org 0x6000000000000 on MAYN64 up to 128Kw/slot, --org 0x600000 on MAYN32
-        up to 64Kw/slot) and loaded into isolated SHRAM process slots.
-        Used by standalone graphical games and large applications.
+        (--org 0x6000000000000 on MAYN64 up to 1Mw payload, --org 0x600000 on MAYN32
+        up to 512Kw payload) and loaded into isolated SHRAM process slots.
+        Used by the shell, tools, games and graphical applications. Actual
+        slot capacity depends on installed SHRAM: 8Kw below 256Kw, 16Kw
+        below 1.25Mw, 128Kw below 16Mw, and 1Mw at 16Mw or above.
+        The loader also reserves space for process data and arguments.
 
     MXR2 ("MXR2", 0x4D585232) — Resource-Aware Executable
         Words 0..3 retain arch, entry_off, and code_words. Word 4 is the

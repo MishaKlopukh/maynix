@@ -7,6 +7,9 @@ SYNOPSIS
     #include <libc/wm.h>
     int  wm_create(const char *title, int w, int h);
     void wm_destroy(int wid);
+    void wm_set_title(int wid, const char *title);
+    void wm_panel_reset(const char *title);
+    void wm_panel_add(const char *label, const char *cmd);
     void wm_begin_draw(int wid);
     void wm_end_draw(int wid);
     int  wm_width(void);
@@ -21,7 +24,8 @@ SYNOPSIS
     void wm_int(int x, int y, int v, int fg, int bg);
 
 DESCRIPTION
-    Provides windowed GUI primitives over SYS_WM (39) for standalone MEX2
+    Provides header-only window management using shared state, graphics
+    and input syscalls for standalone MEX2
     applications (/bin/term, /bin/calc, /bin/edit, /bin/files, /bin/sysmon).
     All drawing coordinates are client-relative and clipped to the window.
     Titlebar dragging, corner resizing, and [X] close buttons are handled

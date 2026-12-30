@@ -4,7 +4,7 @@ NAME
     open, close, read, write - file descriptor I/O system calls
 
 SYNOPSIS
-    #include <maynix/syscall.h>
+    #include <libc/unistd.h>
     int open(const char *path, int flags);
     int close(int fd);
     int read(int fd, char *buf, int len);
@@ -12,8 +12,10 @@ SYNOPSIS
 
 DESCRIPTION
     open() resolves path relative to the current working directory and returns
-    a file descriptor (3..15). Standard descriptors 0 (STDIN_FILENO), 1
-    (STDOUT_FILENO), and 2 (STDERR_FILENO) are always open.
+    a descriptor in the per-task table (0..31). Descriptors 0, 1 and 2
+    conventionally represent standard input, output and error. They may be
+    redirected, duplicated or closed; a newly opened file can reuse a closed
+    descriptor.
 
 FLAGS
     O_RDONLY   0    Open for reading

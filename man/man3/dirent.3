@@ -1,0 +1,20 @@
+DIRENT(3)                       MAYNIX Manual                       DIRENT(3)
+
+NAME
+    dirent - directory iteration
+
+SYNOPSIS
+    #include <libc/dirent.h>
+    DIR *opendir(const char *path);
+    struct dirent *readdir(DIR *dir);
+    int closedir(DIR *dir);
+
+DESCRIPTION
+    opendir allocates an iterator for a directory, returning NULL on
+    failure. readdir returns the next entry or NULL at end or on error.
+    The entry contains d_ino, d_type, d_size and d_name and is owned by
+    the iterator; the next call overwrites it. closedir frees the iterator.
+    Directory types are FT_FILE, FT_DIR, FT_DEV and FT_BIN.
+
+SEE ALSO
+    unistd(3), fnmatch(3), mfs3(5)

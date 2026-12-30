@@ -33,6 +33,19 @@ SYNOPSIS
     int   toupper(int c);
     int   tolower(int c);
 
+DESCRIPTION
+    Lengths and memory counts use MAYN addressable words. strcmp, strncmp
+    and memcmp return a negative, zero or positive comparison result.
+    strchr, strrchr and strstr return an index, or -1 when absent; unlike
+    hosted C interfaces they do not return pointers. The copy, concatenate
+    and fill functions declared void do not return a destination pointer.
+    memmove supports overlapping ranges; memcpy does not promise this.
+    Callers must provide sufficiently large destination buffers.
+
+    Character classification and conversion are ASCII operations. isspace
+    recognizes space, tab, newline and carriage return. The k_ string and
+    u_ character aliases refer to the corresponding compatibility helpers.
+
 FILES
     /include/libc/string.h, /src/libc/string.c
     /include/libc/ctype.h

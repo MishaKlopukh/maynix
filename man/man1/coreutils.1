@@ -28,5 +28,10 @@ DESCRIPTION
     userspace libc POSIX-like syscall ABI (open, read, write, stat, readdir,
     mkdir, unlink, rename).
 
+LIMITS
+    File operands in cat, wc, grep, head, tail, cp, hexdump, diff, sort
+    and uniq are read into fixed 4096-character buffers. Large files can
+    be truncated by these tools; cp is not a streaming full-file copy.
+
 SEE ALSO
     sh(1), vi(1), man(1), open(2), unistd(3), mfs3(5)

@@ -1,0 +1,32 @@
+MALLOC(3)                       MAYNIX Manual                       MALLOC(3)
+
+NAME
+    malloc - allocate and release userspace heap memory
+
+SYNOPSIS
+    #include <libc/stdlib.h>
+    void *malloc(int words);
+    void *calloc(int count, int words);
+    void *realloc(void *ptr, int new_words);
+    void free(void *ptr);
+    char *strdup(const char *s);
+    char *strndup(const char *s, int n);
+
+DESCRIPTION
+    Allocation sizes are MAYN addressable words. Use sizeof to size objects.
+    malloc returns uninitialized storage or NULL on failure. Requests below
+    three words are rounded up. calloc clears count*words words; callers
+    must prevent multiplication overflow. free(NULL) is harmless.
+
+    realloc(NULL, n) acts like malloc(n). With a non-NULL pointer and a
+    nonpositive size it frees the block and returns NULL. Growing preserves
+    old contents; on allocation failure the old block remains valid.
+    Shrinking may return the original block without releasing its tail.
+    strdup and strndup allocate terminated string copies (at most n input
+    characters for strndup). Release them with free.
+
+    The allocator coalesces free blocks. Heap backing depends on process
+    mode and available SHRAM; programs must handle allocation failure.
+
+SEE ALSO
+    stdlib(3), string(3), vmm(2)
