@@ -22,6 +22,7 @@
 #define MMIO_INT_ENABLE   0x0039
 #define MMIO_INT_PEND     0x003A
 #define MMIO_INT_PERIOD   0x003B
+#define MMIO_INT_TRIG     0x003C
 #define MMIO_INT_SAVED_IP 0x003D
 #define MMIO_INT_RETI     0x003E
 #define MMIO_FAULT_VEC    0x003F /* write: fault handler addr; read: faulting addr */

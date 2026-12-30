@@ -28,7 +28,7 @@ void vmm_init(void) {
     vmm_map_win(MBOX0_WIN,   TILE_MBOX0, 0);      g_win_pinned[MBOX0_WIN] = 1;
     vmm_map_win(SCRATCH_WIN, TILE_DMA,   0);      g_win_pinned[SCRATCH_WIN] = 0;
     vmm_map_win(BLK_WIN,     TILE_BLK,   0);      g_win_pinned[BLK_WIN] = 1;
-    vmm_map_win(MFS_WIN,     TILE_SHRAM, 0x2000); g_win_pinned[MFS_WIN] = 1;
+    vmm_map_win(MFS_WIN,     TILE_SHRAM, MFS_CACHE_SH_OFF); g_win_pinned[MFS_WIN] = 1;
     vmm_map_win(USER_WIN_A,  TILE_SHRAM, 0x8000); g_win_pinned[USER_WIN_A] = 0;
     vmm_map_win(USER_WIN_B,  TILE_SHRAM, 0x9000); g_win_pinned[USER_WIN_B] = 0;
     vmm_map_win(GFX_WIN,     TILE_FB,    0);      g_win_pinned[GFX_WIN] = 0;
@@ -45,7 +45,7 @@ int vmm_bank_words(void) {
 
 int vmm_bank_alloc(int owner_pid) {
     int i;
-    if (owner_pid <= 0) owner_pid = 1;
+    if (owner_pid <= 0 && owner_pid != VMM_OWNER_SHM) owner_pid = 1;
     for (i = VMM_USER_FIRST; i < VMM_NUM_BANKS; i++) {
         int off = vmm_bank_sh_off(i);
         if (off < 0 || g_hw.shram_words <= 0 || off > g_hw.shram_words - vmm_bank_words()) break;
@@ -63,6 +63,14 @@ int vmm_bank_free(int bank_id) {
     return 0;
 }
 
+int vmm_bank_free_owned(int bank_id, int owner_pid) {
+    if (bank_id < VMM_USER_FIRST || bank_id >= VMM_NUM_BANKS) return -1;
+    if (g_bank_owner[bank_id] == 0) return -1;
+    if (owner_pid != 0 && g_bank_owner[bank_id] != owner_pid) return -1;
+    g_bank_owner[bank_id] = 0;
+    return 0;
+}
+
 int vmm_bank_sh_off(int bank_id) {
     if (bank_id < VMM_USER_FIRST || bank_id >= VMM_NUM_BANKS) return -1;
     return bank_layout_offset(g_hw.shram_words, VMM_BANK_WORDS, bank_id - VMM_USER_FIRST);
@@ -71,6 +79,16 @@ int vmm_bank_sh_off(int bank_id) {
 int vmm_map_user_bank(int slot, int bank_id) {
     if (bank_id < VMM_USER_FIRST || bank_id >= VMM_NUM_BANKS ||
         g_bank_owner[bank_id] == 0 || vmm_bank_sh_off(bank_id) < 0) return 0;
+    int win = (slot == 0) ? USER_WIN_A : USER_WIN_B;
+    vmm_map_win(win, TILE_SHRAM, vmm_bank_sh_off(bank_id));
+    return (slot == 0) ? USER_WIN_A_BASE : USER_WIN_B_BASE;
+}
+
+int vmm_map_user_bank_owned(int slot, int bank_id, int owner_pid) {
+    if (bank_id < VMM_USER_FIRST || bank_id >= VMM_NUM_BANKS) return 0;
+    int o = g_bank_owner[bank_id];
+    if (o == 0 || vmm_bank_sh_off(bank_id) < 0) return 0;
+    if (owner_pid != 0 && o != owner_pid && o != VMM_OWNER_SHM) return 0;
     int win = (slot == 0) ? USER_WIN_A : USER_WIN_B;
     vmm_map_win(win, TILE_SHRAM, vmm_bank_sh_off(bank_id));
     return (slot == 0) ? USER_WIN_A_BASE : USER_WIN_B_BASE;

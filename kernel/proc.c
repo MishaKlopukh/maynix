@@ -40,6 +40,12 @@
 #define PCB_STK_TOP    23
 #define PCB_WINB_OFF   24
 #define PCB_EXIT_FP    25
+#define PCB_SIG_PEND   26
+#define PCB_SIG_MASK   27
+#define PCB_SIG_IGN    28
+#define PCB_PGID       29
+#define PCB_WCHAN      30
+#define PCB_EXIT_SIG   31
 
 extern int g_exit_fp_cur;
 
@@ -172,12 +178,33 @@ void proc_get_name(int pid, char *out) {
     out[15] = 0;
 }
 
+void proc_clear_name(int pid) {
+    int k;
+    for (k = 0; k < 4; k++) pcb_wr(pid, PCB_NAME0 + k, 0);
+}
+
 int  proc_get_state(int pid)           { return pcb_rd(pid, PCB_STATE); }
 void proc_set_state(int pid, int st)   { pcb_wr(pid, PCB_STATE, st); }
 int  proc_get_prio(int pid)            { return pcb_rd(pid, PCB_PRIO); }
+void proc_set_prio(int pid, int prio)  {
+    if (prio < PRIO_HIGH) prio = PRIO_HIGH;
+    if (prio > PRIO_LOW)  prio = PRIO_LOW;
+    pcb_wr(pid, PCB_PRIO, prio);
+}
 int  proc_get_ticks(int pid)           { return pcb_rd(pid, PCB_TICKS); }
 int  proc_get_sh_off(int pid)          { return pcb_rd(pid, PCB_SH_OFF); }
 void proc_set_sh_off(int pid, int off) { pcb_wr(pid, PCB_SH_OFF, off); }
+int  proc_get_ppid(int pid)            { return pcb_rd(pid, PCB_PPID); }
+int  proc_get_wchan(int pid)           { return pcb_rd(pid, PCB_WCHAN); }
+void proc_set_wchan(int pid, int wc)   { pcb_wr(pid, PCB_WCHAN, wc); }
+int  proc_get_sig_pend(int pid)        { return pcb_rd(pid, PCB_SIG_PEND); }
+void proc_set_sig_pend(int pid, int m) { pcb_wr(pid, PCB_SIG_PEND, m); }
+int  proc_get_sig_mask(int pid)        { return pcb_rd(pid, PCB_SIG_MASK); }
+void proc_set_sig_mask(int pid, int m) { pcb_wr(pid, PCB_SIG_MASK, m); }
+int  proc_get_sig_ign(int pid)         { return pcb_rd(pid, PCB_SIG_IGN); }
+void proc_set_sig_ign(int pid, int m)  { pcb_wr(pid, PCB_SIG_IGN, m); }
+int  proc_get_exit_sig(int pid)        { return pcb_rd(pid, PCB_EXIT_SIG); }
+void proc_set_exit_sig(int pid, int s) { pcb_wr(pid, PCB_EXIT_SIG, s); }
 
 int proc_count_active(void) {
     int en = peek(MMIO_INT_ENABLE);
@@ -186,7 +213,24 @@ int proc_count_active(void) {
     if (proc_use_shram()) vmm_map_win(SCRATCH_WIN, TILE_SHRAM, PCB_SHRAM_BASE);
     int cnt = 0, i;
     for (i = 1; i <= g_proc_high_pid; i++) {
-        if (pcb_rd_raw(i, PCB_STATE) == 1) cnt++;
+        int s = pcb_rd_raw(i, PCB_STATE);
+        if (s != PROC_FREE && s != PROC_ZOMBIE) cnt++;
+    }
+    if (proc_use_shram()) { vmm_map_win(SCRATCH_WIN, st, so); poke(0x0008, sm); }
+    if (en) poke(MMIO_INT_ENABLE, 1);
+    return cnt;
+}
+
+int proc_count_sharing(int pid) {
+    int en = peek(MMIO_INT_ENABLE);
+    if (en) poke(MMIO_INT_ENABLE, 0);
+    int sm = peek(0x0008), st = g_win_tile[SCRATCH_WIN], so = g_win_off[SCRATCH_WIN];
+    if (proc_use_shram()) vmm_map_win(SCRATCH_WIN, TILE_SHRAM, PCB_SHRAM_BASE);
+    int my_sh = pcb_rd_raw(pid, PCB_SH_OFF);
+    int cnt = 0, i;
+    for (i = 1; i <= g_proc_high_pid; i++) {
+        int s = pcb_rd_raw(i, PCB_STATE);
+        if (s != PROC_FREE && s != PROC_ZOMBIE && pcb_rd_raw(i, PCB_SH_OFF) == my_sh) cnt++;
     }
     if (proc_use_shram()) { vmm_map_win(SCRATCH_WIN, st, so); poke(0x0008, sm); }
     if (en) poke(MMIO_INT_ENABLE, 1);
@@ -256,6 +300,12 @@ void proc_init(void) {
         pcb_wr_raw(i, PCB_STK_OFF, 0);
         pcb_wr_raw(i, PCB_WINB_OFF, 0);
         pcb_wr_raw(i, PCB_EXIT_FP, 0);
+        pcb_wr_raw(i, PCB_SIG_PEND, 0);
+        pcb_wr_raw(i, PCB_SIG_MASK, 0);
+        pcb_wr_raw(i, PCB_SIG_IGN, 0);
+        pcb_wr_raw(i, PCB_PGID, 0);
+        pcb_wr_raw(i, PCB_WCHAN, 0);
+        pcb_wr_raw(i, PCB_EXIT_SIG, 0);
         pcb_wr_raw(i, PCB_NAME0, 0);
     }
     pcb_wr_raw(0, PCB_STATE, 1);
@@ -302,11 +352,51 @@ static int prio_quantum(int prio) {
 }
 
 void proc_sleep_cyc(int cycles) {
-    if (g_cur_pid <= 0 || !g_preempt_active || cycles <= 0) return;
+    if (cycles <= 0) return;
     int wake = hw_cycles() + cycles;
-    pcb_wr(g_cur_pid, PCB_WAKE, wake);
-    pcb_wr(g_cur_pid, PCB_STATE, PROC_SLEEPING);
-    poke(MMIO_INT_PEND, 1); /* yield immediately */
+    if (!g_preempt_active) {
+        while (hw_cycles() < wake) {}
+        return;
+    }
+    int pid = g_cur_pid;
+    while (hw_cycles() < wake) {
+        int pend = pcb_rd(pid, PCB_SIG_PEND) & ~pcb_rd(pid, PCB_SIG_MASK);
+        if (pend != 0) break;
+        pcb_wr(pid, PCB_WAKE, wake);
+        pcb_wr(pid, PCB_STATE, PROC_SLEEPING);
+        poke(MMIO_INT_TRIG, 1); /* voluntary IRQ yield */
+    }
+}
+
+void proc_yield(void) {
+    if (!g_preempt_active) return;
+    pcb_wr(g_cur_pid, PCB_SLICE, 0);
+    poke(MMIO_INT_TRIG, 1);
+}
+
+void proc_block_on(int wchan) {
+    if (!g_preempt_active) return;
+    pcb_wr(g_cur_pid, PCB_WCHAN, wchan);
+    pcb_wr(g_cur_pid, PCB_STATE, PROC_BLOCKED);
+    poke(MMIO_INT_TRIG, 1);
+}
+
+void proc_wake_chan(int wchan) {
+    if (wchan == 0) return;
+    int en = peek(MMIO_INT_ENABLE);
+    if (en) poke(MMIO_INT_ENABLE, 0);
+    int sm = peek(0x0008), st = g_win_tile[SCRATCH_WIN], so = g_win_off[SCRATCH_WIN];
+    if (proc_use_shram()) vmm_map_win(SCRATCH_WIN, TILE_SHRAM, PCB_SHRAM_BASE);
+    int i;
+    for (i = 0; i <= g_proc_high_pid; i++) {
+        if (pcb_rd_raw(i, PCB_STATE) == PROC_BLOCKED && pcb_rd_raw(i, PCB_WCHAN) == wchan) {
+            pcb_wr_raw(i, PCB_STATE, PROC_RUNNABLE);
+            pcb_wr_raw(i, PCB_WCHAN, 0);
+            pcb_wr_raw(i, PCB_WAIT, 0);
+        }
+    }
+    if (proc_use_shram()) { vmm_map_win(SCRATCH_WIN, st, so); poke(0x0008, sm); }
+    if (en) poke(MMIO_INT_ENABLE, 1);
 }
 
 int proc_spawn_ex(const char *name, int entry_addr, int prio, int sh_off) {
@@ -346,6 +436,12 @@ int proc_spawn_ex(const char *name, int entry_addr, int prio, int sh_off) {
         pcb_wr_raw(pid, PCB_STK_OFF, stk_off);
         pcb_wr_raw(pid, PCB_WINB_OFF, 0);
         pcb_wr_raw(pid, PCB_EXIT_FP, 0);
+        pcb_wr_raw(pid, PCB_SIG_PEND, 0);
+        pcb_wr_raw(pid, PCB_SIG_MASK, 0);
+        pcb_wr_raw(pid, PCB_SIG_IGN, 0);
+        pcb_wr_raw(pid, PCB_PGID, g_cur_pid);
+        pcb_wr_raw(pid, PCB_WCHAN, 0);
+        pcb_wr_raw(pid, PCB_EXIT_SIG, 0);
         pcb_wr_raw(pid, PCB_PPID,    g_cur_pid);
         pcb_wr_raw(pid, PCB_EXIT,    0);
         pcb_wr_raw(pid, PCB_WAKE,    0);
@@ -398,8 +494,13 @@ void sched_tick(void) {
     int i;
     for (i = 0; i < span; i++) {
         int st_i = pcb_rd_raw(i, PCB_STATE);
-        if (st_i == PROC_SLEEPING && now >= pcb_rd_raw(i, PCB_WAKE)) {
+        int unmasked = pcb_rd_raw(i, PCB_SIG_PEND) & ~pcb_rd_raw(i, PCB_SIG_MASK);
+        if (st_i == PROC_SLEEPING && (now >= pcb_rd_raw(i, PCB_WAKE) || unmasked != 0)) {
             pcb_wr_raw(i, PCB_STATE, PROC_RUNNABLE);
+            pcb_wr_raw(i, PCB_WAIT, 0);
+        } else if (st_i == PROC_BLOCKED && unmasked != 0) {
+            pcb_wr_raw(i, PCB_STATE, PROC_RUNNABLE);
+            pcb_wr_raw(i, PCB_WCHAN, 0);
             pcb_wr_raw(i, PCB_WAIT, 0);
         } else if (i != cur && st_i == PROC_RUNNABLE) {
             pcb_wr_raw(i, PCB_WAIT, pcb_rd_raw(i, PCB_WAIT) + 1);
@@ -409,13 +510,18 @@ void sched_tick(void) {
     int next = cur;
     if (pcb_rd_raw(cur, PCB_STATE) != PROC_RUNNABLE || pcb_rd_raw(cur, PCB_SLICE) <= 0) {
         int best_eff = 99, tries, cand = cur;
+        int found = 0;
         for (tries = 0; tries < span; tries++) {
             cand++;
             if (cand >= span) cand = 0;
             if (pcb_rd_raw(cand, PCB_STATE) != PROC_RUNNABLE) continue;
             int eff = pcb_rd_raw(cand, PCB_PRIO);
             if (pcb_rd_raw(cand, PCB_WAIT) >= 8 && eff > 0) eff--;
-            if (eff < best_eff) { best_eff = eff; next = cand; }
+            if (eff < best_eff) { best_eff = eff; next = cand; found = 1; }
+        }
+        if (!found && pcb_rd_raw(cur, PCB_STATE) != PROC_RUNNABLE) {
+            int s0 = pcb_rd_raw(0, PCB_STATE);
+            if (s0 != PROC_FREE && s0 != PROC_STOPPED) next = 0;
         }
         pcb_wr_raw(next, PCB_SLICE, prio_quantum(pcb_rd_raw(next, PCB_PRIO)));
         pcb_wr_raw(next, PCB_WAIT, 0);

@@ -20,20 +20,26 @@
 #define MFS3_MAGIC     0x4D465333ULL
 #define STAGE2_ORG     0xF800
 #define MFS_LBA_START  256
-#define MFS_NUM_BLKS   7936
-#define MFS_MAX_INODES 256
+#define MFS_DEF_BLKS   7936
+#define MFS_MAX_BLKS   16384
+#define MFS_MAX_INODES 512
 #define MFS_BMP_SECS   2
 #define MFS_INO_LBA    3
-#define MFS_INO_SECS   16
-#define MFS_DATA_START 19
+#define MFS_INO_SECS   32
+#define MFS_DATA_START 35
 #define MFS_DIRECT     5
 #define TOTAL_SECTORS  8192
 
-#define FT_FREE 0
-#define FT_FILE 1
-#define FT_DIR  2
-#define FT_DEV  3
-#define FT_BIN  4
+#define MFS_META_VALID (1 << 28)
+#define MFS_PACK_META(mode, uid, gid) (MFS_META_VALID | (((gid) & 255) << 20) | (((uid) & 255) << 12) | ((mode) & 0xFFF))
+
+#define FT_FREE    0
+#define FT_FILE    1
+#define FT_DIR     2
+#define FT_DEV     3
+#define FT_BIN     4
+#define FT_SYMLINK 5
+#define FT_FIFO    6
 
 #define MAX_PACK_BINS  64
 #define MAX_PACK_FILES 256
@@ -53,6 +59,7 @@ static host_ino_t g_ino[MFS_MAX_INODES];
 static uint32_t   g_bmp[512];
 static uint64_t  *g_mfs_disk;
 static int        g_used_blks;
+static int        g_mfs_blks = MFS_DEF_BLKS;
 
 static uint64_t read_be_word(FILE *f, int is64) {
     uint8_t b[8] = {0};
@@ -110,7 +117,7 @@ static void h_mfs_init(uint64_t *disk) {
 }
 
 static int h_blk_alloc(void) {
-    for (int b = MFS_DATA_START; b < MFS_NUM_BLKS; b++) {
+    for (int b = MFS_DATA_START; b < g_mfs_blks; b++) {
         if (!((g_bmp[b >> 5] >> (b & 31)) & 1u)) {
             g_bmp[b >> 5] |= (1u << (b & 31));
             g_used_blks++;
@@ -118,7 +125,7 @@ static int h_blk_alloc(void) {
             return b;
         }
     }
-    fprintf(stderr, "mkdisk: MFS3 out of data blocks (%d)\n", MFS_NUM_BLKS);
+    fprintf(stderr, "mkdisk: MFS3 out of data blocks (%d)\n", g_mfs_blks);
     exit(1);
 }
 
@@ -264,17 +271,37 @@ static void h_write_host_file(const char *mfs_path, const char *host_path) {
     free(buf);
 }
 
+static uint32_t mfs_sb_checksum(const uint64_t *sb) {
+    uint32_t h = 0x13572468u;
+    for (int i = 0; i < 8; i++) {
+        h = (h * 33u + (uint32_t)(sb[i] & 0xFFFFFFFFULL)) & 0x7FFFFFFFu;
+    }
+    return h;
+}
+
+static int h_default_mode(int ftype) {
+    if (ftype == FT_DIR)     return 0755;
+    if (ftype == FT_BIN)     return 0755;
+    if (ftype == FT_SYMLINK) return 0777;
+    if (ftype == FT_DEV)     return 0666;
+    if (ftype == FT_FIFO)    return 0644;
+    return 0644;
+}
+
 static int h_mfs_finalize(int is64) {
     uint64_t mask = is64 ? ~0ULL : 0xFFFFFFFFULL;
     /* Sector +0: Superblock */
     uint64_t *sb = &g_mfs_disk[0];
     sb[0] = MFS3_MAGIC;
-    sb[1] = MFS_NUM_BLKS;
+    sb[1] = g_mfs_blks;
     sb[2] = 1;
     sb[3] = MFS_INO_LBA;
     sb[4] = MFS_DATA_START;
     sb[5] = MFS_MAX_INODES;
     sb[6] = MFS_BMP_SECS;
+    sb[7] = 1; /* clean flag */
+    sb[8] = mfs_sb_checksum(sb);
+    sb[9] = 1; /* sync generation */
 
     /* Sectors +1..+2: 2-Sector Bitmap (512 words * 32 bits = 16,384 blocks) */
     for (int bsec = 0; bsec < MFS_BMP_SECS; bsec++) {
@@ -282,7 +309,7 @@ static int h_mfs_finalize(int is64) {
         for (int i = 0; i < SECTOR_WORDS; i++) bm[i] = g_bmp[bsec * SECTOR_WORDS + i];
     }
 
-    /* Sectors +3..+18: 256-Inode Table */
+    /* Sectors +3..+34: 512-Inode Table */
     int n_used = 0;
     for (int sec = 0; sec < MFS_INO_SECS; sec++) {
         uint64_t *ib = &g_mfs_disk[(MFS_INO_LBA + sec) * SECTOR_WORDS];
@@ -300,7 +327,7 @@ static int h_mfs_finalize(int is64) {
             }
             ib[off + 9]  = (u ? (uint64_t)(int64_t)g_ino[ino].indirect  : (uint64_t)-1LL) & mask;
             ib[off + 10] = (u ? (uint64_t)(int64_t)g_ino[ino].indirect2 : (uint64_t)-1LL) & mask;
-            ib[off + 11] = 0;
+            ib[off + 11] = u ? (uint64_t)MFS_PACK_META(h_default_mode(g_ino[ino].type), 0, 0) : 0;
             for (int k = 0; k < 4; k++) {
                 uint64_t w = 0;
                 if (u) {
@@ -340,6 +367,11 @@ int main(int argc, char **argv) {
             char *eq = strchr(spec, '=');
             if (eq) { *eq = 0; file_dsts[n_files] = spec; file_srcs[n_files] = eq + 1; n_files++; }
         }
+        else if (strcmp(argv[i], "-blks") == 0 && i + 1 < argc) {
+            g_mfs_blks = atoi(argv[++i]);
+            if (g_mfs_blks < 256) g_mfs_blks = 256;
+            if (g_mfs_blks > MFS_MAX_BLKS) g_mfs_blks = MFS_MAX_BLKS;
+        }
         else if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) out_path = argv[++i];
     }
     if (!s2_path || !k_path || !out_path) {
@@ -366,7 +398,8 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    uint64_t *disk = calloc(TOTAL_SECTORS * SECTOR_WORDS, sizeof(uint64_t));
+    size_t total_sectors = (size_t)(MFS_LBA_START + g_mfs_blks);
+    uint64_t *disk = calloc(total_sectors * SECTOR_WORDS, sizeof(uint64_t));
     if (!disk) { perror("calloc"); return 1; }
 
     /* Sector 0: MXBT Boot Superblock */
@@ -482,13 +515,13 @@ int main(int argc, char **argv) {
 
     FILE *out = fopen(out_path, "wb");
     if (!out) { perror(out_path); return 1; }
-    for (size_t i = 0; i < TOTAL_SECTORS * SECTOR_WORDS; i++) {
+    for (size_t i = 0; i < total_sectors * SECTOR_WORDS; i++) {
         write_be_word(out, disk[i], is64);
     }
     fclose(out);
     printf("mkdisk: wrote %s (%db, stage2=%zuw/%zus, kernel=%zuw/%zus, mfs3=%d/%d inos %d/%d blks, %d bins, %d src files)\n",
            out_path, is64 ? 64 : 32, s2_words, s2_secs, k_total, k_secs,
-           mfs_inos, MFS_MAX_INODES, g_used_blks, MFS_NUM_BLKS, n_bins, n_files);
+           mfs_inos, MFS_MAX_INODES, g_used_blks, g_mfs_blks, n_bins, n_files);
 
     free(disk);
     free(s2_all);

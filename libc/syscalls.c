@@ -41,6 +41,26 @@ int mkdir(const char *path)                     { return syscall(SYS_MKDIR, (int
 int chdir(const char *path)                     { return syscall(SYS_CHDIR, (int)path, 0, 0); }
 int rename(const char *o, const char *n)        { return syscall(SYS_RENAME, (int)o, (int)n, 0); }
 int stat(const char *path, mstat_t *st)         { return syscall(SYS_STAT, (int)path, (int)st, 0); }
+int lstat(const char *path, mstat_t *st)        { return syscall(SYS_LSTAT, (int)path, (int)st, 0); }
+int symlink(const char *target, const char *linkpath) {
+    return syscall(SYS_SYMLINK, (int)target, (int)linkpath, 0);
+}
+int readlink(const char *path, char *buf, int cap) {
+    return syscall(SYS_READLINK, (int)path, (int)buf, cap);
+}
+int chmod(const char *path, int mode)           { return syscall(SYS_CHMOD, (int)path, mode, 0); }
+int chown(const char *path, int uid, int gid)   { return syscall(SYS_CHOWN, (int)path, uid, gid); }
+int ftruncate(int fd, int length)               { return syscall(SYS_FTRUNCATE, fd, length, 0); }
+int mkfifo(const char *path)                    { return syscall(SYS_MKFIFO, (int)path, 0, 0); }
+int fsctl(int op, int a1, int a2)               { return syscall(SYS_FSCTL, op, a1, a2); }
+int sched_yield(void)                           { return syscall(SYS_YIELD, 0, 0, 0); }
+int setpriority(int pid, int prio)              { return syscall(SYS_NICE, pid, prio, 0); }
+int signal(int sig, int handler)                { return syscall(SYS_SIGNAL, sig, handler, 0); }
+int sigprocmask(int how, int mask)              { return syscall(SYS_SIGMASK, how, mask, 0); }
+int shm_open(int key)                           { return syscall(SYS_SHM, SHM_OP_OPEN, key, 0); }
+int shm_attach(int shm_id, int slot)            { return syscall(SYS_SHM, SHM_OP_ATTACH, shm_id, slot); }
+int shm_detach(int shm_id)                      { return syscall(SYS_SHM, SHM_OP_DETACH, shm_id, 0); }
+int shm_unlink(int key)                         { return syscall(SYS_SHM, SHM_OP_UNLINK, key, 0); }
 int readdir_at(const char *dir, int idx, char *name_out, mstat_t *st_out) {
     int pack = ((int)dir);
     if (st_out) {
@@ -56,6 +76,10 @@ int readdir_at(const char *dir, int idx, char *name_out, mstat_t *st_out) {
 }
 int getcwd(char *buf, int cap)                  { return syscall(SYS_GETCWD, (int)buf, cap, 0); }
 int getpid(void)                                { return syscall(SYS_GETPID, 0, 0, 0); }
+int getuid(void)                                { return syscall(SYS_GETUID, 0, 0, 0); }
+int setuid(int uid)                             { return syscall(SYS_SETUID, uid, 0, 0); }
+int getgid(void)                                { return syscall(SYS_GETGID, 0, 0, 0); }
+int setgid(int gid)                             { return syscall(SYS_SETGID, gid, 0, 0); }
 int sync(void)                                  { return syscall(SYS_SYNC, 0, 0, 0); }
 int spawn(const char *p, char **av, int fl)     { return syscall(SYS_SPAWN, (int)p, (int)av, fl); }
 int waitpid(int pid, int *st, int opt)          { return syscall(SYS_WAITPID, pid, (int)st, opt); }
@@ -106,9 +130,7 @@ int u_argc(void)                                { return syscall(SYS_ARGC, 0, 0,
 char *u_argv(int i)                             { return (char *)syscall(SYS_ARGV, i, 0, 0); }
 
 int usleep(int cycles) {
-    int t0 = u_ticks();
-    while ((u_ticks() - t0) < cycles) {}
-    return 0;
+    return syscall(SYS_SLEEP, cycles, 0, 0);
 }
 
 void putchar(int c)         { syscall(SYS_PUTC, c, 0, 0); }

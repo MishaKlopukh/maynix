@@ -19,6 +19,8 @@
 #define PROC_RUNNABLE 1
 #define PROC_SLEEPING 2
 #define PROC_ZOMBIE   3
+#define PROC_STOPPED  4
+#define PROC_BLOCKED  5
 
 extern int  g_cur_pid;
 extern int  g_proc_high_pid;
@@ -31,13 +33,30 @@ int  proc_max(void);
 int  proc_get_state(int pid);
 void proc_set_state(int pid, int st);
 int  proc_get_prio(int pid);
+void proc_set_prio(int pid, int prio);
 int  proc_get_ticks(int pid);
 int  proc_get_sh_off(int pid);
 void proc_set_sh_off(int pid, int off);
+int  proc_get_ppid(int pid);
+int  proc_get_wchan(int pid);
+void proc_set_wchan(int pid, int wchan);
+int  proc_get_sig_pend(int pid);
+void proc_set_sig_pend(int pid, int mask);
+int  proc_get_sig_mask(int pid);
+void proc_set_sig_mask(int pid, int mask);
+int  proc_get_sig_ign(int pid);
+void proc_set_sig_ign(int pid, int mask);
+int  proc_get_exit_sig(int pid);
+void proc_set_exit_sig(int pid, int sig);
 void proc_get_name(int pid, char *out);
+void proc_clear_name(int pid);
 int  proc_count_active(void);
+int  proc_count_sharing(int pid);
 int  proc_stk_words(void);
 void proc_sleep_cyc(int cycles);
+void proc_yield(void);
+void proc_block_on(int wchan);
+void proc_wake_chan(int wchan);
 
 int  proc_spawn(const char *name, int entry_addr);
 int  proc_spawn_prio(const char *name, int entry_addr, int prio);

@@ -44,3 +44,18 @@
 | `55` | `SYS_FPU` | `(op, a, b)` | Hardware FPU (`ITOF`, `FTOI`, `ADD`, `SUB`, `MUL`, `DIV`) |
 | `56` | `SYS_THREAD` | `(op, a1, a2)` | Preemptive userspace thread spawn (`op=0`) and run (`op=1`) |
 | `57` | `SYS_SMP_JOB` | `(op, req\|slot, out*)` | Spawn userspace function on AP cores (`SMP_KIND_USER_FN`) and wait |
+| `58` | `SYS_PTY` | `(op, a1, a2)` | Pseudo-terminal open/size/avail (`PTY_OP_*`) |
+| `59` | `SYS_SYMLINK` | `(target, linkpath)` | Create symbolic link (`FT_SYMLINK`) |
+| `60` | `SYS_READLINK` | `(path, buf, cap)` | Read symbolic link target |
+| `61` | `SYS_LSTAT` | `(path, mstat_t*)` | Stat path without following final symlink (includes `mode`/`uid`/`gid`) |
+| `62` | `SYS_CHMOD` | `(path, mode)` | Update inode permission bits (12-bit octal mode) |
+| `63` | `SYS_CHOWN` | `(path, uid, gid)` | Update inode owner UID/GID |
+| `64` | `SYS_FTRUNCATE` | `(fd, length)` | Truncate or extend open file |
+| `65` | `SYS_MKFIFO` | `(path)` | Create named pipe (`FT_FIFO`) |
+| `66` | `SYS_FSCTL` | `(op, arg, 0)` | MFS3+ check/repair/dirty-state (`FSCTL_FSCK_CHECK`/`REPAIR`/`STAT_CACHE`) |
+| `67` | `SYS_SLEEP` | `(cycles)` | Sleep task via `PROC_SLEEPING` + `MMIO_INT_TRIG` (interruptible by signal) |
+| `68` | `SYS_YIELD` | `()` | Voluntary reschedule via `MMIO_INT_TRIG` |
+| `69` | `SYS_SIGNAL` | `(sig, handler)` | Install signal handler (`SIG_DFL`/`SIG_IGN`/fn) |
+| `70` | `SYS_SIGMASK` | `(how, mask)` | Update blocked signal mask (`SIG_BLOCK`/`UNBLOCK`/`SETMASK`) |
+| `71` | `SYS_NICE` | `(pid, prio)` | Set task scheduling priority (`0=HIGH`, `1=NORMAL`, `2=LOW`) |
+| `72` | `SYS_SHM` | `(op, a1, a2)` | Shared-memory bank segments (`SHM_OP_OPEN`/`ATTACH`/`DETACH`/`UNLINK`) |

@@ -22,22 +22,78 @@ static char g_ubuf_b[UBUF_CAP];
 #endif
 
 #ifdef CMD_LS
+static char ls_type_char(int t) {
+    if (t == FT_DIR)     return 'd';
+    if (t == FT_BIN)     return 'x';
+    if (t == FT_DEV)     return 'c';
+    if (t == FT_SYMLINK) return 'l';
+    if (t == FT_FIFO)    return 'p';
+    return '-';
+}
+
+static void ls_print_mode(int mode) {
+    u_putc((mode & 0400) ? 'r' : '-');
+    u_putc((mode & 0200) ? 'w' : '-');
+    u_putc((mode & 0100) ? 'x' : '-');
+    u_putc((mode & 0040) ? 'r' : '-');
+    u_putc((mode & 0020) ? 'w' : '-');
+    u_putc((mode & 0010) ? 'x' : '-');
+    u_putc((mode & 0004) ? 'r' : '-');
+    u_putc((mode & 0002) ? 'w' : '-');
+    u_putc((mode & 0001) ? 'x' : '-');
+}
+
 int main(void) {
     int argc = u_argc();
-    const char *path = (argc > 1) ? u_argv(1) : "";
+    int long_fmt = 0;
+    const char *path = "";
+    int a;
+    for (a = 1; a < argc; a++) {
+        const char *arg = u_argv(a);
+        if (k_strcmp(arg, "-l") == 0) long_fmt = 1;
+        else path = arg;
+    }
     char name[20];
     mstat_t st;
     int idx = 0;
     while (u_readdir(path, idx, name, &st) >= 0) {
-        if (st.type == FT_DIR)      u_puts("d ");
-        else if (st.type == FT_BIN) u_puts("x ");
-        else if (st.type == FT_DEV) u_puts("c ");
-        else                        u_puts("- ");
-        u_putint(st.size);
-        u_putc('\t');
-        u_puts(name);
-        if (st.type == FT_DIR) u_putc('/');
-        u_putc('\n');
+        char full[128];
+        if (path[0]) {
+            int p = 0, j = 0;
+            while (path[j] && p < 100) full[p++] = path[j++];
+            if (p > 0 && full[p - 1] != '/') full[p++] = '/';
+            j = 0;
+            while (name[j] && p < 126) full[p++] = name[j++];
+            full[p] = 0;
+        } else {
+            k_strncpy(full, name, 128);
+        }
+        if (long_fmt) {
+            mstat_t lst;
+            if (lstat(full, &lst) == 0) st = lst;
+            u_putc(ls_type_char(st.type));
+            ls_print_mode(st.mode);
+            u_putc(' ');
+            u_putint(st.uid); u_putc(':'); u_putint(st.gid);
+            u_putc('\t');
+            u_putint(st.size);
+            u_putc('\t');
+            u_puts(name);
+            if (st.type == FT_DIR) u_putc('/');
+            else if (st.type == FT_SYMLINK) {
+                char tgt[128];
+                if (readlink(full, tgt, 128) >= 0) { u_puts(" -> "); u_puts(tgt); }
+            }
+            u_putc('\n');
+        } else {
+            u_putc(ls_type_char(st.type));
+            u_putc(' ');
+            u_putint(st.size);
+            u_putc('\t');
+            u_puts(name);
+            if (st.type == FT_DIR) u_putc('/');
+            u_putc('\n');
+        }
         idx++;
     }
     return 0;
@@ -238,13 +294,98 @@ int main(void) {
 #endif
 
 #ifdef CMD_STAT
+static void print_octal(int v) {
+    char buf[16];
+    int n = 0;
+    if (v == 0) { u_putc('0'); return; }
+    while (v > 0 && n < 15) {
+        buf[n++] = '0' + (v & 7);
+        v = (v >> 3) & 0x1FFFFFFF;
+    }
+    u_putc('0');
+    while (n > 0) u_putc(buf[--n]);
+}
+
 int main(void) {
-    if (u_argc() < 2) { u_puts("usage: stat <path>\n"); return 1; }
+    int argc = u_argc();
+    int follow = 0;
+    const char *path = (const char *)0;
+    int a;
+    for (a = 1; a < argc; a++) {
+        const char *arg = u_argv(a);
+        if (k_strcmp(arg, "-L") == 0) follow = 1;
+        else path = arg;
+    }
+    if (!path) { u_puts("usage: stat [-L] <path>\n"); return 1; }
     mstat_t st;
-    if (u_stat(u_argv(1), &st) < 0) { u_puts("stat: not found\n"); return 1; }
-    const char *tn = (st.type == FT_DIR) ? "dir" : (st.type == FT_BIN) ? "bin" : (st.type == FT_DEV) ? "dev" : "file";
-    u_printf("path=%s ino=%d type=%s size=%d\n", u_argv(1), st.ino, tn, st.size);
+    int r = follow ? u_stat(path, &st) : lstat(path, &st);
+    if (r < 0) { u_puts("stat: not found\n"); return 1; }
+    const char *tn = (st.type == FT_DIR) ? "dir"
+                   : (st.type == FT_BIN) ? "bin"
+                   : (st.type == FT_DEV) ? "dev"
+                   : (st.type == FT_SYMLINK) ? "symlink"
+                   : (st.type == FT_FIFO) ? "fifo"
+                   : "file";
+    u_printf("path=%s ino=%d type=%s mode=", path, st.ino, tn);
+    print_octal(st.mode);
+    u_printf(" uid=%d gid=%d size=%d", st.uid, st.gid, st.size);
+    if (st.type == FT_SYMLINK) {
+        char tgt[128];
+        if (readlink(path, tgt, 128) >= 0) { u_puts(" -> "); u_puts(tgt); }
+    }
+    u_putc('\n');
     return 0;
+}
+#endif
+
+#ifdef CMD_CHMOD
+int main(void) {
+    if (u_argc() < 3) { u_puts("usage: chmod <octal> <path>\n"); return 1; }
+    const char *ms = u_argv(1);
+    int mode = 0, i = 0;
+    while (ms[i]) {
+        if (ms[i] < '0' || ms[i] > '7') { u_puts("chmod: bad mode\n"); return 1; }
+        mode = (mode << 3) | (ms[i] - '0');
+        i++;
+    }
+    if (chmod(u_argv(2), mode) < 0) { u_puts("chmod: failed\n"); return 1; }
+    return 0;
+}
+#endif
+
+#ifdef CMD_LN
+int main(void) {
+    if (u_argc() < 4 || k_strcmp(u_argv(1), "-s") != 0) {
+        u_puts("usage: ln -s <target> <link>\n");
+        return 1;
+    }
+    if (symlink(u_argv(2), u_argv(3)) < 0) { u_puts("ln: failed\n"); return 1; }
+    return 0;
+}
+#endif
+
+#ifdef CMD_MKFIFO
+int main(void) {
+    if (u_argc() < 2) { u_puts("usage: mkfifo <path>\n"); return 1; }
+    if (mkfifo(u_argv(1)) < 0) { u_puts("mkfifo: failed\n"); return 1; }
+    return 0;
+}
+#endif
+
+#ifdef CMD_FSCK
+int main(void) {
+    int repair = 0;
+    if (u_argc() > 1 && k_strcmp(u_argv(1), "-y") == 0) repair = 1;
+    fsck_info_t info;
+    int rc = fsctl(repair ? FSCTL_FSCK_REPAIR : FSCTL_FSCK_CHECK, (int)&info, 0);
+    if (info.clean) {
+        u_printf("fsck: clean (inodes=%d blocks=%d)\n", info.inodes_used, info.blocks_used);
+        return 0;
+    }
+    u_printf("fsck: dirty sb_bad=%d bad_ptrs=%d dup_blks=%d orphans=%d bmp_fixes=%d inodes=%d blocks=%d\n",
+             info.sb_bad, info.bad_ptrs, info.dup_blks, info.orphans, info.bmp_fixes,
+             info.inodes_used, info.blocks_used);
+    return rc ? 1 : 0;
 }
 #endif
 

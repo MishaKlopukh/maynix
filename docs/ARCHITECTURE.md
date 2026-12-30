@@ -27,7 +27,7 @@ Window size `WIN_SIZE` is architecture-scaled:
 | Win 1 | `0x2000000000000` | `0x200000` | `0x200` (MBOX0) | YES | Multi-core worker dispatch |
 | Win 2 | `0x3000000000000` | `0x300000` | Dynamic | NO | Driver scratch |
 | Win 3 | `0x4000000000000` | `0x400000` | `0x400` (BLK) | YES | Block device |
-| Win 4 | `0x5000000000000` | `0x500000` | `0x100` (SHRAM) | YES | MFS3 cache at SHRAM offset `0x2000` |
+| Win 4 | `0x5000000000000` | `0x500000` | `0x100` (SHRAM) | YES | MFS3+ cache at SHRAM offset `0x3000` |
 | Win 5 | `0x6000000000000` | `0x600000` | `0x100` (SHRAM) | NO | User code/data |
 | Win 6 | `0x7000000000000` | `0x700000` | `0x100` (SHRAM) | NO | User stack |
 | Win 7 | `0x8000000000000` | `0x800000` | `0x800`/`0x900` | NO | Graphics / input |
@@ -38,7 +38,7 @@ Shared RAM control regions below `0x20000`:
 - `0x1F000..0x1FFFF`: Userspace Window Manager shared state (`wm_state_t`, cleared in `ksys_init()`)
 - `0x00200..0x003FF`: Preemptive `SPAWN_PREEMPT` per-task argv staging (8 × `64w`)
 
-On compact systems with less than 256K shared words, the cache uses 96 slots (`0x2000..0x7FFF`) and up to seven 4K-word user banks occupy `0x8000..0xEFFF`; MEX2 execution is disabled there. Larger systems use 223 cache slots (`0x2000..0xFEFF`). The lock remains at `0xFFFF`. From 256K to 1.25M words, the top `0x8000` words hold worker images and the preceding `0x10000` words hold 4K-word banks. From 1.25M to 16M words, the top `0x20000` words hold worker images and the preceding `0x20000` words hold architecture-sized banks. Executable slots end before the bank pool.
+On compact systems with less than 256K shared words, the cache uses 80 slots (`0x3000..0x7FFF`) and up to seven 4K-word user banks occupy `0x8000..0xEFFF`; MEX2 execution is disabled there. Larger systems use 207 cache slots (`0x3000..0xFEFF`). The 512-inode MFS3+ table occupies `0x1000..0x2FFF` (`32` disk sectors, `data_start=35`) with packed `mode`/`uid`/`gid` metadata, symlinks, named FIFOs, sparse reads, `ftruncate`, and superblock clean flag + checksum (`fsck`). The lock remains at `0xFFFF`. From 256K to 1.25M words, the top `0x8000` words hold worker images and the preceding `0x10000` words hold 4K-word banks. From 1.25M to 16M words, the top `0x20000` words hold worker images and the preceding `0x20000` words hold architecture-sized banks. Executable slots end before the bank pool.
 
 ### Architecture-Scaled Process Table, Stacks & User Banks
 | Subsystem | MAYN64 (`__MAYN64__`) | MAYN32 (`__MAYN32__`) |

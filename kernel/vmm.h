@@ -14,9 +14,11 @@
 #define VMM_USER_FIRST  8
 #endif
 
-#define MFS_WIN         4
-#define MFS_WIN_BASE    (5 * WIN_SIZE)
-#define USER_WIN_A      5
+#define MFS_WIN          4
+#define MFS_WIN_BASE     (5 * WIN_SIZE)
+#define MFS_CACHE_SH_OFF 0x3000 /* SHRAM 0x3000..0xFEFF (above 512-inode table 0x1000..0x2FFF) */
+#define VMM_OWNER_SHM    (-3)
+#define USER_WIN_A       5
 #define USER_WIN_A_BASE (6 * WIN_SIZE)
 #define USER_WIN_B      6
 #define USER_WIN_B_BASE (7 * WIN_SIZE)
@@ -33,7 +35,9 @@ void vmm_init(void);
 int  vmm_bank_alloc(int owner_pid);
 int  vmm_bank_words(void);
 int  vmm_bank_free(int bank_id);
+int  vmm_bank_free_owned(int bank_id, int owner_pid);
 int  vmm_bank_sh_off(int bank_id);
 int  vmm_map_user_bank(int slot, int bank_id);
+int  vmm_map_user_bank_owned(int slot, int bank_id, int owner_pid);
 
 #endif

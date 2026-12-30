@@ -214,7 +214,7 @@ void sh_reap_jobs(sh_t *sh, int notify) {
             int st = 0;
             int r = waitpid(j->pid, &st, WNOHANG);
             if (r > 0) {
-                j->rc = WEXITSTATUS(st);
+                j->rc = WIFSIGNALED(st) ? (128 + WTERMSIG(st)) : WEXITSTATUS(st);
                 j->state = 2;
                 if (notify && !j->notified) {
                     dprintf(STDERR_FILENO, "[%d]  Done (%d)  %s\n", j->id, j->rc, j->cmd);

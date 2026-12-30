@@ -28,6 +28,7 @@
 #define SMP_KIND_MEXE    1
 #define SMP_KIND_FN      2
 #define SMP_KIND_USER_FN 3
+#define SMP_KIND_MEX2    4
 
 void drv_smp_boot_all(void);
 void smp_ap_main(void);
@@ -46,6 +47,7 @@ int  smp_spawn_fn(int fn_entry, int arg0, int arg1, const char *name);
 int  smp_spawn_fn_ex(int fn_entry, int arg0, int arg1, int prio, int res_mask, const char *name);
 int  smp_spawn_user_fn(int fn_entry, int arg0, int user_sh_off, int prio, int res_mask, const char *name);
 int  smp_spawn_mexe(int mfs_slot, int mfs_size, const char *name);
+int  smp_spawn_mex2(int entry, int sh_off, int slot, const char *name);
 int  smp_wait_slot(int slot, int *out_rc, int *out_cid);
 
 #endif

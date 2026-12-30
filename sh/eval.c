@@ -318,7 +318,7 @@ static int eval_cmd(sh_t *sh, ast_t *node, int in_bg) {
     } else {
         int status = 0;
         waitpid(pid, &status, 0);
-        rc = WEXITSTATUS(status);
+        rc = WIFSIGNALED(status) ? (128 + WTERMSIG(status)) : WEXITSTATUS(status);
     }
 
 cleanup:

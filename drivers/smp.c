@@ -102,7 +102,7 @@ void drv_smp_boot_all(void) {
 void smp_ap_main(void) {
     int cid = hw_core_id();
     mux_map(SHRAM_WIN, TILE_SHRAM, 0);
-    mux_map(MFS_WIN, TILE_SHRAM, 0x2000);
+    mux_map(MFS_WIN, TILE_SHRAM, MFS_CACHE_SH_OFF);
     io_reset();
 
     smp_mark_core_state(cid, SMP_CORE_IDLE);
@@ -169,6 +169,9 @@ void smp_ap_main(void) {
         if (kind == SMP_KIND_FN) {
             g_ap_arg0 = arg0;
             g_ap_arg1 = arg1;
+            rc = call_addr(target);
+        } else if (kind == SMP_KIND_MEX2) {
+            mux_map(USER_WIN_A, TILE_SHRAM, arg0);
             rc = call_addr(target);
         } else if (kind == SMP_KIND_USER_FN) {
             mux_map(USER_WIN_A, TILE_SHRAM, arg1);
@@ -270,6 +273,14 @@ int smp_spawn_fn(int fn_entry, int arg0, int arg1, const char *name) {
 }
 
 static int g_smp_stage_next;
+
+int smp_spawn_mex2(int entry, int sh_off, int slot, const char *name) {
+    int s = smp_enqueue(SMP_KIND_MEX2, entry, sh_off, slot, 1, 0, name);
+    if (s >= 0) {
+        poke(SMP_RQ_BASE + s * 16 + 10, slot & 0xFFFF);
+    }
+    return s;
+}
 
 int smp_spawn_mexe(int ino, int mfs_size, const char *name) {
     if (ino <= 0 || mfs_size < MEXE_HDR_WORDS || mfs_size > 512) return -1;

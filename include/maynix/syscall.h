@@ -23,6 +23,8 @@
 #define FT_DIR         2
 #define FT_DEV         3
 #define FT_BIN         4
+#define FT_SYMLINK     5
+#define FT_FIFO        6
 
 /* Syscall numbers */
 #define SYS_EXIT       1
@@ -78,6 +80,40 @@
 #define SYS_THREAD     56
 #define SYS_SMP_JOB    57
 #define SYS_PTY        58
+#define SYS_SYMLINK    59
+#define SYS_READLINK   60
+#define SYS_LSTAT      61
+#define SYS_CHMOD      62
+#define SYS_CHOWN      63
+#define SYS_FTRUNCATE  64
+#define SYS_MKFIFO     65
+#define SYS_FSCTL      66
+#define SYS_SLEEP      67
+#define SYS_YIELD      68
+#define SYS_SIGNAL     69
+#define SYS_SIGMASK    70
+#define SYS_NICE       71
+#define SYS_SHM        72
+#define SYS_GETUID     73
+#define SYS_SETUID     74
+#define SYS_GETGID     75
+#define SYS_SETGID     76
+
+/* FSCTL opcodes */
+#define FSCTL_FSCK_CHECK     0
+#define FSCTL_FSCK_REPAIR    1
+#define FSCTL_STAT_CACHE     2
+
+/* SHM opcodes */
+#define SHM_OP_OPEN          0
+#define SHM_OP_ATTACH        1
+#define SHM_OP_DETACH        2
+#define SHM_OP_UNLINK        3
+
+/* SIGMASK how values */
+#define SIG_BLOCK            0
+#define SIG_UNBLOCK          1
+#define SIG_SETMASK          2
 
 /* PTY opcodes */
 #define PTY_OP_OPEN    0
@@ -117,6 +153,7 @@
 #define SPAWN_PREEMPT  2
 #define SPAWN_NOWAIT   4
 #define WNOHANG        1
+#define WUNTRACED      2
 
 #define SEEK_SET       0
 #define SEEK_CUR       1
@@ -126,7 +163,21 @@ typedef struct {
     int type;
     int size;
     int ino;
+    int mode;
+    int uid;
+    int gid;
 } mstat_t;
+
+typedef struct {
+    int clean;
+    int inodes_used;
+    int blocks_used;
+    int bad_ptrs;
+    int dup_blks;
+    int orphans;
+    int bmp_fixes;
+    int sb_bad;
+} fsck_info_t;
 
 typedef struct {
     int pid;

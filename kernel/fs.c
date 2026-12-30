@@ -9,11 +9,57 @@ mfs_inode_t *g_inodes;
 int g_cwd;
 int g_mfs_total_blks;
 int g_mfs_used_blks;
-int g_mfs_disk_mode; /* 1=backed by Block Disk Tile 0x400, 0=96-block SHRAM ramdisk */
-#define ACTIVE_CACHE_SLOTS ((g_hw.shram_words < 0x40000) ? 96 : MFS_CACHE_SLOTS)
+int g_mfs_disk_mode; /* 1=backed by Block Disk Tile 0x400, 0=SHRAM ramdisk */
+int g_mfs_ino_lba;
+int g_mfs_data_start;
+int g_mfs_max_inodes;
+int g_mfs_dirty;
+int g_mfs_unclean;
+static int g_mfs_sync_gen;
+#define ACTIVE_CACHE_SLOTS ((g_hw.shram_words < 0x40000) ? 80 : MFS_CACHE_SLOTS)
 
 /* Block allocation bitmap in SHRAM Bank 0 (512 words * 32 bits = 16,384 blocks!) */
 static int *g_bmp;
+static int g_fsck_bmp[MFS_BMP_WORDS];
+
+static int mfs_sb_checksum(const int *sb) {
+    int h = 0x13572468;
+    int i;
+    for (i = 0; i < 8; i++) {
+        h = (h * 33 + (sb[i] & 0xFFFFFFFF)) & 0x7FFFFFFF;
+    }
+    return h;
+}
+
+int mfs_default_mode(int ftype) {
+    if (ftype == FT_DIR)     return 0755;
+    if (ftype == FT_BIN)     return 0755;
+    if (ftype == FT_SYMLINK) return 0777;
+    if (ftype == FT_DEV)     return 0666;
+    if (ftype == FT_FIFO)    return 0644;
+    return 0644;
+}
+
+int mfs_ino_mode(int ino) {
+    if (ino < 0 || ino >= MFS_MAX_INODES || !g_inodes[ino].used) return 0;
+    int m = g_inodes[ino].meta;
+    if (m & MFS_META_VALID) return m & 0xFFF;
+    return mfs_default_mode(g_inodes[ino].type);
+}
+
+int mfs_ino_uid(int ino) {
+    if (ino < 0 || ino >= MFS_MAX_INODES || !g_inodes[ino].used) return 0;
+    int m = g_inodes[ino].meta;
+    if (m & MFS_META_VALID) return (m >> 12) & 255;
+    return 0;
+}
+
+int mfs_ino_gid(int ino) {
+    if (ino < 0 || ino >= MFS_MAX_INODES || !g_inodes[ino].used) return 0;
+    int m = g_inodes[ino].meta;
+    if (m & MFS_META_VALID) return (m >> 20) & 255;
+    return 0;
+}
 
 void mfs_ino_get_name(int ino, char *out) {
     int k;
@@ -40,14 +86,14 @@ void mfs_ino_set_name(int ino, const char *name) {
     }
 }
 
-/* 96-slot Write-Back LRU Block Cache in SHRAM Banks 2..7 (MFS_WIN_BASE) */
+/* Write-Back LRU Block Cache in SHRAM (MFS_WIN_BASE -> SHRAM MFS_CACHE_SH_OFF) */
 static int g_cache_blk[MFS_CACHE_SLOTS];
 static int g_cache_dirty[MFS_CACHE_SLOTS];
 static int g_cache_age[MFS_CACHE_SLOTS];
 static int g_cache_tick;
 
 static int *cache_slot_ptr(int slot) {
-    vmm_map_win(MFS_WIN, TILE_SHRAM, 0x2000);
+    vmm_map_win(MFS_WIN, TILE_SHRAM, MFS_CACHE_SH_OFF);
     return (int *)(MFS_WIN_BASE + slot * MFS_BLK_WORDS);
 }
 
@@ -57,7 +103,7 @@ static void disk_read_sector(int lba, int *dst) {
     poke(BLK_CMD, 1);
     int d = (int)dst;
     if (d >= MFS_WIN_BASE && d < MFS_WIN_BASE + MFS_CACHE_SLOTS * MFS_BLK_WORDS) {
-        drv_dma_tile_copy(TILE_BLK, 0x100, TILE_SHRAM, 0x2000 + (d - MFS_WIN_BASE), MFS_BLK_WORDS);
+        drv_dma_tile_copy(TILE_BLK, 0x100, TILE_SHRAM, MFS_CACHE_SH_OFF + (d - MFS_WIN_BASE), MFS_BLK_WORDS);
         return;
     }
     int i;
@@ -68,7 +114,7 @@ static void disk_write_sector(int lba, const int *src) {
     vmm_map_win(BLK_WIN, TILE_BLK, 0);
     int s = (int)src;
     if (s >= MFS_WIN_BASE && s < MFS_WIN_BASE + MFS_CACHE_SLOTS * MFS_BLK_WORDS) {
-        drv_dma_tile_copy(TILE_SHRAM, 0x2000 + (s - MFS_WIN_BASE), TILE_BLK, 0x100, MFS_BLK_WORDS);
+        drv_dma_tile_copy(TILE_SHRAM, MFS_CACHE_SH_OFF + (s - MFS_WIN_BASE), TILE_BLK, 0x100, MFS_BLK_WORDS);
     } else {
         int i;
         for (i = 0; i < MFS_BLK_WORDS; i++) poke(BLK_BUF + i, src[i]);
@@ -142,7 +188,7 @@ static void bmp_set(int blk, int v) {
 static int g_blk_hint;
 
 static int blk_alloc(void) {
-    int start = g_mfs_disk_mode ? MFS_DATA_START : 0;
+    int start = g_mfs_disk_mode ? g_mfs_data_start : 0;
     int lim   = g_mfs_disk_mode ? g_mfs_total_blks : ACTIVE_CACHE_SLOTS;
     if (g_blk_hint < start || g_blk_hint >= lim) g_blk_hint = start;
     int pass, b = g_blk_hint, end = lim;
@@ -154,6 +200,7 @@ static int blk_alloc(void) {
             }
             if (!bmp_is_set(b)) {
                 bmp_set(b, 1);
+                g_mfs_dirty = 1;
                 g_blk_hint = b + 1;
                 cache_get(b, 1, 1);
                 return b;
@@ -167,9 +214,10 @@ static int blk_alloc(void) {
 }
 
 static void blk_free(int b) {
-    int start = g_mfs_disk_mode ? MFS_DATA_START : 0;
+    int start = g_mfs_disk_mode ? g_mfs_data_start : 0;
     if (b >= start && b < g_mfs_total_blks) {
         bmp_set(b, 0);
+        g_mfs_dirty = 1;
         if (b < g_blk_hint) g_blk_hint = b;
     }
 }
@@ -285,6 +333,94 @@ int mfs_truncate(int ino) {
     free_ind2_blk(g_inodes[ino].indirect2);
     g_inodes[ino].indirect2 = -1;
     g_inodes[ino].size = 0;
+    g_mfs_dirty = 1;
+    return 0;
+}
+
+int mfs_truncate_len(int ino, int new_size) {
+    if (ino <= 0 || ino >= MFS_MAX_INODES || !g_inodes[ino].used) return -1;
+    if (new_size < 0) return -1;
+    if (new_size == 0) return mfs_truncate(ino);
+    int old_size = g_inodes[ino].size;
+    if (new_size >= old_size) {
+        g_inodes[ino].size = new_size;
+        g_mfs_dirty = 1;
+        return 0;
+    }
+    /* Zero tail of partial last block */
+    int last_off = new_size & 255;
+    if (last_off != 0) {
+        int last_bidx = new_size >> 8;
+        int phys = mfs_inode_get_blk(ino, last_bidx, 0);
+        if (phys >= 0) {
+            int *p = cache_get(phys, 1, 0);
+            if (p) {
+                int k;
+                for (k = last_off; k < MFS_BLK_WORDS; k++) p[k] = 0;
+            }
+        }
+    }
+    int keep_blks = (new_size + MFS_BLK_WORDS - 1) >> 8;
+    int i;
+    /* Direct blocks */
+    for (i = keep_blks; i < MFS_DIRECT_BLKS; i++) {
+        if (g_inodes[ino].direct[i] >= 0) {
+            blk_free(g_inodes[ino].direct[i]);
+            g_inodes[ino].direct[i] = -1;
+        }
+    }
+    /* Single indirect block */
+    int ind = g_inodes[ino].indirect;
+    if (ind >= 0) {
+        if (keep_blks <= MFS_DIRECT_BLKS) {
+            free_ind_blk(ind);
+            g_inodes[ino].indirect = -1;
+        } else {
+            int rel_keep = keep_blks - MFS_DIRECT_BLKS;
+            if (rel_keep < MFS_BLK_WORDS) {
+                int *ip = cache_get(ind, 1, 0);
+                if (ip) {
+                    for (i = rel_keep; i < MFS_BLK_WORDS; i++) {
+                        if (ip[i] >= 0) { blk_free(ip[i]); ip[i] = -1; }
+                    }
+                }
+            }
+        }
+    }
+    /* Double indirect block */
+    int ind2 = g_inodes[ino].indirect2;
+    if (ind2 >= 0) {
+        int base2 = MFS_DIRECT_BLKS + MFS_BLK_WORDS;
+        if (keep_blks <= base2) {
+            free_ind2_blk(ind2);
+            g_inodes[ino].indirect2 = -1;
+        } else {
+            int rel2 = keep_blks - base2;
+            int keep_l1 = rel2 >> 8;
+            int keep_l2 = rel2 & 255;
+            for (i = keep_l1; i < MFS_BLK_WORDS; i++) {
+                int *ip2 = cache_get(ind2, 0, 0);
+                if (!ip2) break;
+                int sub = ip2[i];
+                if (sub < 0) continue;
+                if (i == keep_l1 && keep_l2 > 0) {
+                    int *ip1 = cache_get(sub, 1, 0);
+                    if (ip1) {
+                        int j;
+                        for (j = keep_l2; j < MFS_BLK_WORDS; j++) {
+                            if (ip1[j] >= 0) { blk_free(ip1[j]); ip1[j] = -1; }
+                        }
+                    }
+                } else {
+                    free_ind_blk(sub);
+                    ip2 = cache_get(ind2, 1, 0);
+                    if (ip2) ip2[i] = -1;
+                }
+            }
+        }
+    }
+    g_inodes[ino].size = new_size;
+    g_mfs_dirty = 1;
     return 0;
 }
 
@@ -301,7 +437,12 @@ int mfs_read_at(int ino, int off, int *out, int len) {
         int chunk = MFS_BLK_WORDS - boff;
         if (chunk > len - done) chunk = len - done;
         int phys = mfs_inode_get_blk(ino, bidx, 0);
-        if (phys < 0) break;
+        if (phys < 0) {
+            int k;
+            for (k = 0; k < chunk; k++) out[done + k] = 0;
+            done += chunk;
+            continue;
+        }
         int *p = cache_get(phys, 0, 0);
         if (!p) break;
         int k;
@@ -330,6 +471,7 @@ int mfs_write_at(int ino, int off, const int *in, int len) {
         done += chunk;
     }
     if (off + done > g_inodes[ino].size) g_inodes[ino].size = off + done;
+    if (done > 0) g_mfs_dirty = 1;
     return done;
 }
 
@@ -346,7 +488,12 @@ int mfs_read_bytes(int ino, int off, char *out, int len) {
         int chunk = MFS_BLK_WORDS - boff;
         if (chunk > len - done) chunk = len - done;
         int phys = mfs_inode_get_blk(ino, bidx, 0);
-        if (phys < 0) break;
+        if (phys < 0) {
+            int k;
+            for (k = 0; k < chunk; k++) out[done + k] = 0;
+            done += chunk;
+            continue;
+        }
         int *p = cache_get(phys, 0, 0);
         if (!p) break;
         int k;
@@ -375,6 +522,7 @@ int mfs_write_bytes(int ino, int off, const char *in, int len) {
         done += chunk;
     }
     if (off + done > g_inodes[ino].size) g_inodes[ino].size = off + done;
+    if (done > 0) g_mfs_dirty = 1;
     return done;
 }
 
@@ -390,7 +538,7 @@ static void inode_clear(int ino) {
     for (i = 0; i < MFS_DIRECT_BLKS; i++) g_inodes[ino].direct[i] = -1;
     g_inodes[ino].indirect  = -1;
     g_inodes[ino].indirect2 = -1;
-    g_inodes[ino].reserved  = 0;
+    g_inodes[ino].meta      = 0;
     for (i = 0; i < 4; i++) g_inodes[ino].name_w[i] = 0;
 }
 
@@ -414,7 +562,8 @@ static int mfs_find_child(int dir_ino, const char *name) {
     return -1;
 }
 
-int mfs_resolve(int start_dir, const char *path) {
+static int mfs_resolve_ex(int start_dir, const char *path, int follow_final, int depth) {
+    if (depth > 8) return -40; /* -ELOOP */
     if (!path || path[0] == 0) return start_dir;
     int cur = (path[0] == '/') ? 0 : start_dir;
     int pos = (path[0] == '/') ? 1 : 0;
@@ -428,14 +577,35 @@ int mfs_resolve(int start_dir, const char *path) {
             pos++;
         }
         comp[clen] = 0;
+        int tail = pos;
+        while (path[tail] == '/') tail++;
+        int is_last = (path[tail] == 0);
         if (k_strcmp(comp, ".") == 0) continue;
         if (k_strcmp(comp, "..") == 0) { cur = g_inodes[cur].parent; continue; }
         if (g_inodes[cur].type != FT_DIR) return -1;
         int next = mfs_find_child(cur, comp);
         if (next < 0) return -1;
-        cur = next;
+        if (g_inodes[next].type == FT_SYMLINK && (!is_last || follow_final)) {
+            char target[128];
+            int tlen = mfs_read_bytes(next, 0, target, 127);
+            if (tlen < 0) return -1;
+            target[tlen] = 0;
+            int resolved = mfs_resolve_ex(cur, target, 1, depth + 1);
+            if (resolved < 0) return resolved;
+            cur = resolved;
+        } else {
+            cur = next;
+        }
     }
     return cur;
+}
+
+int mfs_resolve(int start_dir, const char *path) {
+    return mfs_resolve_ex(start_dir, path, 1, 0);
+}
+
+int mfs_resolve_nofollow(int start_dir, const char *path) {
+    return mfs_resolve_ex(start_dir, path, 0, 0);
 }
 
 static int mfs_resolve_parent(int start_dir, const char *path, char *leaf_out) {
@@ -449,15 +619,79 @@ static int mfs_resolve_parent(int start_dir, const char *path, char *leaf_out) {
         k_strncpy(leaf_out, path, MFS_NAME_MAX);
         return start_dir;
     }
-    static char dirbuf[64];
+    char dirbuf[128];
     int dlen = (slash == 0) ? 1 : slash;
-    if (dlen > 63) dlen = 63;
+    if (dlen > 127) dlen = 127;
     for (i = 0; i < dlen; i++) dirbuf[i] = path[i];
     dirbuf[dlen] = 0;
     int j = 0;
     for (i = slash + 1; i < len && j < MFS_NAME_MAX - 1; i++) leaf_out[j++] = path[i];
     leaf_out[j] = 0;
     return mfs_resolve(start_dir, dirbuf);
+}
+
+int mfs_symlink(int start_dir, const char *target, const char *linkpath) {
+    if (!target || !linkpath || !target[0] || !linkpath[0]) return -1;
+    char leaf[MFS_NAME_MAX];
+    int p = mfs_resolve_parent(start_dir, linkpath, leaf);
+    if (p < 0 || g_inodes[p].type != FT_DIR || leaf[0] == 0) return -1;
+    if (mfs_find_child(p, leaf) >= 0) return -1;
+    int ino = mfs_alloc_inode();
+    if (ino < 0) return -1;
+    g_inodes[ino].used = 1;
+    g_inodes[ino].type = FT_SYMLINK;
+    g_inodes[ino].parent = p;
+    g_inodes[ino].meta = MFS_PACK_META(mfs_default_mode(FT_SYMLINK), 0, 0);
+    mfs_ino_set_name(ino, leaf);
+    int len = k_strlen(target);
+    if (len > 127) len = 127;
+    mfs_write_bytes(ino, 0, target, len);
+    g_mfs_dirty = 1;
+    return ino;
+}
+
+int mfs_readlink(int start_dir, const char *path, char *out, int cap) {
+    if (!path || !out || cap <= 1) return -1;
+    int ino = mfs_resolve_nofollow(start_dir, path);
+    if (ino < 0 || g_inodes[ino].type != FT_SYMLINK) return -1;
+    int want = g_inodes[ino].size;
+    if (want > cap - 1) want = cap - 1;
+    int got = mfs_read_bytes(ino, 0, out, want);
+    if (got < 0) return -1;
+    out[got] = 0;
+    return got;
+}
+
+int mfs_chmod(int start_dir, const char *path, int mode) {
+    int ino = mfs_resolve(start_dir, path);
+    if (ino < 0) return -1;
+    int uid = mfs_ino_uid(ino);
+    int gid = mfs_ino_gid(ino);
+    g_inodes[ino].meta = MFS_PACK_META(mode & 0xFFF, uid, gid);
+    g_mfs_dirty = 1;
+    return 0;
+}
+
+int mfs_chown(int start_dir, const char *path, int uid, int gid) {
+    int ino = mfs_resolve(start_dir, path);
+    if (ino < 0) return -1;
+    int mode = mfs_ino_mode(ino);
+    if (uid < 0) uid = mfs_ino_uid(ino);
+    if (gid < 0) gid = mfs_ino_gid(ino);
+    g_inodes[ino].meta = MFS_PACK_META(mode, uid, gid);
+    g_mfs_dirty = 1;
+    return 0;
+}
+
+int mfs_check_perm(int ino, int uid, int gid, int want) {
+    if (uid == 0) return 0;
+    if (ino < 0 || ino >= MFS_MAX_INODES || !g_inodes[ino].used) return -1;
+    int mode = mfs_ino_mode(ino);
+    int bits;
+    if (uid == mfs_ino_uid(ino))      bits = (mode >> 6) & 7;
+    else if (gid == mfs_ino_gid(ino)) bits = (mode >> 3) & 7;
+    else                              bits = mode & 7;
+    return ((bits & want) == want) ? 0 : -13; /* -EACCES */
 }
 
 int mfs_mkdir(int start_dir, const char *path) {
@@ -471,7 +705,9 @@ int mfs_mkdir(int start_dir, const char *path) {
     g_inodes[ino].used = 1;
     g_inodes[ino].type = FT_DIR;
     g_inodes[ino].parent = p;
+    g_inodes[ino].meta = MFS_PACK_META(mfs_default_mode(FT_DIR), 0, 0);
     mfs_ino_set_name(ino, leaf);
+    g_mfs_dirty = 1;
     return ino;
 }
 
@@ -484,7 +720,8 @@ int mfs_create(int start_dir, const char *path, int ftype) {
         if (g_inodes[ex].type == FT_DIR) return -1;
         mfs_truncate(ex);
         g_inodes[ex].type = ftype;
-        g_inodes[ex].reserved = 0;
+        g_inodes[ex].meta = MFS_PACK_META(mfs_default_mode(ftype), mfs_ino_uid(ex), mfs_ino_gid(ex));
+        g_mfs_dirty = 1;
         return ex;
     }
     int ino = mfs_alloc_inode();
@@ -492,7 +729,9 @@ int mfs_create(int start_dir, const char *path, int ftype) {
     g_inodes[ino].used = 1;
     g_inodes[ino].type = ftype;
     g_inodes[ino].parent = p;
+    g_inodes[ino].meta = MFS_PACK_META(mfs_default_mode(ftype), 0, 0);
     mfs_ino_set_name(ino, leaf);
+    g_mfs_dirty = 1;
     return ino;
 }
 
@@ -512,7 +751,7 @@ int mfs_append_text(int ino, const char *text) {
 }
 
 int mfs_unlink(int start_dir, const char *path) {
-    int ino = mfs_resolve(start_dir, path);
+    int ino = mfs_resolve_nofollow(start_dir, path);
     if (ino <= 0) return -1;
     if (g_inodes[ino].type == FT_DIR) {
         int i;
@@ -522,11 +761,12 @@ int mfs_unlink(int start_dir, const char *path) {
     }
     mfs_truncate(ino);
     inode_clear(ino);
+    g_mfs_dirty = 1;
     return 0;
 }
 
 int mfs_rename(int start_dir, const char *oldp, const char *newp) {
-    int ino = mfs_resolve(start_dir, oldp);
+    int ino = mfs_resolve_nofollow(start_dir, oldp);
     if (ino <= 0) return -1;
     char leaf[MFS_NAME_MAX];
     int pdir = mfs_resolve_parent(start_dir, newp, leaf);
@@ -535,27 +775,145 @@ int mfs_rename(int start_dir, const char *oldp, const char *newp) {
     if (ex > 0 && ex != ino) mfs_unlink(pdir, leaf);
     g_inodes[ino].parent = pdir;
     mfs_ino_set_name(ino, leaf);
+    g_mfs_dirty = 1;
     return 0;
 }
 
 void mfs_pwd_str(int dir_ino, char *out) {
     if (dir_ino == 0) { out[0] = '/'; out[1] = 0; return; }
-    int chain[8], depth = 0, cur = dir_ino;
-    while (cur != 0 && depth < 8) { chain[depth++] = cur; cur = g_inodes[cur].parent; }
+    int chain[16], depth = 0, cur = dir_ino;
+    while (cur != 0 && depth < 16) { chain[depth++] = cur; cur = g_inodes[cur].parent; }
     int pos = 0, i;
     char nm[MFS_NAME_MAX];
     for (i = depth - 1; i >= 0; i--) {
         out[pos++] = '/';
         mfs_ino_get_name(chain[i], nm);
         int j = 0;
-        while (nm[j] && pos < 62) out[pos++] = nm[j++];
+        while (nm[j] && pos < 126) out[pos++] = nm[j++];
     }
     out[pos] = 0;
 }
 
 /* -------------------------------------------------------------------------- */
-/* MFS3 Disk Sync & Mount (Superblock + Bitmap + 16-Sector Inode Table)       */
+/* MFS3+ Disk Sync, Mount & fsck (Superblock + Bitmap + Inode Table)          */
 /* -------------------------------------------------------------------------- */
+static void fsck_mark_blk(int b, fsck_info_t *info) {
+    int start = g_mfs_disk_mode ? g_mfs_data_start : 0;
+    int lim = g_mfs_disk_mode ? g_mfs_total_blks : ACTIVE_CACHE_SLOTS;
+    if (b < start || b >= lim) {
+        info->bad_ptrs++;
+        return;
+    }
+    int w = b >> 5, bit = 1 << (b & 31);
+    if (g_fsck_bmp[w] & bit) {
+        info->dup_blks++;
+    } else {
+        g_fsck_bmp[w] |= bit;
+        info->blocks_used++;
+    }
+}
+
+int mfs_fsck(int repair, fsck_info_t *out) {
+    fsck_info_t info;
+    info.clean = 1;
+    info.inodes_used = 0;
+    info.blocks_used = 0;
+    info.bad_ptrs = 0;
+    info.dup_blks = 0;
+    info.orphans = 0;
+    info.bmp_fixes = 0;
+    info.sb_bad = g_mfs_unclean ? 1 : 0;
+
+    int i, k;
+    for (i = 0; i < MFS_BMP_WORDS; i++) g_fsck_bmp[i] = 0;
+    if (g_mfs_disk_mode) {
+        for (i = 0; i < g_mfs_data_start && i < g_mfs_total_blks; i++) {
+            g_fsck_bmp[i >> 5] |= (1 << (i & 31));
+            info.blocks_used++;
+        }
+    }
+
+    int max_ino = (g_mfs_max_inodes > 0 && g_mfs_max_inodes <= MFS_MAX_INODES) ? g_mfs_max_inodes : MFS_MAX_INODES;
+    for (i = 0; i < max_ino; i++) {
+        if (!g_inodes[i].used) continue;
+        info.inodes_used++;
+        if (i > 0) {
+            int p = g_inodes[i].parent;
+            if (p < 0 || p >= max_ino || !g_inodes[p].used || g_inodes[p].type != FT_DIR) {
+                info.orphans++;
+                if (repair) g_inodes[i].parent = 0;
+            }
+        }
+        for (k = 0; k < MFS_DIRECT_BLKS; k++) {
+            int b = g_inodes[i].direct[k];
+            if (b >= 0) fsck_mark_blk(b, &info);
+        }
+        int ind = g_inodes[i].indirect;
+        if (ind >= 0) {
+            int start = g_mfs_disk_mode ? g_mfs_data_start : 0;
+            int lim = g_mfs_disk_mode ? g_mfs_total_blks : ACTIVE_CACHE_SLOTS;
+            fsck_mark_blk(ind, &info);
+            if (ind >= start && ind < lim) {
+                int *ip = cache_get(ind, 0, 0);
+                if (ip) {
+                    int j;
+                    for (j = 0; j < MFS_BLK_WORDS; j++) {
+                        if (ip[j] >= 0) fsck_mark_blk(ip[j], &info);
+                    }
+                }
+            }
+        }
+        int ind2 = g_inodes[i].indirect2;
+        if (ind2 >= 0) {
+            int start = g_mfs_disk_mode ? g_mfs_data_start : 0;
+            int lim = g_mfs_disk_mode ? g_mfs_total_blks : ACTIVE_CACHE_SLOTS;
+            fsck_mark_blk(ind2, &info);
+            if (ind2 >= start && ind2 < lim) {
+                int j1;
+                for (j1 = 0; j1 < MFS_BLK_WORDS; j1++) {
+                    int *ip2 = cache_get(ind2, 0, 0);
+                    if (!ip2) break;
+                    int sub = ip2[j1];
+                    if (sub < 0) continue;
+                    fsck_mark_blk(sub, &info);
+                    if (sub >= start && sub < lim) {
+                        int *ip1 = cache_get(sub, 0, 0);
+                        if (ip1) {
+                            int j2;
+                            for (j2 = 0; j2 < MFS_BLK_WORDS; j2++) {
+                                if (ip1[j2] >= 0) fsck_mark_blk(ip1[j2], &info);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    int lim = g_mfs_disk_mode ? g_mfs_total_blks : ACTIVE_CACHE_SLOTS;
+    for (i = 0; i < lim; i++) {
+        int want = (g_fsck_bmp[i >> 5] >> (i & 31)) & 1;
+        int have = bmp_is_set(i);
+        if (want != have) {
+            info.bmp_fixes++;
+            if (repair) bmp_set(i, want);
+        }
+    }
+
+    if (info.bad_ptrs || info.dup_blks || info.orphans || info.bmp_fixes || info.sb_bad) {
+        info.clean = 0;
+    }
+
+    if (repair && !info.clean) {
+        g_mfs_used_blks = info.blocks_used;
+        g_mfs_unclean = 0;
+        if (g_mfs_disk_mode) mfs_sync();
+    }
+
+    if (out) k_memcpy(out, &info, (int)sizeof(fsck_info_t));
+    return info.clean ? 0 : 1;
+}
+
 int mfs_sync(void) {
     if (!g_mfs_disk_mode) return -1;
     int base = g_boot_mfs_lba;
@@ -570,33 +928,25 @@ int mfs_sync(void) {
         }
     }
 
-    /* 2. Write Superblock (sector +0) */
+    /* 2. Write 2-Sector Bitmap (sectors +1..+2, 512 words = 16,384 blocks) */
     int sb[MFS_BLK_WORDS];
-    for (i = 0; i < MFS_BLK_WORDS; i++) sb[i] = 0;
-    sb[0] = MFS3_MAGIC;
-    sb[1] = g_mfs_total_blks;
-    sb[2] = 1;
-    sb[3] = MFS_INO_LBA;
-    sb[4] = MFS_DATA_START;
-    sb[5] = MFS_MAX_INODES;
-    sb[6] = MFS_BMP_SECS;
-    disk_write_sector(base + 0, sb);
-
-    /* 3. Write 2-Sector Bitmap (sectors +1..+2, 512 words = 16,384 blocks) */
     int bsec;
     for (bsec = 0; bsec < MFS_BMP_SECS; bsec++) {
         for (i = 0; i < MFS_BLK_WORDS; i++) sb[i] = g_bmp[bsec * MFS_BLK_WORDS + i];
         disk_write_sector(base + 1 + bsec, sb);
     }
 
-    /* 4. Write Inode Table (256 inodes * 16 words = 16 sectors, +3..+18) */
+    /* 3. Write Inode Table (512 inodes * 16 words = 32 sectors, +3..+34) */
+    int ino_lba = (g_mfs_ino_lba > 0) ? g_mfs_ino_lba : MFS_INO_LBA;
+    int max_ino = (g_mfs_max_inodes > 0 && g_mfs_max_inodes <= MFS_MAX_INODES) ? g_mfs_max_inodes : MFS_MAX_INODES;
+    int ino_secs = (max_ino + 15) >> 4;
     int saved = 0;
     int sec;
-    for (sec = 0; sec < MFS_INO_SECS; sec++) {
+    for (sec = 0; sec < ino_secs; sec++) {
         for (i = 0; i < 16; i++) {
             int ino = sec * 16 + i;
             int off = i * 16;
-            int persist = g_inodes[ino].used;
+            int persist = (ino < max_ino) ? g_inodes[ino].used : 0;
             if (persist && ino > 0) saved++;
             sb[off + 0] = persist ? 1 : 0;
             sb[off + 1] = persist ? g_inodes[ino].type : 0;
@@ -605,11 +955,28 @@ int mfs_sync(void) {
             for (k = 0; k < MFS_DIRECT_BLKS; k++) sb[off + 4 + k] = persist ? g_inodes[ino].direct[k] : -1;
             sb[off + 9]  = persist ? g_inodes[ino].indirect : -1;
             sb[off + 10] = persist ? g_inodes[ino].indirect2 : -1;
-            sb[off + 11] = 0;
+            sb[off + 11] = persist ? g_inodes[ino].meta : 0;
             for (k = 0; k < 4; k++) sb[off + 12 + k] = persist ? g_inodes[ino].name_w[k] : 0;
         }
-        disk_write_sector(base + MFS_INO_LBA + sec, sb);
+        disk_write_sector(base + ino_lba + sec, sb);
     }
+
+    /* 4. Write Superblock LAST (sector +0) with clean flag, checksum & generation */
+    for (i = 0; i < MFS_BLK_WORDS; i++) sb[i] = 0;
+    sb[0] = MFS3_MAGIC;
+    sb[1] = g_mfs_total_blks;
+    sb[2] = 1;
+    sb[3] = ino_lba;
+    sb[4] = (g_mfs_data_start > 0) ? g_mfs_data_start : MFS_DATA_START;
+    sb[5] = max_ino;
+    sb[6] = MFS_BMP_SECS;
+    sb[7] = 1; /* clean */
+    sb[8] = mfs_sb_checksum(sb);
+    sb[9] = ++g_mfs_sync_gen;
+    disk_write_sector(base + 0, sb);
+
+    g_mfs_dirty = 0;
+    g_mfs_unclean = 0;
     return saved;
 }
 
@@ -622,15 +989,30 @@ int mfs_mount(void) {
     poke(BLK_CMD, 1);
     if (peek(BLK_STATUS) != 0 || peek(BLK_BUF + 0) != MFS3_MAGIC) return -1;
 
+    int i;
+    for (i = 0; i < 16; i++) sb[i] = peek(BLK_BUF + i);
+
     g_mfs_disk_mode  = 1;
-    g_mfs_total_blks = peek(BLK_BUF + 1);
-    if (g_mfs_total_blks <= MFS_DATA_START || g_mfs_total_blks > MFS_DISK_BLKS) g_mfs_total_blks = MFS_DISK_BLKS;
+    g_mfs_total_blks = sb[1];
+    g_mfs_ino_lba    = (sb[3] > 0) ? sb[3] : MFS_INO_LBA;
+    g_mfs_data_start = (sb[4] > 0) ? sb[4] : MFS_DATA_START;
+    g_mfs_max_inodes = (sb[5] > 0 && sb[5] <= MFS_MAX_INODES) ? sb[5] : MFS_MAX_INODES;
+    if (g_mfs_total_blks <= g_mfs_data_start || g_mfs_total_blks > MFS_DISK_BLKS) {
+        g_mfs_total_blks = MFS_DISK_BLKS;
+    }
+
+    g_mfs_unclean = 0;
+    if (sb[7] != 0 || sb[8] != 0) {
+        if (sb[7] == 0) g_mfs_unclean = 1;
+        if (sb[8] != mfs_sb_checksum(sb)) g_mfs_unclean = 1;
+    }
+    g_mfs_sync_gen = sb[9];
 
     cache_init();
 
     /* Load 2-Sector Bitmap (sectors +1..+2) */
     g_mfs_used_blks = 0;
-    int i, k, bsec;
+    int k, bsec;
     for (bsec = 0; bsec < MFS_BMP_SECS; bsec++) {
         disk_read_sector(base + 1 + bsec, sb);
         for (i = 0; i < MFS_BLK_WORDS; i++) g_bmp[bsec * MFS_BLK_WORDS + i] = sb[i];
@@ -642,32 +1024,37 @@ int mfs_mount(void) {
         inode_clear(i);
     }
 
+    int ino_secs = (g_mfs_max_inodes + 15) >> 4;
     int loaded = 0, sec;
-    for (sec = 0; sec < MFS_INO_SECS; sec++) {
-        disk_read_sector(base + MFS_INO_LBA + sec, sb);
+    for (sec = 0; sec < ino_secs; sec++) {
+        disk_read_sector(base + g_mfs_ino_lba + sec, sb);
         for (i = 0; i < 16; i++) {
             int ino = sec * 16 + i;
+            if (ino >= g_mfs_max_inodes) break;
             int off = i * 16;
             if (!sb[off + 0]) continue;
             if (ino == 0) {
                 g_inodes[0].used = 1; g_inodes[0].type = FT_DIR; g_inodes[0].parent = 0;
+                g_inodes[0].meta = sb[off + 11] ? sb[off + 11] : MFS_PACK_META(0755, 0, 0);
                 mfs_ino_set_name(0, "/");
                 continue;
             }
-            int dst_ino = ino;
-            inode_clear(dst_ino);
-            g_inodes[dst_ino].used      = 1;
-            g_inodes[dst_ino].type      = sb[off + 1];
-            g_inodes[dst_ino].parent    = sb[off + 2];
-            g_inodes[dst_ino].size      = sb[off + 3];
-            for (k = 0; k < MFS_DIRECT_BLKS; k++) g_inodes[dst_ino].direct[k] = sb[off + 4 + k];
-            g_inodes[dst_ino].indirect  = sb[off + 9];
-            g_inodes[dst_ino].indirect2 = sb[off + 10];
-            for (k = 0; k < 4; k++) g_inodes[dst_ino].name_w[k] = sb[off + 12 + k];
+            inode_clear(ino);
+            g_inodes[ino].used      = 1;
+            g_inodes[ino].type      = sb[off + 1];
+            g_inodes[ino].parent    = sb[off + 2];
+            g_inodes[ino].size      = sb[off + 3];
+            for (k = 0; k < MFS_DIRECT_BLKS; k++) g_inodes[ino].direct[k] = sb[off + 4 + k];
+            g_inodes[ino].indirect  = sb[off + 9];
+            g_inodes[ino].indirect2 = sb[off + 10];
+            g_inodes[ino].meta      = sb[off + 11] ? sb[off + 11]
+                                                   : MFS_PACK_META(mfs_default_mode(sb[off + 1]), 0, 0);
+            for (k = 0; k < 4; k++) g_inodes[ino].name_w[k] = sb[off + 12 + k];
             loaded++;
         }
     }
     g_cwd = 0;
+    g_mfs_dirty = 0;
     return loaded;
 }
 
@@ -675,6 +1062,12 @@ void mfs_init_root(void) {
     vmm_map_win(SHRAM_WIN, TILE_SHRAM, 0);
     g_inodes = (mfs_inode_t *)MFS_INO_BASE;
     g_bmp    = (int *)MFS_BMP_BASE;
+    g_mfs_ino_lba    = MFS_INO_LBA;
+    g_mfs_data_start = MFS_DATA_START;
+    g_mfs_max_inodes = MFS_MAX_INODES;
+    g_mfs_dirty      = 0;
+    g_mfs_unclean    = 0;
+    g_mfs_sync_gen   = 0;
     int i;
     for (i = 0; i < MFS_MAX_INODES; i++) inode_clear(i);
     for (i = 0; i < MFS_BMP_WORDS; i++) g_bmp[i] = 0;
@@ -688,10 +1081,11 @@ void mfs_init_root(void) {
     g_mfs_total_blks = g_mfs_disk_mode ? MFS_DISK_BLKS : ACTIVE_CACHE_SLOTS;
     g_mfs_used_blks  = 0;
     if (g_mfs_disk_mode) {
-        for (i = 0; i < MFS_DATA_START; i++) bmp_set(i, 1);
+        for (i = 0; i < g_mfs_data_start; i++) bmp_set(i, 1);
     }
 
     g_inodes[0].used = 1; g_inodes[0].type = FT_DIR; g_inodes[0].parent = 0;
+    g_inodes[0].meta = MFS_PACK_META(0755, 0, 0);
     mfs_ino_set_name(0, "/");
     g_cwd = 0;
 

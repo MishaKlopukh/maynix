@@ -527,7 +527,7 @@ int sh_run_builtin(sh_t *sh, int argc, char **argv) {
         int rc = 0;
         if (argc < 2) {
             int st = 0;
-            while (waitpid(-1, &st, 0) > 0) rc = WEXITSTATUS(st);
+            while (waitpid(-1, &st, 0) > 0) rc = WIFSIGNALED(st) ? (128 + WTERMSIG(st)) : WEXITSTATUS(st);
             int i;
             for (i = 0; i < SH_MAX_JOBS; i++) {
                 if (sh->jobs[i].state == 2) sh->jobs[i].state = 0;
@@ -549,7 +549,7 @@ int sh_run_builtin(sh_t *sh, int argc, char **argv) {
             }
             if (pid > 0) {
                 int st = 0;
-                if (waitpid(pid, &st, 0) > 0) rc = WEXITSTATUS(st);
+                if (waitpid(pid, &st, 0) > 0) rc = WIFSIGNALED(st) ? (128 + WTERMSIG(st)) : WEXITSTATUS(st);
                 else rc = 127;
                 int j;
                 for (j = 0; j < SH_MAX_JOBS; j++) {

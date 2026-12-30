@@ -109,8 +109,8 @@ GAMES64 := $(patsubst %,$(BUILD)/game_%64.mexe,$(GAMES))
 GAMES32 := $(patsubst %,$(BUILD)/game_%32.mexe,$(GAMES))
 
 # Standalone MEX2 Userspace Coreutils, System Utilities, Benchmarks, vi & dis
-BINS_TOOLS := ls cat wc grep head tail cp mv rm mkdir touch stat hexdump diff sort uniq echo man lshw
-SYS_TOOLS  := uname dmesg free df lsmem lstiles ps cores preempt hwbench smpbench schedtest
+BINS_TOOLS := ls cat wc grep head tail cp mv rm mkdir touch stat chmod ln mkfifo fsck hexdump diff sort uniq echo man lshw
+SYS_TOOLS  := uname dmesg free df lsmem lstiles ps cores preempt hwbench smpbench schedtest kfstest
 ALL_USER_BINS := $(BINS_TOOLS) $(SYS_TOOLS) vi dis make
 BINS64 := $(patsubst %,$(BUILD)/bin_%64.mexe,$(ALL_USER_BINS))
 BINS32 := $(patsubst %,$(BUILD)/bin_%32.mexe,$(ALL_USER_BINS))
@@ -240,15 +240,22 @@ test-emu: all
 	@cp $(BUILD)/maynix64.img $(BUILD)/test64.img
 	@cp $(BUILD)/maynix32.img $(BUILD)/test32.img
 	@echo "=== MAYNIX 1.0 (64b, 22 linked .mo + Self-Hosted CC/AS/LD + /bin Tools + vi + 640x480 WM) ==="
-	@printf 'uname\ndmesg\ndf\ncores\nls /bin\nstat /etc/wm.conf\nhexdump /etc/hostname\nvi /tmp/note.txt\niMAYNIX vi works!\033:wq\ncat /tmp/note.txt\ncd /src\ncc hello.c -o /bin/hello\ncc fib.c -o /bin/fib\ncc -O0 opt.c -o /bin/opt0\ncc -O2 opt.c -o /bin/opt2\ncc bank.c -o /bin/bank\ncc full_c.c -o /bin/full_c\ncc bigfs.c -o /bin/bigfs\ncc -c hello.c -o /tmp/h.mo\nld /tmp/h.mo -o /bin/hld\nas add.s -o /bin/add\ndis /bin/add\nhello | wc\nfib &\nopt2 &\nwait\nopt0\nbank\nfull_c\nbigfs\nstat /tmp/big.dat\nhld\nadd\necho $$?\nsmpbench\ncores\nhwbench\nwm\npreempt\nps\ndf\nsync\nhalt\n' | $(EMU64) -n 4 --max-cycles 500000000 -s 16777216 -B $(BUILD)/test64.img --fb-out $(BUILD)/maynix_wm64.ppm -c 0:$(BUILD)/stage1_64.bin | tee $(BUILD)/emu64-test.log
+	@printf 'uname\ndmesg\ndf\nfsck\nkfstest\ncores\nls /bin\nstat /etc/wm.conf\ntouch /tmp/pfile\nchmod 0751 /tmp/pfile\nln -s /tmp/pfile /tmp/plink\nls -l /tmp\nstat /tmp/plink\nhexdump /etc/hostname\nvi /tmp/note.txt\niMAYNIX vi works!\033:wq\ncat /tmp/note.txt\ncd /src\ncc hello.c -o /bin/hello\ncc fib.c -o /bin/fib\ncc -O0 opt.c -o /bin/opt0\ncc -O2 opt.c -o /bin/opt2\ncc bank.c -o /bin/bank\ncc full_c.c -o /bin/full_c\ncc bigfs.c -o /bin/bigfs\ncc -c hello.c -o /tmp/h.mo\nld /tmp/h.mo -o /bin/hld\nas add.s -o /bin/add\ndis /bin/add\nhello | wc\nfib &\nopt2 &\nwait\nopt0\nbank\nfull_c\nbigfs\nstat /tmp/big.dat\nhld\nadd\necho $$?\nsmpbench\ncores\nhwbench\nwm\npreempt\nps\ndf\nfsck\nsync\nhalt\n' | $(EMU64) -n 4 --max-cycles 500000000 -s 16777216 -B $(BUILD)/test64.img --fb-out $(BUILD)/maynix_wm64.ppm -c 0:$(BUILD)/stage1_64.bin | tee $(BUILD)/emu64-test.log
+	@grep -q 'kfstest: ALL PASS' $(BUILD)/emu64-test.log
+	@grep -q 'fsck: clean' $(BUILD)/emu64-test.log
 	@grep -q 'MAYNIX halted' $(BUILD)/emu64-test.log
 	@! grep -E 'exec:|command not found|\[fault\]|FAIL' $(BUILD)/emu64-test.log
 	@echo "=== MAYNIX 1.0 (64b) 2-Stage Reboot Persistence (Auto-Mounted MFS3!) ==="
-	@printf 'lshw\nschedtest\nenv\necho $$PATH\necho $$INCLUDE_DIRS\nexport FOO=maynix_env\necho $$FOO\nunset FOO\nexport PATH=/bin:/tmp\nwm &\nwait\nps\ndf\nman -l\nman ls\nman mde\nman 5 mde.conf\nman 3 stdlib\nman 3 wm\nman -k undo\nls /include/libc\nls /src/kernel\nstat /src/toolchain/maynix_cc.c\nhead /src/apps/spider.c\ncat /tmp/note.txt\nstat /tmp/big.dat\nhello\nfib\nopt2\nbank\nfull_c\nbigfs\nflappy -d\nsnake -d\nmines -d\nsolitaire -d\nspider -d\nterm -d\ncalc -d\nedit -d\nfiles -d\nsysmon -d\nmde -d\nhalt\n' | $(EMU64) -n 4 --max-cycles 500000000 -s 16777216 -B $(BUILD)/test64.img --fb-out $(BUILD)/maynix_mde64.ppm -c 0:$(BUILD)/stage1_64.bin | tee $(BUILD)/emu64-test.log
+	@printf 'lshw\nfsck\nstat /tmp/pfile\nstat /tmp/plink\nschedtest\nenv\necho $$PATH\necho $$INCLUDE_DIRS\nexport FOO=maynix_env\necho $$FOO\nunset FOO\nexport PATH=/bin:/tmp\nwm &\nwait\nps\ndf\nman -l\nman ls\nman mde\nman 5 mde.conf\nman 3 stdlib\nman 3 wm\nman -k undo\nls /include/libc\nls /src/kernel\nstat /src/toolchain/maynix_cc.c\nhead /src/apps/spider.c\ncat /tmp/note.txt\nstat /tmp/big.dat\nhello\nfib\nopt2\nbank\nfull_c\nbigfs\nflappy -d\nsnake -d\nmines -d\nsolitaire -d\nspider -d\nterm -d\ncalc -d\nedit -d\nfiles -d\nsysmon -d\nmde -d\nhalt\n' | $(EMU64) -n 4 --max-cycles 500000000 -s 16777216 -B $(BUILD)/test64.img --fb-out $(BUILD)/maynix_mde64.ppm -c 0:$(BUILD)/stage1_64.bin | tee $(BUILD)/emu64-test.log
+	@grep -q 'fsck: clean' $(BUILD)/emu64-test.log
+	@grep -q 'mode=0751' $(BUILD)/emu64-test.log
+	@grep -q 'type=symlink' $(BUILD)/emu64-test.log
 	@grep -q 'MAYNIX halted' $(BUILD)/emu64-test.log
 	@! grep -E 'exec:|command not found|\[fault\]|FAIL' $(BUILD)/emu64-test.log
 	@echo "=== MAYNIX 1.0 (32b, pure kernel + standalone /bin/* + WM) 2-Stage Boot ==="
-	@printf 'uname\ndmesg\ncc /src/fib.c -o /bin/fib\ncc -O0 /src/opt.c -o /bin/opt0\ncc -O2 /src/opt.c -o /bin/opt2\ncc /src/bank.c -o /bin/bank\ncc /src/full_c.c -o /bin/full_c\nas /src/add.s -o /bin/add\nfib\nopt2\nbank\nfull_c\nadd\necho $$?\nsmpbench\nhwbench\npreempt\nwm\nterm -d\ncalc -d\nedit -d\nfiles -d\nsysmon -d\nmde -d\nhalt\n' | $(EMU32) -n 4 --max-cycles 500000000 -s 2097152 -B $(BUILD)/test32.img -c 0:$(BUILD)/stage1_32.bin | tee $(BUILD)/emu32-test.log
+	@printf 'uname\ndmesg\nfsck\nkfstest\ncc /src/fib.c -o /bin/fib\ncc -O0 /src/opt.c -o /bin/opt0\ncc -O2 /src/opt.c -o /bin/opt2\ncc /src/bank.c -o /bin/bank\ncc /src/full_c.c -o /bin/full_c\nas /src/add.s -o /bin/add\nfib\nopt2\nbank\nfull_c\nadd\necho $$?\nsmpbench\nhwbench\npreempt\nwm\nterm -d\ncalc -d\nedit -d\nfiles -d\nsysmon -d\nmde -d\nhalt\n' | $(EMU32) -n 4 --max-cycles 500000000 -s 2097152 -B $(BUILD)/test32.img -c 0:$(BUILD)/stage1_32.bin | tee $(BUILD)/emu32-test.log
+	@grep -q 'kfstest: ALL PASS' $(BUILD)/emu32-test.log
+	@grep -q 'fsck: clean' $(BUILD)/emu32-test.log
 
 	@grep -q 'wm: 640x480' $(BUILD)/emu32-test.log
 	@grep -q 'term: windowed <libc/wm.h> demo frame OK' $(BUILD)/emu32-test.log
@@ -343,14 +350,16 @@ test-rtl: all
 	@cp $(BUILD)/maynix32.img $(BUILD)/test_rtl32.img
 	@cp $(BUILD)/maynix64.img $(BUILD)/test_rtl64.img
 	@echo "=== MAYNIX 1.0 (32b, 2-Stage Disk Boot + /bin/sh + SMP) on 4-Core Verilator RTL ==="
-	@cd $(MAYN_ROOT) && printf 'uname\necho "rtl32:$$((6*7))"\nsmpbench\ncores\nhwbench\nhalt\n' | build/mayn32_mp_rtl -v -B maynix/build/test_rtl32.img -c 0:maynix/build/stage1_32.bin | tee maynix/build/rtl32-test.log
+	@cd $(MAYN_ROOT) && printf 'uname\nfsck\necho "rtl32:$$((6*7))"\nsmpbench\ncores\nhwbench\nhalt\n' | build/mayn32_mp_rtl -v -B maynix/build/test_rtl32.img -c 0:maynix/build/stage1_32.bin | tee maynix/build/rtl32-test.log
+	@grep -q 'fsck: clean' $(BUILD)/rtl32-test.log
 	@grep -q 'rtl32:42' $(BUILD)/rtl32-test.log
 	@grep -q 'SMP parallel tasks (6 C jobs): sum=91 core_mask=14' $(BUILD)/rtl32-test.log
 	@grep -q 'DMA bank-copy (64w): OK' $(BUILD)/rtl32-test.log
 	@grep -q 'MAYNIX halted' $(BUILD)/rtl32-test.log
 	@! grep -E 'OFFLINE|FAIL|command not found' $(BUILD)/rtl32-test.log
 	@echo "=== MAYNIX 1.0 (64b, 2-Stage Disk Boot + /bin/sh + SMP) on 4-Core Verilator RTL ==="
-	@cd $(MAYN_ROOT) && printf 'uname\necho "rtl64:$$((6*7))"\nsmpbench\ncores\nhwbench\nhalt\n' | build/mayn64_mp_rtl -v -B maynix/build/test_rtl64.img -c 0:maynix/build/stage1_64.bin | tee maynix/build/rtl64-test.log
+	@cd $(MAYN_ROOT) && printf 'uname\nfsck\necho "rtl64:$$((6*7))"\nsmpbench\ncores\nhwbench\nhalt\n' | build/mayn64_mp_rtl -v -B maynix/build/test_rtl64.img -c 0:maynix/build/stage1_64.bin | tee maynix/build/rtl64-test.log
+	@grep -q 'fsck: clean' $(BUILD)/rtl64-test.log
 	@grep -q 'rtl64:42' $(BUILD)/rtl64-test.log
 	@grep -q 'SMP parallel tasks (6 C jobs): sum=91 core_mask=14' $(BUILD)/rtl64-test.log
 	@grep -q 'DMA bank-copy (64w): OK' $(BUILD)/rtl64-test.log

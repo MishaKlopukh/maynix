@@ -33,9 +33,13 @@ const char *strerror(int err) {
         case ENOTDIR: return "Not a directory";
         case EISDIR:  return "Is a directory";
         case EINVAL:  return "Invalid argument";
+        case ENFILE:  return "File table overflow";
         case EMFILE:  return "Too many open files";
+        case ENOSPC:  return "No space left on device";
+        case EPIPE:   return "Broken pipe";
         case ERANGE:  return "Numerical result out of range";
         case ENOSYS:  return "Function not implemented";
+        case ELOOP:   return "Too many levels of symbolic links";
         default:      return "Unknown error";
     }
 }
