@@ -11,6 +11,7 @@ static int g_op;
 static int g_fresh;
 static int g_hist[6];
 static int g_hist_n;
+static int g_full_redraw;
 
 static void calc_push_hist(int v) {
     if (g_hist_n < 6) g_hist[g_hist_n++] = v;
@@ -44,14 +45,7 @@ static void calc_press(int ch) {
     }
 }
 
-static void calc_draw(int wid) {
-    wm_begin_draw(wid);
-    int w = wm_width(), h = wm_height();
-    int c_pan = rgb(22, 32, 48);
-    int c_wht = rgb(245, 250, 255);
-    wm_clear(c_pan);
-
-    /* Display */
+static void calc_draw_display(int w) {
     wm_rect(10, 10, w - 20, 44, rgb(10, 16, 26));
     wm_box(10, 10, w - 20, 44, rgb(56, 92, 140));
     if (g_op) {
@@ -59,8 +53,10 @@ static void calc_draw(int wid) {
         wm_char(w - 28, 16, g_op, rgb(255, 210, 96), rgb(10, 16, 26));
     }
     wm_int(18, 36, g_cur, rgb(100, 248, 168), rgb(10, 16, 26));
+}
 
-    /* 4x5 Keypad scaled to window */
+static void calc_draw_keypad(int w, int h) {
+    int c_wht = rgb(245, 250, 255);
     const char *keys = "789/456*123-C0=+N%< ";
     int kw = sdiv(w - 38, 4);
     int kh = sdiv(h - 90, 5);
@@ -81,6 +77,22 @@ static void calc_draw(int wid) {
             else wm_char(kx + (kw >> 1) - 4, ky + (kh >> 1) - 4, ch, c_wht, col);
         }
     }
+}
+
+static void calc_draw(int wid) {
+    wm_begin_draw(wid);
+    if (wm_skip_draw()) { wm_end_draw(wid); return; }
+    int w = wm_width(), h = wm_height();
+    int c_pan = rgb(22, 32, 48);
+    if (wm_needs_full_redraw()) g_full_redraw = 1;
+    if (g_full_redraw) {
+        wm_clear(c_pan);
+        calc_draw_display(w);
+        calc_draw_keypad(w, h);
+        g_full_redraw = 0;
+    } else {
+        calc_draw_display(w);
+    }
     wm_end_draw(wid);
 }
 
@@ -91,6 +103,7 @@ int main(void) {
         if (a1 && a1[0] == '-' && a1[1] == 'd') demo = 1;
     }
     g_acc = 0; g_cur = 0; g_op = 0; g_fresh = 1; g_hist_n = 0;
+    g_full_redraw = 1;
 
     int wid = wm_create("Calculator", 260, 320);
     if (wid < 0) return 1;
@@ -110,7 +123,7 @@ int main(void) {
         int ev = wm_wait_event(wid);
         int et = ev_type(ev);
         if (et == WM_EV_CLOSE) break;
-        if (et == WM_EV_REDRAW) { calc_draw(wid); continue; }
+        if (et == WM_EV_REDRAW) { g_full_redraw = 1; calc_draw(wid); continue; }
         if (et == WM_EV_KEY) {
             int k = ev_key(ev);
             if (k == 'q' || k == 'Q' || k == KEY_ESC) break;

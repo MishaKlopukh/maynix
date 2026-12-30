@@ -29,6 +29,8 @@ static int g_rev_count;
 static int g_cx;
 static int g_cy;
 static int g_prev_btn;
+static char g_tile_dirty[NCELLS];
+static int g_hud_dirty;
 
 static void mines_reset(void) {
     int i;
@@ -37,6 +39,7 @@ static void mines_reset(void) {
         g_rev[i]  = 0;
         g_flag[i] = 0;
         g_adj[i]  = 0;
+        g_tile_dirty[i] = 1;
     }
     g_started    = 0;
     g_state      = 0;
@@ -44,6 +47,7 @@ static void mines_reset(void) {
     g_rev_count  = 0;
     g_cx         = COLS / 2;
     g_cy         = ROWS / 2;
+    g_hud_dirty  = 1;
 }
 
 static void mines_place(int safe_x, int safe_y) {
@@ -85,22 +89,27 @@ static void mines_reveal(int x, int y) {
 
     if (g_mine[idx]) {
         g_rev[idx] = 1;
+        g_tile_dirty[idx] = 1;
         g_state = 2;
+        g_hud_dirty = 1;
         int i;
-        for (i = 0; i < NCELLS; i++) if (g_mine[i]) g_rev[i] = 1;
+        for (i = 0; i < NCELLS; i++) {
+            if (g_mine[i]) { g_rev[i] = 1; g_tile_dirty[i] = 1; }
+        }
         return;
     }
 
     int qh = 0, qt = 0;
     g_q[qt++] = idx;
     g_rev[idx] = 1;
+    g_tile_dirty[idx] = 1;
     g_rev_count++;
 
     while (qh < qt) {
         int cur = g_q[qh++];
         if (g_adj[cur] != 0) continue;
-        int cx = smod(cur, COLS);
-        int cy = sdiv(cur, COLS);
+        int cx = cur & 15;
+        int cy = cur >> 4;
         int dy, dx;
         for (dy = -1; dy <= 1; dy++) {
             for (dx = -1; dx <= 1; dx++) {
@@ -109,6 +118,7 @@ static void mines_reveal(int x, int y) {
                     int ni = ny * COLS + nx;
                     if (!g_rev[ni] && !g_flag[ni] && !g_mine[ni]) {
                         g_rev[ni] = 1;
+                        g_tile_dirty[ni] = 1;
                         g_rev_count++;
                         g_q[qt++] = ni;
                     }
@@ -117,7 +127,7 @@ static void mines_reveal(int x, int y) {
         }
     }
 
-    if (g_rev_count >= NCELLS - NMINES) g_state = 1;
+    if (g_rev_count >= NCELLS - NMINES) { g_state = 1; g_hud_dirty = 1; }
 }
 
 static void mines_toggle_flag(int x, int y) {
@@ -126,6 +136,8 @@ static void mines_toggle_flag(int x, int y) {
     if (g_rev[idx]) return;
     if (g_flag[idx]) { g_flag[idx] = 0; g_flags_used--; }
     else { g_flag[idx] = 1; g_flags_used++; }
+    g_tile_dirty[idx] = 1;
+    g_hud_dirty = 1;
 }
 
 static int num_color(int n) {
@@ -139,65 +151,83 @@ static int num_color(int n) {
     return rgb(96, 96, 96);
 }
 
-static void mines_draw(void) {
-    int c_bg  = rgb(22, 30, 44);
+static void mines_draw_tile(int x, int y) {
+    int idx = y * COLS + x;
+    int px = BOARD_X + x * TILE;
+    int py = BOARD_Y + y * TILE;
+    if (!g_rev[idx]) {
+        gfx_rect(px, py, TILE - 1, TILE - 1, rgb(148, 160, 180));
+        gfx_rect(px, py, TILE - 1, 2, rgb(208, 218, 232));
+        gfx_rect(px, py, 2, TILE - 1, rgb(208, 218, 232));
+        gfx_rect(px, py + TILE - 3, TILE - 1, 2, rgb(84, 96, 116));
+        gfx_rect(px + TILE - 3, py, 2, TILE - 1, rgb(84, 96, 116));
+        if (g_flag[idx]) {
+            gfx_rect(px + 13, py + 6, 2, 16, rgb(28, 28, 28));
+            gfx_rect(px + 9, py + 21, 11, 3, rgb(28, 28, 28));
+            gfx_rect(px + 15, py + 6, 9, 8, rgb(230, 40, 40));
+        }
+    } else {
+        int rbg = g_mine[idx] ? rgb(210, 56, 56) : rgb(210, 216, 226);
+        gfx_rect(px, py, TILE - 1, TILE - 1, rbg);
+        gfx_box(px, py, TILE - 1, TILE - 1, rgb(140, 148, 162));
+        if (g_mine[idx]) {
+            gfx_rect(px + 8, py + 8, 13, 13, rgb(20, 20, 20));
+            gfx_rect(px + 13, py + 5, 3, 19, rgb(20, 20, 20));
+            gfx_rect(px + 5, py + 13, 19, 3, rgb(20, 20, 20));
+            gfx_rect(px + 10, py + 10, 4, 4, rgb(255, 255, 255));
+        } else if (g_adj[idx] > 0) {
+            gfx_char(px + 11, py + 11, '0' + g_adj[idx], num_color(g_adj[idx]), rbg);
+        }
+    }
+    if (x == g_cx && y == g_cy) {
+        gfx_box(px + 1, py + 1, TILE - 3, TILE - 3, rgb(255, 224, 64));
+    }
+    g_tile_dirty[idx] = 0;
+}
+
+static void mines_draw_hud(int full) {
     int c_hud = rgb(30, 44, 68);
     int c_wht = rgb(255, 255, 255);
-
-    gfx_clear(c_bg);
-    gfx_rect(0, 0, W_SCR, HUD_H, c_hud);
-    gfx_text(12, 13, "MINESWEEPER", rgb(255, 210, 96), c_hud);
-    gfx_text(132, 13, "MINES:", c_wht, c_hud);
+    if (full) {
+        gfx_rect(0, 0, W_SCR, HUD_H, c_hud);
+        gfx_text(12, 13, "MINESWEEPER", rgb(255, 210, 96), c_hud);
+        gfx_text(132, 13, "MINES:", c_wht, c_hud);
+        gfx_text(496, 13, "R:Reset Q:Quit", rgb(180, 200, 224), c_hud);
+    } else {
+        gfx_rect(184, 10, 48, 14, c_hud);
+        gfx_rect(252, 10, 232, 14, c_hud);
+    }
     gfx_int(184, 13, NMINES - g_flags_used, rgb(255, 110, 110), c_hud);
-
     if (g_state == 1) gfx_text(252, 13, "YOU WIN! [R]", rgb(110, 255, 130), c_hud);
     else if (g_state == 2) gfx_text(252, 13, "BOOM! [R]", rgb(255, 100, 100), c_hud);
     else gfx_text(252, 13, "LClick:Dig RClick/F:Flag", rgb(180, 204, 230), c_hud);
-    gfx_text(496, 13, "R:Reset Q:Quit", rgb(180, 200, 224), c_hud);
+    g_hud_dirty = 0;
+}
 
-    /* Board Frame */
+static void mines_draw_full(void) {
+    int c_bg = rgb(22, 30, 44);
+    gfx_clear(c_bg);
+    mines_draw_hud(1);
     gfx_rect(BOARD_X - 6, BOARD_Y - 6, COLS * TILE + 12, ROWS * TILE + 12, rgb(70, 84, 106));
     gfx_box(BOARD_X - 6, BOARD_Y - 6, COLS * TILE + 12, ROWS * TILE + 12, rgb(140, 160, 190));
-
     int x, y;
     for (y = 0; y < ROWS; y++) {
-        for (x = 0; x < COLS; x++) {
-            int idx = y * COLS + x;
-            int px = BOARD_X + x * TILE;
-            int py = BOARD_Y + y * TILE;
-            if (!g_rev[idx]) {
-                /* Raised unrevealed tile */
-                gfx_rect(px, py, TILE - 1, TILE - 1, rgb(148, 160, 180));
-                gfx_rect(px, py, TILE - 1, 2, rgb(208, 218, 232));
-                gfx_rect(px, py, 2, TILE - 1, rgb(208, 218, 232));
-                gfx_rect(px, py + TILE - 3, TILE - 1, 2, rgb(84, 96, 116));
-                gfx_rect(px + TILE - 3, py, 2, TILE - 1, rgb(84, 96, 116));
-                if (g_flag[idx]) {
-                    /* Flag pole + red pennant */
-                    gfx_rect(px + 13, py + 6, 2, 16, rgb(28, 28, 28));
-                    gfx_rect(px + 9, py + 21, 11, 3, rgb(28, 28, 28));
-                    gfx_rect(px + 15, py + 6, 9, 8, rgb(230, 40, 40));
-                }
-            } else {
-                int rbg = g_mine[idx] ? rgb(210, 56, 56) : rgb(210, 216, 226);
-                gfx_rect(px, py, TILE - 1, TILE - 1, rbg);
-                gfx_box(px, py, TILE - 1, TILE - 1, rgb(140, 148, 162));
-                if (g_mine[idx]) {
-                    gfx_rect(px + 8, py + 8, 13, 13, rgb(20, 20, 20));
-                    gfx_rect(px + 13, py + 5, 3, 19, rgb(20, 20, 20));
-                    gfx_rect(px + 5, py + 13, 19, 3, rgb(20, 20, 20));
-                    gfx_rect(px + 10, py + 10, 4, 4, rgb(255, 255, 255));
-                } else if (g_adj[idx] > 0) {
-                    gfx_char(px + 11, py + 11, '0' + g_adj[idx], num_color(g_adj[idx]), rbg);
-                }
-            }
-            if (x == g_cx && y == g_cy) {
-                gfx_box(px + 1, py + 1, TILE - 3, TILE - 3, rgb(255, 224, 64));
-            }
+        for (x = 0; x < COLS; x++) mines_draw_tile(x, y);
+    }
+    gfx_present();
+}
+
+static void mines_draw_dirty(void) {
+    int any = 0;
+    if (g_hud_dirty) { mines_draw_hud(0); any = 1; }
+    int i;
+    for (i = 0; i < NCELLS; i++) {
+        if (g_tile_dirty[i]) {
+            mines_draw_tile(i & 15, i >> 4);
+            any = 1;
         }
     }
-
-    gfx_present();
+    if (any) gfx_present();
 }
 
 int main(void) {
@@ -216,16 +246,26 @@ int main(void) {
         mines_reveal(7, 5);
         mines_toggle_flag(2, 2);
         mines_toggle_flag(13, 9);
-        mines_draw();
+        mines_draw_full();
         puts("mines: 640x480 demo frame OK\n");
         return 0;
     }
 
-    mines_draw();
+    mines_draw_full();
+    int peek_ev = 0;
     while (1) {
-        int ev = ps2_wait();
+        int ev;
+        if (peek_ev != 0) { ev = peek_ev; peek_ev = 0; }
+        else ev = ps2_wait();
         int et = ev_type(ev);
-        int dirty = 0;
+        if (et == EV_MOUSE_MOVE) {
+            while (ps2_count() > 0) {
+                int nxt = ps2_pop();
+                if (ev_type(nxt) == EV_MOUSE_MOVE) ev = nxt;
+                else { peek_ev = nxt; break; }
+            }
+        }
+        int full = 0;
         if (et == EV_QUIT) return 0;
         if (et == EV_MOUSE_MOVE || et == EV_MOUSE_DOWN || et == EV_MOUSE_RCLICK) {
             int mx = ev_mx(ev);
@@ -234,22 +274,28 @@ int main(void) {
                 my >= BOARD_Y && my < BOARD_Y + ROWS * TILE) {
                 int gx = sdiv(mx - BOARD_X, TILE);
                 int gy = sdiv(my - BOARD_Y, TILE);
-                if (gx != g_cx || gy != g_cy) { g_cx = gx; g_cy = gy; dirty = 1; }
-                if (et == EV_MOUSE_DOWN) { mines_reveal(gx, gy); dirty = 1; }
-                else if (et == EV_MOUSE_RCLICK) { mines_toggle_flag(gx, gy); dirty = 1; }
+                if (gx != g_cx || gy != g_cy) {
+                    g_tile_dirty[g_cy * COLS + g_cx] = 1;
+                    g_cx = gx; g_cy = gy;
+                    g_tile_dirty[g_cy * COLS + g_cx] = 1;
+                }
+                if (et == EV_MOUSE_DOWN) mines_reveal(gx, gy);
+                else if (et == EV_MOUSE_RCLICK) mines_toggle_flag(gx, gy);
             }
         } else if (et == EV_KEY_DOWN) {
             int k = ev_key(ev);
+            int old_idx = g_cy * COLS + g_cx;
             if (k == 'q' || k == 'Q' || k == KEY_ESC) return 0;
-            if (k == 'r' || k == 'R') { mines_reset(); dirty = 1; }
-            else if (k == KEY_LEFT  || k == 'a' || k == 'A') { if (g_cx > 0) g_cx--; dirty = 1; }
-            else if (k == KEY_RIGHT || k == 'd' || k == 'D') { if (g_cx < COLS - 1) g_cx++; dirty = 1; }
-            else if (k == KEY_UP    || k == 'w' || k == 'W') { if (g_cy > 0) g_cy--; dirty = 1; }
-            else if (k == KEY_DOWN  || k == 's' || k == 'S') { if (g_cy < ROWS - 1) g_cy++; dirty = 1; }
-            else if (k == ' ' || k == 10 || k == 13) { mines_reveal(g_cx, g_cy); dirty = 1; }
-            else if (k == 'f' || k == 'F') { mines_toggle_flag(g_cx, g_cy); dirty = 1; }
+            if (k == 'r' || k == 'R') { mines_reset(); full = 1; }
+            else if (k == KEY_LEFT  || k == 'a' || k == 'A') { if (g_cx > 0) { g_tile_dirty[old_idx] = 1; g_cx--; g_tile_dirty[g_cy * COLS + g_cx] = 1; } }
+            else if (k == KEY_RIGHT || k == 'd' || k == 'D') { if (g_cx < COLS - 1) { g_tile_dirty[old_idx] = 1; g_cx++; g_tile_dirty[g_cy * COLS + g_cx] = 1; } }
+            else if (k == KEY_UP    || k == 'w' || k == 'W') { if (g_cy > 0) { g_tile_dirty[old_idx] = 1; g_cy--; g_tile_dirty[g_cy * COLS + g_cx] = 1; } }
+            else if (k == KEY_DOWN  || k == 's' || k == 'S') { if (g_cy < ROWS - 1) { g_tile_dirty[old_idx] = 1; g_cy++; g_tile_dirty[g_cy * COLS + g_cx] = 1; } }
+            else if (k == ' ' || k == 10 || k == 13) mines_reveal(g_cx, g_cy);
+            else if (k == 'f' || k == 'F') mines_toggle_flag(g_cx, g_cy);
         }
-        if (dirty) mines_draw();
+        if (full) mines_draw_full();
+        else mines_draw_dirty();
     }
     return 0;
 }

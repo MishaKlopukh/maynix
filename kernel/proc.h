@@ -57,6 +57,7 @@ void proc_sleep_cyc(int cycles);
 void proc_yield(void);
 void proc_block_on(int wchan);
 void proc_wake_chan(int wchan);
+void smp_wake_signal(int bit);
 
 int  proc_spawn(const char *name, int entry_addr);
 int  proc_spawn_prio(const char *name, int entry_addr, int prio);

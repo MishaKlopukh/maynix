@@ -11,6 +11,17 @@
 #define SMP_RQ_BASE      (SHRAM_BASE + 0x0100) /* 16 slots * 16 words */
 #define SMP_RQ_SLOTS     16
 
+/* Shared per-SMP-task context arena (0x1D800..0x1DBFF, 8 * 128w) */
+#define SMP_CTX_SH_OFF    0x1D800
+#define SMP_CTX_SLOTS     8
+#define SMP_CTX_WORDS     128
+#define SMP_CTX_BASE      (SHRAM_BASE + SMP_CTX_SH_OFF)
+#define SMP_CTX_F_PREEMPT 1
+#define SMP_CTX_F_NOWAIT  2
+
+/* Core 0 spawn relay mailbox (0x1DFF0..0x1DFFF, 16w) */
+#define C0REQ_BASE        (SHRAM_BASE + 0x1DFF0)
+
 /* Core states */
 #define SMP_CORE_OFFLINE   0
 #define SMP_CORE_BSP       1
@@ -42,12 +53,17 @@ int  smp_cur_arg1(void);
 int  smp_cur_div(void);
 int  smp_cur_fpu(void);
 int  smp_cur_xalu(void);
+int  smp_cur_pid(void);
+int  smp_cur_rq_slot(void);
+int  smp_cur_is_preempt(void);
+int  smp_check_killed(void);
 
 int  smp_spawn_fn(int fn_entry, int arg0, int arg1, const char *name);
 int  smp_spawn_fn_ex(int fn_entry, int arg0, int arg1, int prio, int res_mask, const char *name);
 int  smp_spawn_user_fn(int fn_entry, int arg0, int user_sh_off, int prio, int res_mask, const char *name);
 int  smp_spawn_mexe(int mfs_slot, int mfs_size, const char *name);
 int  smp_spawn_mex2(int entry, int sh_off, int slot, const char *name);
+int  smp_spawn_mex2_ex(int entry, int sh_off, int slot, int ctx_idx, const char *name, int *out_pid);
 int  smp_wait_slot(int slot, int *out_rc, int *out_cid);
 
 #endif

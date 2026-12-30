@@ -30,8 +30,12 @@ extern int g_win_off[VMM_NUM_WINS];
 extern int g_win_pinned[VMM_NUM_WINS];
 extern int g_bank_owner[VMM_NUM_BANKS];
 
+#define VMM_BANK_OWNER_SH (SHRAM_BASE + 0x1DFB0)
+
 void vmm_map_win(int win, int tile, int offset);
 void vmm_init(void);
+void vmm_init_shram(void);
+int  vmm_bank_owner_get(int bank_id);
 int  vmm_bank_alloc(int owner_pid);
 int  vmm_bank_words(void);
 int  vmm_bank_free(int bank_id);

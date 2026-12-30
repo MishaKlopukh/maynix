@@ -45,6 +45,19 @@ static int g_moves;
 static int g_score;
 static int g_won;
 
+static int  g_dirty_full;
+static int  g_dirty_hud;
+static int  g_dirty_top;
+static char g_dirty_col[NCOLS];
+
+static void sp_clear_dirty(void) {
+    int i;
+    g_dirty_full = 0;
+    g_dirty_hud = 0;
+    g_dirty_top = 0;
+    for (i = 0; i < NCOLS; i++) g_dirty_col[i] = 0;
+}
+
 /* Multi-step Undo Stack (32 moves) */
 static int u_kind[UNDO_MAX];     /* 0=move, 1=deal10 */
 static int u_src[UNDO_MAX];
@@ -115,6 +128,8 @@ static void sp_deal_new(void) {
     g_score   = 500;
     g_won     = 0;
     u_top     = 0;
+    sp_clear_dirty();
+    g_dirty_full = 1;
 }
 
 static int sp_is_valid_run(int col, int idx) {
@@ -153,13 +168,19 @@ static int sp_check_complete(int col, int *out_flipped) {
     }
     if (g_done_n < 8) g_done_suits[g_done_n++] = suit;
     g_score += 100;
-    if (g_done_n >= 8) g_won = 1;
+    g_dirty_top = 1;
+    g_dirty_hud = 1;
+    if (g_done_n >= 8) { g_won = 1; g_dirty_full = 1; }
     return suit;
 }
 
 static int sp_try_move(int dst) {
     int src = g_sel_col;
-    if (src < 0 || src == dst) { g_sel_col = -1; return 0; }
+    if (src < 0 || src == dst) {
+        if (src >= 0) g_dirty_col[src] = 1;
+        g_sel_col = -1;
+        return 0;
+    }
     int cnt = g_tab_n[src] - g_sel_idx;
     if (cnt <= 0 || g_tab_n[dst] + cnt > MAX_COL) return 0;
     int lead = g_tab[src * MAX_COL + g_sel_idx];
@@ -183,10 +204,14 @@ static int sp_try_move(int dst) {
     g_sel_col = -1;
     g_moves++;
     if (g_score > 0) g_score--;
+    g_dirty_col[src] = 1;
+    g_dirty_col[dst] = 1;
+    g_dirty_hud = 1;
     return 1;
 }
 
 static void sp_deal_row(void) {
+    if (g_sel_col >= 0) g_dirty_col[g_sel_col] = 1;
     g_sel_col = -1;
     if (g_stock_n < NCOLS) return;
     int c;
@@ -198,6 +223,7 @@ static void sp_deal_row(void) {
     for (c = 0; c < NCOLS; c++) {
         int card = c_flip(g_stock[--g_stock_n]);
         g_tab[c * MAX_COL + g_tab_n[c]++] = card;
+        g_dirty_col[c] = 1;
         if (ccol < 0) {
             int f = 0;
             int s = sp_check_complete(c, &f);
@@ -206,13 +232,18 @@ static void sp_deal_row(void) {
     }
     undo_push(1, 0, 0, NCOLS, 0, ccol, csuit, cflip);
     g_moves++;
+    g_dirty_top = 1;
+    g_dirty_hud = 1;
 }
 
 static void sp_undo(void) {
     if (u_top <= 0) return;
+    int was_won = g_won;
+    if (g_sel_col >= 0) g_dirty_col[g_sel_col] = 1;
     u_top--;
     g_sel_col = -1;
     g_won = 0;
+    if (was_won) g_dirty_full = 1;
 
     /* First restore any K->A run that was auto-completed by this action */
     if (u_comp_col[u_top] >= 0 && g_done_n > 0) {
@@ -227,6 +258,8 @@ static void sp_undo(void) {
         for (k = 0; k < 13; k++) {
             g_tab[cc * MAX_COL + g_tab_n[cc]++] = c_flip((cs << 4) | (13 - k));
         }
+        g_dirty_col[cc] = 1;
+        g_dirty_top = 1;
     }
 
     if (u_kind[u_top] == 1) {
@@ -236,8 +269,10 @@ static void sp_undo(void) {
             if (g_tab_n[c] > 0) {
                 int card = c_down(g_tab[c * MAX_COL + --g_tab_n[c]]);
                 g_stock[g_stock_n++] = card;
+                g_dirty_col[c] = 1;
             }
         }
+        g_dirty_top = 1;
     } else {
         int src = u_src[u_top];
         int dst = u_dst[u_top];
@@ -251,9 +286,12 @@ static void sp_undo(void) {
             g_tab[src * MAX_COL + g_tab_n[src]++] = g_tab[dst * MAX_COL + start + k];
         }
         g_tab_n[dst] -= cnt;
+        g_dirty_col[src] = 1;
+        g_dirty_col[dst] = 1;
         g_score++;
     }
     if (g_moves > 0) g_moves--;
+    g_dirty_hud = 1;
 }
 
 static void draw_pip(int mx, int my, int s, int col) {
@@ -314,34 +352,35 @@ static void draw_card(int x, int y, int card, int sel) {
     draw_pip(x + CARD_W / 2 - 6, y + CARD_H / 2 - 4, s, col);
 }
 
-static void sp_draw(void) {
-    int c_felt = rgb(18, 96, 56);
-    int c_hud  = rgb(16, 40, 32);
-    int c_wht  = rgb(255, 255, 255);
-
-    gfx_clear(c_felt);
-    gfx_rect(0, 0, W_SCR, HUD_H, c_hud);
-    gfx_text(10, 11, "SPIDER (4-SUIT)", rgb(255, 224, 96), c_hud);
-    gfx_text(146, 11, "SCORE:", c_wht, c_hud);
+static void sp_draw_hud(int full) {
+    int c_hud = rgb(16, 40, 32);
+    int c_wht = rgb(255, 255, 255);
+    if (full) {
+        gfx_rect(0, 0, W_SCR, HUD_H, c_hud);
+        gfx_text(10, 11, "SPIDER (4-SUIT)", rgb(255, 224, 96), c_hud);
+        gfx_text(146, 11, "SCORE:", c_wht, c_hud);
+        gfx_text(242, 11, "RUNS:", c_wht, c_hud);
+        gfx_text(298, 11, "/8", rgb(180, 210, 195), c_hud);
+        gfx_rect(418, 5, 48, 20, rgb(44, 120, 74));
+        gfx_box(418, 5, 48, 20, rgb(120, 220, 150));
+        gfx_text(426, 11, "DEAL", c_wht, rgb(44, 120, 74));
+        gfx_text(476, 11, "U:Undo R:New Q:Quit", rgb(180, 215, 198), c_hud);
+    } else {
+        gfx_rect(198, 9, 40, 12, c_hud);
+        gfx_rect(286, 9, 10, 12, c_hud);
+    }
     gfx_int(198, 11, g_score, rgb(120, 255, 140), c_hud);
-    gfx_text(242, 11, "RUNS:", c_wht, c_hud);
     gfx_int(286, 11, g_done_n, rgb(255, 210, 100), c_hud);
-    gfx_text(298, 11, "/8", rgb(180, 210, 195), c_hud);
-
-    /* Clickable [UNDO] and [NEW] HUD buttons */
     int ub = (u_top > 0) ? rgb(52, 108, 178) : rgb(44, 58, 68);
     gfx_rect(334, 5, 76, 20, ub);
     gfx_box(334, 5, 76, 20, rgb(140, 185, 235));
     gfx_text(342, 11, "UNDO", c_wht, ub);
     gfx_int(382, 11, u_top, rgb(255, 224, 96), ub);
+    g_dirty_hud = 0;
+}
 
-    gfx_rect(418, 5, 48, 20, rgb(44, 120, 74));
-    gfx_box(418, 5, 48, 20, rgb(120, 220, 150));
-    gfx_text(426, 11, "DEAL", c_wht, rgb(44, 120, 74));
-
-    gfx_text(476, 11, "U:Undo R:New Q:Quit", rgb(180, 215, 198), c_hud);
-
-    /* Top Row: Stock deals (left) + 8 Completed Runs (right) */
+static void sp_draw_top(int erase) {
+    if (erase) gfx_rect(LEFT_X, TOP_Y, W_SCR - LEFT_X, CARD_H, rgb(18, 96, 56));
     int deals_left = sdiv(g_stock_n, NCOLS);
     int d;
     if (deals_left == 0) {
@@ -353,7 +392,6 @@ static void sp_draw(void) {
             draw_card(LEFT_X + d * 12, TOP_Y, 0, 0);
         }
     }
-
     int r;
     for (r = 0; r < 8; r++) {
         int rx = 186 + r * 54;
@@ -365,19 +403,20 @@ static void sp_draw(void) {
             gfx_box(rx, TOP_Y, 48, CARD_H, rgb(56, 132, 82));
         }
     }
+    g_dirty_top = 0;
+}
 
-    /* 10 Tableau Columns */
-    int c, k;
-    for (c = 0; c < NCOLS; c++) {
-        int tx = LEFT_X + c * (CARD_W + COL_GAP);
-        int n = g_tab_n[c];
-        if (n == 0) {
-            gfx_rect(tx, TAB_Y, CARD_W, CARD_H, rgb(14, 78, 44));
-            gfx_box(tx, TAB_Y, CARD_W, CARD_H, rgb(60, 140, 88));
-            continue;
-        }
+static void sp_draw_col(int c, int erase) {
+    int tx = LEFT_X + c * (CARD_W + COL_GAP);
+    if (erase) gfx_rect(tx, TAB_Y, CARD_W, H_SCR - TAB_Y, rgb(18, 96, 56));
+    int n = g_tab_n[c];
+    if (n == 0) {
+        gfx_rect(tx, TAB_Y, CARD_W, CARD_H, rgb(14, 78, 44));
+        gfx_box(tx, TAB_Y, CARD_W, CARD_H, rgb(60, 140, 88));
+    } else {
         int step = (n > 14) ? 12 : ((n > 10) ? 15 : 18);
         int cy = TAB_Y;
+        int k;
         for (k = 0; k < n; k++) {
             int card = g_tab[c * MAX_COL + k];
             int sel = (g_sel_col == c && k >= g_sel_idx);
@@ -385,15 +424,36 @@ static void sp_draw(void) {
             cy += c_up(card) ? step : 9;
         }
     }
+    g_dirty_col[c] = 0;
+}
 
+static void sp_draw_full(void) {
+    int c_felt = rgb(18, 96, 56);
+    int c_wht  = rgb(255, 255, 255);
+    gfx_clear(c_felt);
+    sp_draw_hud(1);
+    sp_draw_top(0);
+    int c;
+    for (c = 0; c < NCOLS; c++) sp_draw_col(c, 0);
     if (g_won) {
         gfx_rect(175, 195, 290, 74, rgb(16, 40, 32));
         gfx_box(175, 195, 290, 74, rgb(255, 224, 80));
         gfx_text(226, 212, "SPIDER SOLITAIRE WON!", rgb(120, 255, 140), rgb(16, 40, 32));
         gfx_text(220, 238, "R:New Deal    Q:Quit", c_wht, rgb(16, 40, 32));
     }
-
+    sp_clear_dirty();
     gfx_present();
+}
+
+static void sp_draw_dirty(void) {
+    if (g_dirty_full) { sp_draw_full(); return; }
+    int any = 0, c;
+    if (g_dirty_hud) { sp_draw_hud(0); any = 1; }
+    if (g_dirty_top) { sp_draw_top(1); any = 1; }
+    for (c = 0; c < NCOLS; c++) {
+        if (g_dirty_col[c]) { sp_draw_col(c, 1); any = 1; }
+    }
+    if (any) gfx_present();
 }
 
 static void sp_handle_click(int mx, int my) {
@@ -418,7 +478,11 @@ static void sp_handle_click(int mx, int my) {
                 if (sp_try_move(c)) return;
             }
             int n = g_tab_n[c];
-            if (n == 0) { g_sel_col = -1; return; }
+            if (n == 0) {
+                if (g_sel_col >= 0) g_dirty_col[g_sel_col] = 1;
+                g_sel_col = -1;
+                return;
+            }
             int step = (n > 14) ? 12 : ((n > 10) ? 15 : 18);
             /* Find clicked card index from bottom up */
             int cy = TAB_Y, k, hit = n - 1;
@@ -428,15 +492,25 @@ static void sp_handle_click(int mx, int my) {
                 cy = next_y;
             }
             if (sp_is_valid_run(c, hit)) {
-                if (g_sel_col == c && g_sel_idx == hit) g_sel_col = -1;
-                else { g_sel_col = c; g_sel_idx = hit; }
-            } else {
+                if (g_sel_col == c && g_sel_idx == hit) {
+                    g_sel_col = -1;
+                    g_dirty_col[c] = 1;
+                } else {
+                    if (g_sel_col >= 0) g_dirty_col[g_sel_col] = 1;
+                    g_sel_col = c; g_sel_idx = hit;
+                    g_dirty_col[c] = 1;
+                }
+            } else if (g_sel_col >= 0) {
+                g_dirty_col[g_sel_col] = 1;
                 g_sel_col = -1;
             }
             return;
         }
     }
-    g_sel_col = -1;
+    if (g_sel_col >= 0) {
+        g_dirty_col[g_sel_col] = 1;
+        g_sel_col = -1;
+    }
 }
 
 int main(void) {
@@ -455,31 +529,28 @@ int main(void) {
         sp_deal_row();
         sp_undo();
         sp_deal_row();
-        sp_draw();
+        sp_draw_full();
         puts("spider: 640x480 4-suit + undo demo frame OK\n");
         return 0;
     }
 
-    sp_draw();
+    sp_draw_full();
     while (1) {
         int ev = ps2_wait();
         int et = ev_type(ev);
-        int dirty = 0;
         if (et == EV_QUIT) return 0;
         if (et == EV_MOUSE_DOWN) {
             sp_handle_click(ev_mx(ev), ev_my(ev));
-            dirty = 1;
         } else if (et == EV_MOUSE_RCLICK) {
             sp_undo();
-            dirty = 1;
         } else if (et == EV_KEY_DOWN) {
             int k = ev_key(ev);
             if (k == 'q' || k == 'Q' || k == KEY_ESC) return 0;
-            if (k == 'r' || k == 'R') { sp_deal_new(); dirty = 1; }
-            else if (k == 'd' || k == 'D' || k == ' ') { sp_deal_row(); dirty = 1; }
-            else if (k == 'u' || k == 'U' || k == 'z' || k == 'Z') { sp_undo(); dirty = 1; }
+            if (k == 'r' || k == 'R') { sp_deal_new(); }
+            else if (k == 'd' || k == 'D' || k == ' ') { sp_deal_row(); }
+            else if (k == 'u' || k == 'U' || k == 'z' || k == 'Z') { sp_undo(); }
         }
-        if (dirty) sp_draw();
+        sp_draw_dirty();
     }
     return 0;
 }

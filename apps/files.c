@@ -13,6 +13,8 @@ static int  g_types[MAX_ENT];
 static int  g_sizes[MAX_ENT];
 static int  g_count;
 static int  g_sel;
+static int  g_prev_sel;
+static int  g_full_redraw;
 
 static void s_cpy(char *d, const char *s, int cap) {
     int i = 0; while (s[i] && i < cap - 1) { d[i] = s[i]; i++; } d[i] = 0;
@@ -20,7 +22,7 @@ static void s_cpy(char *d, const char *s, int cap) {
 static int s_len(const char *s) { int n = 0; while (s[n]) n++; return n; }
 
 static void fl_scan(void) {
-    g_count = 0; g_sel = 0;
+    g_count = 0; g_sel = 0; g_prev_sel = 0; g_full_redraw = 1;
     int idx = 0;
     while (g_count < MAX_ENT) {
         char nm[20];
@@ -57,36 +59,51 @@ static void fl_enter(int row) {
     }
 }
 
+static void fl_draw_row(int i, int w, int bg, int wht) {
+    int ry = 26 + i * 13;
+    int rbg = (i == g_sel) ? rgb(40, 74, 126) : bg;
+    wm_rect(4, ry - 1, w - 8, 12, rbg);
+    int t = g_types[i];
+    int tc = (t == 2) ? rgb(110, 200, 255) : ((t == 4) ? rgb(110, 245, 140) : wht);
+    const char *tl = (t == 2) ? "<DIR>" : ((t == 4) ? "<BIN>" : ((t == 3) ? "<DEV>" : "FILE "));
+    wm_text(8, ry, tl, tc, rbg);
+    wm_text(58, ry, &g_names[i * 20], tc, rbg);
+    wm_int(w - 64, ry, g_sizes[i], rgb(180, 204, 230), rbg);
+}
+
 static void fl_draw(int wid) {
     wm_begin_draw(wid);
+    if (wm_skip_draw()) { wm_end_draw(wid); return; }
     int w = wm_width(), h = wm_height();
     int bg = rgb(16, 22, 34);
     int tb = rgb(26, 38, 60);
     int wht = rgb(240, 246, 255);
-    wm_clear(bg);
-
-    wm_rect(0, 0, w, 22, tb);
-    wm_rect(4, 3, 32, 16, rgb(48, 86, 140));
-    wm_text(10, 7, "UP", wht, rgb(48, 86, 140));
-    wm_text(44, 7, g_dir, rgb(255, 224, 96), tb);
-
     int max_r = sdiv(h - 42, 13);
-    int i;
-    for (i = 0; i < g_count && i < max_r; i++) {
-        int ry = 26 + i * 13;
-        int rbg = (i == g_sel) ? rgb(40, 74, 126) : bg;
-        wm_rect(4, ry - 1, w - 8, 12, rbg);
-        int t = g_types[i];
-        int tc = (t == 2) ? rgb(110, 200, 255) : ((t == 4) ? rgb(110, 245, 140) : wht);
-        const char *tl = (t == 2) ? "<DIR>" : ((t == 4) ? "<BIN>" : ((t == 3) ? "<DEV>" : "FILE "));
-        wm_text(8, ry, tl, tc, rbg);
-        wm_text(58, ry, &g_names[i * 20], tc, rbg);
-        wm_int(w - 64, ry, g_sizes[i], rgb(180, 204, 230), rbg);
+
+    if (wm_needs_full_redraw()) g_full_redraw = 1;
+
+    if (g_full_redraw) {
+        wm_clear(bg);
+        wm_rect(0, 0, w, 22, tb);
+        wm_rect(4, 3, 32, 16, rgb(48, 86, 140));
+        wm_text(10, 7, "UP", wht, rgb(48, 86, 140));
+        wm_text(44, 7, g_dir, rgb(255, 224, 96), tb);
+        int i;
+        for (i = 0; i < g_count && i < max_r; i++) fl_draw_row(i, w, bg, wht);
+        wm_rect(0, h - 16, w, 16, tb);
+        wm_text(6, h - 12, "Items:", rgb(180, 200, 224), tb);
+        wm_int(60, h - 12, g_count, rgb(120, 245, 165), tb);
+    } else {
+        if (g_prev_sel != g_sel && g_prev_sel >= 0 && g_prev_sel < g_count && g_prev_sel < max_r) {
+            fl_draw_row(g_prev_sel, w, bg, wht);
+        }
+        if (g_sel >= 0 && g_sel < g_count && g_sel < max_r) {
+            fl_draw_row(g_sel, w, bg, wht);
+        }
     }
 
-    wm_rect(0, h - 16, w, 16, tb);
-    wm_text(6, h - 12, "Items:", rgb(180, 200, 224), tb);
-    wm_int(60, h - 12, g_count, rgb(120, 245, 165), tb);
+    g_full_redraw = 0;
+    g_prev_sel = g_sel;
     wm_end_draw(wid);
 }
 
@@ -114,7 +131,7 @@ int main(void) {
         int ev = wm_wait_event(wid);
         int et = ev_type(ev);
         if (et == WM_EV_CLOSE) break;
-        if (et == WM_EV_REDRAW) { fl_draw(wid); continue; }
+        if (et == WM_EV_REDRAW) { g_full_redraw = 1; fl_draw(wid); continue; }
         if (et == WM_EV_KEY) {
             int k = ev_key(ev);
             if (k == 'q' || k == 'Q' || k == KEY_ESC) break;

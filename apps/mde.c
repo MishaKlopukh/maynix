@@ -215,6 +215,39 @@ static int m_panel_start_x(void) {
     return (tx < 56) ? 56 : tx;
 }
 
+static void m_draw_apps_btn(int apps_x) {
+    int apps_col = g_menu_open ? g_col_acc : rgb(42, 124, 68);
+    gfx_rect(apps_x, 3, 44, 16, apps_col);
+    gfx_text(apps_x + 6, 7, "APPS", rgb(245, 250, 255), apps_col);
+}
+
+static void m_draw_footer(void) {
+    gfx_text(14, g_h - 20, "MDE (MAYNIX Desktop Environment) - Config: /etc/mde.conf + /bin scan",
+             rgb(112, 144, 184), g_col_bg);
+}
+
+static void m_draw_menu_area(int apps_x) {
+    if (g_nmenu <= 0) return;
+    int mw = 136;
+    int mh = g_nmenu * 18 + 8;
+    int mx = apps_x;
+    if (mx + mw > g_w - 4) mx = g_w - mw - 4;
+    int my = g_bar_h + 2;
+    if (g_menu_open) {
+        int mbg = rgb(24, 38, 60);
+        gfx_rect(mx, my, mw, mh, mbg);
+        gfx_box(mx, my, mw, mh, rgb(90, 210, 120));
+        int i;
+        for (i = 0; i < g_nmenu; i++) {
+            int fg = (i & 1) ? rgb(150, 225, 255) : rgb(240, 245, 255);
+            gfx_text(mx + 8, my + 6 + i * 18, &g_menu_lbl[i * LBL_STRIDE], fg, mbg);
+        }
+    } else {
+        gfx_rect(mx, my, mw, mh, g_col_bg);
+        if (my + mh >= g_h - 24) m_draw_footer();
+    }
+}
+
 static void m_draw(void) {
     gfx_clear(g_col_bg);
 
@@ -233,10 +266,8 @@ static void m_draw(void) {
     }
 
     /* Dynamic APPS dropdown button */
-    int apps_col = g_menu_open ? g_col_acc : rgb(42, 124, 68);
-    gfx_rect(bx, 3, 44, 16, apps_col);
-    gfx_text(bx + 6, 7, "APPS", rgb(245, 250, 255), apps_col);
     int apps_x = bx;
+    m_draw_apps_btn(apps_x);
     bx += 48;
 
     /* QUIT button */
@@ -249,24 +280,10 @@ static void m_draw(void) {
     gfx_int(g_w - 28, 7, g_h, rgb(160, 190, 225), g_col_bar);
 
     /* Desktop status footer */
-    gfx_text(14, g_h - 20, "MDE (MAYNIX Desktop Environment) - Config: /etc/mde.conf + /bin scan",
-             rgb(112, 144, 184), g_col_bg);
+    m_draw_footer();
 
     /* Dynamic APPS Dropdown Menu */
-    if (g_menu_open && g_nmenu > 0) {
-        int mw = 136;
-        int mh = g_nmenu * 18 + 8;
-        int mx = apps_x;
-        if (mx + mw > g_w - 4) mx = g_w - mw - 4;
-        int my = g_bar_h + 2;
-        int mbg = rgb(24, 38, 60);
-        gfx_rect(mx, my, mw, mh, mbg);
-        gfx_box(mx, my, mw, mh, rgb(90, 210, 120));
-        for (i = 0; i < g_nmenu; i++) {
-            int fg = (i & 1) ? rgb(150, 225, 255) : rgb(240, 245, 255);
-            gfx_text(mx + 8, my + 6 + i * 18, &g_menu_lbl[i * LBL_STRIDE], fg, mbg);
-        }
-    }
+    if (g_menu_open && g_nmenu > 0) m_draw_menu_area(apps_x);
 
     gfx_present();
 }
@@ -310,8 +327,13 @@ int main(void) {
         if (et == EV_KEY_DOWN) {
             int k = ev_key(ev);
             if (k == KEY_ESC) {
-                if (g_menu_open) { g_menu_open = 0; m_draw(); }
-                else break;
+                if (g_menu_open) {
+                    int apps_x = m_panel_start_x() + g_npanel * 48;
+                    g_menu_open = 0;
+                    m_draw_apps_btn(apps_x);
+                    m_draw_menu_area(apps_x);
+                    gfx_present();
+                } else break;
             }
             continue;
         }
@@ -335,13 +357,18 @@ int main(void) {
                     m_draw();
                     continue;
                 }
+                m_draw_apps_btn(apps_x);
+                m_draw_menu_area(apps_x);
+                gfx_present();
             }
 
             if (my < g_bar_h) {
                 if (mx >= quit_x && mx < quit_x + 44) break;
                 if (mx >= apps_x && mx < apps_x + 44) {
                     g_menu_open = !g_menu_open;
-                    m_draw();
+                    m_draw_apps_btn(apps_x);
+                    m_draw_menu_area(apps_x);
+                    gfx_present();
                     continue;
                 }
                 if (mx >= pstart && mx < apps_x) {
@@ -351,8 +378,6 @@ int main(void) {
                         m_draw();
                     }
                 }
-            } else {
-                m_draw();
             }
         }
     }

@@ -381,6 +381,22 @@ void proc_block_on(int wchan) {
     poke(MMIO_INT_TRIG, 1);
 }
 
+void smp_wake_signal(int bit) {
+    if (bit == 0) return;
+    res_lock();
+    poke(SMP_WAKE_MASK, peek(SMP_WAKE_MASK) | bit);
+    res_unlock();
+}
+
+static int wchan_to_wake_bit(int wc) {
+    if (wc == 0x100) return 1;
+    if (wc >= 0x400 && wc < 0x404) return 1 << (1 + (wc - 0x400));
+    if (wc >= 0x500 && wc < 0x504) return 1 << (5 + (wc - 0x500));
+    if (wc >= 0x200 && wc < 0x208) return 1 << (9 + (wc - 0x200));
+    if (wc >= 0x300 && wc < 0x308) return 1 << (17 + (wc - 0x300));
+    return 0;
+}
+
 void proc_wake_chan(int wchan) {
     if (wchan == 0) return;
     int en = peek(MMIO_INT_ENABLE);
@@ -491,6 +507,13 @@ void sched_tick(void) {
 
     int span = g_proc_high_pid + 1;
     int now = hw_cycles();
+    int smp_wmask = 0;
+    if (peek(SMP_WAKE_MASK) != 0) {
+        res_lock();
+        smp_wmask = peek(SMP_WAKE_MASK);
+        poke(SMP_WAKE_MASK, 0);
+        res_unlock();
+    }
     int i;
     for (i = 0; i < span; i++) {
         int st_i = pcb_rd_raw(i, PCB_STATE);
@@ -498,7 +521,8 @@ void sched_tick(void) {
         if (st_i == PROC_SLEEPING && (now >= pcb_rd_raw(i, PCB_WAKE) || unmasked != 0)) {
             pcb_wr_raw(i, PCB_STATE, PROC_RUNNABLE);
             pcb_wr_raw(i, PCB_WAIT, 0);
-        } else if (st_i == PROC_BLOCKED && unmasked != 0) {
+        } else if (st_i == PROC_BLOCKED &&
+                   (unmasked != 0 || (smp_wmask != 0 && (smp_wmask & wchan_to_wake_bit(pcb_rd_raw(i, PCB_WCHAN)))))) {
             pcb_wr_raw(i, PCB_STATE, PROC_RUNNABLE);
             pcb_wr_raw(i, PCB_WCHAN, 0);
             pcb_wr_raw(i, PCB_WAIT, 0);

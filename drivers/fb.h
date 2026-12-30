@@ -10,6 +10,7 @@ void drv_fb_rect(int x, int y, int w, int h, int color);
 void drv_fb_box(int x, int y, int w, int h, int color);
 void drv_fb_char(int x, int y, int ch, int fg, int bg);
 void drv_fb_text(int x, int y, const char *s, int fg, int bg);
+void drv_fb_batch(const int *cmds, int nwords);
 void drv_fb_present(void);
 int  drv_ps2_count(void);
 int  drv_ps2_pop(void);

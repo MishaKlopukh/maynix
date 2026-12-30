@@ -6,11 +6,10 @@
 #include "../include/maynix/exec.h"
 #include "fs.h"
 
+#define MEX2_MAX_SLOTS 16
 #ifdef __MAYN64__
-#define MEX2_MAX_SLOTS 64
 #define KEXEC_BUF_WORDS 512
 #else
-#define MEX2_MAX_SLOTS 8
 #define KEXEC_BUF_WORDS 256
 #endif
 
@@ -28,10 +27,14 @@ int   ksys_sh_exec(const char *cmd);
 int   mexe_exec(int ino, int *out_rc);
 int   mexe_exec_argv(int ino, int argc, char **argv, int *out_rc);
 int   mexe_slot_sh_off(int slot);
+int   mexe_first_concurrent_slot(void);
 int   mexe_load_slot(int ino, int slot, int *out_entry);
 void  mexe_free_slot(int slot);
 void  ksys_set_argv(int argc, char **argv);
 void  ksys_on_preempt_exit(int pid);
+void  ksys_ap_enter(int ctx_idx);
+void  ksys_ap_exit(int ctx_idx, int mex2_slot);
+int   ksys_call_mexe(int entry);
 void  kernel_init_shell(void);
 
 char *kenv_get(const char *name);

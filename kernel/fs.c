@@ -87,10 +87,96 @@ void mfs_ino_set_name(int ino, const char *name) {
 }
 
 /* Write-Back LRU Block Cache in SHRAM (MFS_WIN_BASE -> SHRAM MFS_CACHE_SH_OFF) */
-static int g_cache_blk[MFS_CACHE_SLOTS];
-static int g_cache_dirty[MFS_CACHE_SLOTS];
-static int g_cache_age[MFS_CACHE_SLOTS];
+static int g_cache_blk_lram[MFS_CACHE_SLOTS];
+static int g_cache_dirty_lram[MFS_CACHE_SLOTS];
+static int g_cache_age_lram[MFS_CACHE_SLOTS];
+static int *g_cache_blk;
+static int *g_cache_dirty;
+static int *g_cache_age;
 static int g_cache_tick;
+
+#define MFS_SH_TICK_ADDR (MFS_CACHE_META_SH + 621)
+#define MFS_SH_USED_ADDR (MFS_CACHE_META_SH + 622)
+#define MFS_SH_DIRTY_ADDR (MFS_CACHE_META_SH + 623)
+#define MFS_SH_HINT_ADDR (MFS_CACHE_META_SH + 624)
+
+static void mfs_bind_meta(void) {
+    if (g_hw.shram_words >= 0x140000) {
+        g_cache_blk   = (int *)(MFS_CACHE_META_SH + 0);
+        g_cache_dirty = (int *)(MFS_CACHE_META_SH + 207);
+        g_cache_age   = (int *)(MFS_CACHE_META_SH + 414);
+    } else {
+        g_cache_blk   = g_cache_blk_lram;
+        g_cache_dirty = g_cache_dirty_lram;
+        g_cache_age   = g_cache_age_lram;
+    }
+}
+
+static int mfs_tick_inc(void) {
+    if (g_hw.shram_words >= 0x140000) {
+        int t = peek(MFS_SH_TICK_ADDR) + 1;
+        poke(MFS_SH_TICK_ADDR, t);
+        g_cache_tick = t;
+        return t;
+    }
+    return ++g_cache_tick;
+}
+
+static void mfs_tick_set(int v) {
+    g_cache_tick = v;
+    if (g_hw.shram_words >= 0x140000) poke(MFS_SH_TICK_ADDR, v);
+}
+
+static void mfs_used_set(int v) {
+    g_mfs_used_blks = v;
+    if (g_hw.shram_words >= 0x140000) poke(MFS_SH_USED_ADDR, v);
+}
+
+static void mfs_used_add(int d) {
+    if (g_hw.shram_words >= 0x140000) {
+        int v = peek(MFS_SH_USED_ADDR) + d;
+        poke(MFS_SH_USED_ADDR, v);
+        g_mfs_used_blks = v;
+    } else {
+        g_mfs_used_blks += d;
+    }
+}
+
+int mfs_used_blks_get(void) {
+    if (g_hw.shram_words >= 0x140000) return peek(MFS_SH_USED_ADDR);
+    return g_mfs_used_blks;
+}
+
+static void mfs_dirty_set(int v) {
+    g_mfs_dirty = v;
+    if (g_hw.shram_words >= 0x140000) poke(MFS_SH_DIRTY_ADDR, v);
+}
+
+int mfs_is_dirty(void) {
+    if (g_hw.shram_words >= 0x140000) return peek(MFS_SH_DIRTY_ADDR);
+    return g_mfs_dirty;
+}
+
+static int g_blk_hint;
+
+static int mfs_hint_get(void) {
+    if (g_hw.shram_words >= 0x140000) return peek(MFS_SH_HINT_ADDR);
+    return g_blk_hint;
+}
+
+static void mfs_hint_set(int v) {
+    g_blk_hint = v;
+    if (g_hw.shram_words >= 0x140000) poke(MFS_SH_HINT_ADDR, v);
+}
+
+void mfs_ap_attach(void) {
+    vmm_map_win(SHRAM_WIN, TILE_SHRAM, 0);
+    vmm_map_win(MFS_WIN, TILE_SHRAM, MFS_CACHE_SH_OFF);
+    vmm_map_win(BLK_WIN, TILE_BLK, 0);
+    g_inodes = (mfs_inode_t *)MFS_INO_BASE;
+    g_bmp    = (int *)MFS_BMP_BASE;
+    mfs_bind_meta();
+}
 
 static int *cache_slot_ptr(int slot) {
     vmm_map_win(MFS_WIN, TILE_SHRAM, MFS_CACHE_SH_OFF);
@@ -124,13 +210,14 @@ static void disk_write_sector(int lba, const int *src) {
 }
 
 static void cache_init(void) {
+    mfs_bind_meta();
     int i;
     for (i = 0; i < MFS_CACHE_SLOTS; i++) {
         g_cache_blk[i] = -1;
         g_cache_dirty[i] = 0;
         g_cache_age[i] = 0;
     }
-    g_cache_tick = 1;
+    mfs_tick_set(1);
 }
 
 static int *cache_get(int rel_blk, int mark_dirty, int zero_new) {
@@ -150,7 +237,7 @@ static int *cache_get(int rel_blk, int mark_dirty, int zero_new) {
         if (g_cache_age[i] < oldest) { oldest = g_cache_age[i]; victim = i; }
     }
     if (hit >= 0) {
-        g_cache_age[hit] = ++g_cache_tick;
+        g_cache_age[hit] = mfs_tick_inc();
         if (mark_dirty) g_cache_dirty[hit] = 1;
         int *p = cache_slot_ptr(hit);
         if (zero_new) { for (i = 0; i < MFS_BLK_WORDS; i++) p[i] = 0; }
@@ -171,7 +258,7 @@ static int *cache_get(int rel_blk, int mark_dirty, int zero_new) {
         g_cache_dirty[slot] = mark_dirty ? 1 : 0;
     }
     g_cache_blk[slot] = rel_blk;
-    g_cache_age[slot] = ++g_cache_tick;
+    g_cache_age[slot] = mfs_tick_inc();
     return p;
 }
 
@@ -181,17 +268,16 @@ static int bmp_is_set(int blk) {
 
 static void bmp_set(int blk, int v) {
     int w = blk >> 5, b = 1 << (blk & 31);
-    if (v) { if (!(g_bmp[w] & b)) { g_bmp[w] |= b; g_mfs_used_blks++; } }
-    else   { if (g_bmp[w] & b)    { g_bmp[w] &= ~b; g_mfs_used_blks--; } }
+    if (v) { if (!(g_bmp[w] & b)) { g_bmp[w] |= b; mfs_used_add(1); } }
+    else   { if (g_bmp[w] & b)    { g_bmp[w] &= ~b; mfs_used_add(-1); } }
 }
-
-static int g_blk_hint;
 
 static int blk_alloc(void) {
     int start = g_mfs_disk_mode ? g_mfs_data_start : 0;
     int lim   = g_mfs_disk_mode ? g_mfs_total_blks : ACTIVE_CACHE_SLOTS;
-    if (g_blk_hint < start || g_blk_hint >= lim) g_blk_hint = start;
-    int pass, b = g_blk_hint, end = lim;
+    int hint = mfs_hint_get();
+    if (hint < start || hint >= lim) { hint = start; mfs_hint_set(start); }
+    int pass, b = hint, end = lim;
     for (pass = 0; pass < 2; pass++) {
         while (b < end) {
             if ((b & 31) == 0 && b + 32 <= end && (g_bmp[b >> 5] & 0xFFFFFFFF) == 0xFFFFFFFF) {
@@ -200,14 +286,14 @@ static int blk_alloc(void) {
             }
             if (!bmp_is_set(b)) {
                 bmp_set(b, 1);
-                g_mfs_dirty = 1;
-                g_blk_hint = b + 1;
+                mfs_dirty_set(1);
+                mfs_hint_set(b + 1);
                 cache_get(b, 1, 1);
                 return b;
             }
             b++;
         }
-        end = g_blk_hint;
+        end = hint;
         b = start;
     }
     return -1;
@@ -217,8 +303,8 @@ static void blk_free(int b) {
     int start = g_mfs_disk_mode ? g_mfs_data_start : 0;
     if (b >= start && b < g_mfs_total_blks) {
         bmp_set(b, 0);
-        g_mfs_dirty = 1;
-        if (b < g_blk_hint) g_blk_hint = b;
+        mfs_dirty_set(1);
+        if (b < mfs_hint_get()) mfs_hint_set(b);
     }
 }
 
@@ -333,7 +419,7 @@ int mfs_truncate(int ino) {
     free_ind2_blk(g_inodes[ino].indirect2);
     g_inodes[ino].indirect2 = -1;
     g_inodes[ino].size = 0;
-    g_mfs_dirty = 1;
+    mfs_dirty_set(1);
     return 0;
 }
 
@@ -344,7 +430,7 @@ int mfs_truncate_len(int ino, int new_size) {
     int old_size = g_inodes[ino].size;
     if (new_size >= old_size) {
         g_inodes[ino].size = new_size;
-        g_mfs_dirty = 1;
+        mfs_dirty_set(1);
         return 0;
     }
     /* Zero tail of partial last block */
@@ -420,7 +506,7 @@ int mfs_truncate_len(int ino, int new_size) {
         }
     }
     g_inodes[ino].size = new_size;
-    g_mfs_dirty = 1;
+    mfs_dirty_set(1);
     return 0;
 }
 
@@ -471,7 +557,7 @@ int mfs_write_at(int ino, int off, const int *in, int len) {
         done += chunk;
     }
     if (off + done > g_inodes[ino].size) g_inodes[ino].size = off + done;
-    if (done > 0) g_mfs_dirty = 1;
+    if (done > 0) mfs_dirty_set(1);
     return done;
 }
 
@@ -522,7 +608,7 @@ int mfs_write_bytes(int ino, int off, const char *in, int len) {
         done += chunk;
     }
     if (off + done > g_inodes[ino].size) g_inodes[ino].size = off + done;
-    if (done > 0) g_mfs_dirty = 1;
+    if (done > 0) mfs_dirty_set(1);
     return done;
 }
 
@@ -646,7 +732,7 @@ int mfs_symlink(int start_dir, const char *target, const char *linkpath) {
     int len = k_strlen(target);
     if (len > 127) len = 127;
     mfs_write_bytes(ino, 0, target, len);
-    g_mfs_dirty = 1;
+    mfs_dirty_set(1);
     return ino;
 }
 
@@ -668,7 +754,7 @@ int mfs_chmod(int start_dir, const char *path, int mode) {
     int uid = mfs_ino_uid(ino);
     int gid = mfs_ino_gid(ino);
     g_inodes[ino].meta = MFS_PACK_META(mode & 0xFFF, uid, gid);
-    g_mfs_dirty = 1;
+    mfs_dirty_set(1);
     return 0;
 }
 
@@ -679,7 +765,7 @@ int mfs_chown(int start_dir, const char *path, int uid, int gid) {
     if (uid < 0) uid = mfs_ino_uid(ino);
     if (gid < 0) gid = mfs_ino_gid(ino);
     g_inodes[ino].meta = MFS_PACK_META(mode, uid, gid);
-    g_mfs_dirty = 1;
+    mfs_dirty_set(1);
     return 0;
 }
 
@@ -707,7 +793,7 @@ int mfs_mkdir(int start_dir, const char *path) {
     g_inodes[ino].parent = p;
     g_inodes[ino].meta = MFS_PACK_META(mfs_default_mode(FT_DIR), 0, 0);
     mfs_ino_set_name(ino, leaf);
-    g_mfs_dirty = 1;
+    mfs_dirty_set(1);
     return ino;
 }
 
@@ -721,7 +807,7 @@ int mfs_create(int start_dir, const char *path, int ftype) {
         mfs_truncate(ex);
         g_inodes[ex].type = ftype;
         g_inodes[ex].meta = MFS_PACK_META(mfs_default_mode(ftype), mfs_ino_uid(ex), mfs_ino_gid(ex));
-        g_mfs_dirty = 1;
+        mfs_dirty_set(1);
         return ex;
     }
     int ino = mfs_alloc_inode();
@@ -731,7 +817,7 @@ int mfs_create(int start_dir, const char *path, int ftype) {
     g_inodes[ino].parent = p;
     g_inodes[ino].meta = MFS_PACK_META(mfs_default_mode(ftype), 0, 0);
     mfs_ino_set_name(ino, leaf);
-    g_mfs_dirty = 1;
+    mfs_dirty_set(1);
     return ino;
 }
 
@@ -761,7 +847,7 @@ int mfs_unlink(int start_dir, const char *path) {
     }
     mfs_truncate(ino);
     inode_clear(ino);
-    g_mfs_dirty = 1;
+    mfs_dirty_set(1);
     return 0;
 }
 
@@ -775,7 +861,7 @@ int mfs_rename(int start_dir, const char *oldp, const char *newp) {
     if (ex > 0 && ex != ino) mfs_unlink(pdir, leaf);
     g_inodes[ino].parent = pdir;
     mfs_ino_set_name(ino, leaf);
-    g_mfs_dirty = 1;
+    mfs_dirty_set(1);
     return 0;
 }
 
@@ -905,7 +991,7 @@ int mfs_fsck(int repair, fsck_info_t *out) {
     }
 
     if (repair && !info.clean) {
-        g_mfs_used_blks = info.blocks_used;
+        mfs_used_set(info.blocks_used);
         g_mfs_unclean = 0;
         if (g_mfs_disk_mode) mfs_sync();
     }
@@ -975,7 +1061,7 @@ int mfs_sync(void) {
     sb[9] = ++g_mfs_sync_gen;
     disk_write_sector(base + 0, sb);
 
-    g_mfs_dirty = 0;
+    mfs_dirty_set(0);
     g_mfs_unclean = 0;
     return saved;
 }
@@ -1011,13 +1097,16 @@ int mfs_mount(void) {
     cache_init();
 
     /* Load 2-Sector Bitmap (sectors +1..+2) */
-    g_mfs_used_blks = 0;
+    mfs_used_set(0);
     int k, bsec;
     for (bsec = 0; bsec < MFS_BMP_SECS; bsec++) {
         disk_read_sector(base + 1 + bsec, sb);
         for (i = 0; i < MFS_BLK_WORDS; i++) g_bmp[bsec * MFS_BLK_WORDS + i] = sb[i];
     }
-    for (i = 0; i < g_mfs_total_blks; i++) if (bmp_is_set(i)) g_mfs_used_blks++;
+    int ub = 0;
+    for (i = 0; i < g_mfs_total_blks; i++) if (bmp_is_set(i)) ub++;
+    mfs_used_set(ub);
+    mfs_hint_set(g_mfs_data_start);
 
     /* Clear inodes before loading disk table */
     for (i = 1; i < MFS_MAX_INODES; i++) {
@@ -1054,7 +1143,7 @@ int mfs_mount(void) {
         }
     }
     g_cwd = 0;
-    g_mfs_dirty = 0;
+    mfs_dirty_set(0);
     return loaded;
 }
 
@@ -1065,7 +1154,9 @@ void mfs_init_root(void) {
     g_mfs_ino_lba    = MFS_INO_LBA;
     g_mfs_data_start = MFS_DATA_START;
     g_mfs_max_inodes = MFS_MAX_INODES;
-    g_mfs_dirty      = 0;
+    mfs_bind_meta();
+    mfs_dirty_set(0);
+    mfs_hint_set(0);
     g_mfs_unclean    = 0;
     g_mfs_sync_gen   = 0;
     int i;
@@ -1079,7 +1170,7 @@ void mfs_init_root(void) {
     /* Fallback: initialize fresh MFS3 in RAM-disk mode (for diskless Verilator RTL) */
     g_mfs_disk_mode  = (g_boot_mfs_lba > 0 && (g_boot_tiles & 2)) ? 1 : 0;
     g_mfs_total_blks = g_mfs_disk_mode ? MFS_DISK_BLKS : ACTIVE_CACHE_SLOTS;
-    g_mfs_used_blks  = 0;
+    mfs_used_set(0);
     if (g_mfs_disk_mode) {
         for (i = 0; i < g_mfs_data_start; i++) bmp_set(i, 1);
     }

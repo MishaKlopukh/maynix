@@ -99,9 +99,14 @@ int  mfs_append_text(int ino, const char *text);
 int  mfs_unlink(int start_dir, const char *path);
 int  mfs_rename(int start_dir, const char *oldp, const char *newp);
 void mfs_pwd_str(int dir_ino, char *out);
+#define MFS_CACHE_META_SH (SHRAM_BASE + 0x1DC00) /* 640w: blk[207], dirty[207], age[207], scalars */
+
 int  mfs_sync(void);
 int  mfs_mount(void);
 int  mfs_fsck(int repair, fsck_info_t *out);
 void mfs_init_root(void);
+void mfs_ap_attach(void);
+int  mfs_used_blks_get(void);
+int  mfs_is_dirty(void);
 
 #endif

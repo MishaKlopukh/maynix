@@ -45,9 +45,9 @@
 
 #define CSI_MAX_PARAMS 8
 
-static int  g_scr[TERM_GRID_SZ];
-static int  g_alt[TERM_GRID_SZ];
-static int  g_sb[SB_SZ];
+static int *g_scr;
+static int *g_alt;
+static int *g_sb;
 static int  g_sb_head;
 static int  g_sb_count;
 static int  g_view_off;
@@ -88,6 +88,22 @@ static int  g_osc_len;
 static int  g_palette[18];
 static int  g_pal_dim[18];
 static char g_io_buf[512];
+
+static char g_row_dirty[TERM_MAX_ROWS];
+static int  g_full_redraw;
+static int  g_prev_cx;
+static int  g_prev_cy;
+static int  g_prev_view_off;
+
+static void term_mark_row(int r) {
+    if (r >= 0 && r < TERM_MAX_ROWS) g_row_dirty[r] = 1;
+}
+
+static void term_mark_all(void) {
+    g_full_redraw = 1;
+    int r;
+    for (r = 0; r < TERM_MAX_ROWS; r++) g_row_dirty[r] = 1;
+}
 
 static int pack_cell(int ch, int fg, int bg, int attr) {
     return (ch & 0xFF) | ((fg & 0x1F) << 8) | ((bg & 0x1F) << 13) | ((attr & 0x0F) << 18);
@@ -186,6 +202,10 @@ static void term_reset_state(void) {
     clear_screen_buf(g_alt, fill);
     int i;
     for (i = 0; i < SB_SZ; i++) g_sb[i] = fill;
+    g_prev_cx = 0;
+    g_prev_cy = 0;
+    g_prev_view_off = 0;
+    term_mark_all();
     g_dirty = 1;
 }
 
@@ -214,17 +234,18 @@ static void term_scroll_up_region(int top, int bot, int n) {
     int *buf = active_buf();
     int fill = blank_cell();
     int i, r, c;
-    for (i = 0; i < n; i++) {
-        if (!g_in_alt && top == 0) {
-            sb_push_row(&buf[0]);
-        }
-        for (r = top; r < bot; r++) {
-            int dst = r * TERM_MAX_COLS;
-            int src = (r + 1) * TERM_MAX_COLS;
-            for (c = 0; c < TERM_MAX_COLS; c++) buf[dst + c] = buf[src + c];
-        }
-        clear_row_buf(buf, bot, fill);
+    if (!g_in_alt && top == 0) {
+        for (i = 0; i < n; i++) sb_push_row(&buf[i * TERM_MAX_COLS]);
     }
+    for (r = top; r <= bot - n; r++) {
+        int dst = r * TERM_MAX_COLS;
+        int src = (r + n) * TERM_MAX_COLS;
+        for (c = 0; c < g_cols; c++) buf[dst + c] = buf[src + c];
+    }
+    for (r = bot - n + 1; r <= bot; r++) {
+        clear_row_buf(buf, r, fill);
+    }
+    term_mark_all();
     g_dirty = 1;
 }
 
@@ -236,15 +257,16 @@ static void term_scroll_down_region(int top, int bot, int n) {
     if (n > h) n = h;
     int *buf = active_buf();
     int fill = blank_cell();
-    int i, r, c;
-    for (i = 0; i < n; i++) {
-        for (r = bot; r > top; r--) {
-            int dst = r * TERM_MAX_COLS;
-            int src = (r - 1) * TERM_MAX_COLS;
-            for (c = 0; c < TERM_MAX_COLS; c++) buf[dst + c] = buf[src + c];
-        }
-        clear_row_buf(buf, top, fill);
+    int r, c;
+    for (r = bot; r >= top + n; r--) {
+        int dst = r * TERM_MAX_COLS;
+        int src = (r - n) * TERM_MAX_COLS;
+        for (c = 0; c < g_cols; c++) buf[dst + c] = buf[src + c];
     }
+    for (r = top; r < top + n; r++) {
+        clear_row_buf(buf, r, fill);
+    }
+    term_mark_all();
     g_dirty = 1;
 }
 
@@ -295,6 +317,7 @@ static void term_enter_alt(int clear_alt) {
         }
         g_scroll_top = 0;
         g_scroll_bot = g_rows - 1;
+        term_mark_all();
         g_dirty = 1;
     }
 }
@@ -305,6 +328,7 @@ static void term_leave_alt(void) {
         term_restore_cursor();
         g_scroll_top = 0;
         g_scroll_bot = g_rows - 1;
+        term_mark_all();
         g_dirty = 1;
     }
 }
@@ -498,6 +522,7 @@ static void term_handle_csi(int fin) {
             g_sb_count = 0;
             g_view_off = 0;
         }
+        term_mark_all();
         g_dirty = 1;
     } else if (fin == 'K') {
         int mode = csi_param_raw(0, 0);
@@ -511,6 +536,7 @@ static void term_handle_csi(int fin) {
         } else if (mode == 2) {
             clear_row_buf(buf, g_cy, fill);
         }
+        term_mark_row(g_cy);
         g_dirty = 1;
     } else if (fin == 'X') {
         int n = csi_param(0, 1);
@@ -518,6 +544,7 @@ static void term_handle_csi(int fin) {
         int off = g_cy * TERM_MAX_COLS;
         int c;
         for (c = g_cx; c < g_cx + n && c < g_cols; c++) buf[off + c] = fill;
+        term_mark_row(g_cy);
         g_dirty = 1;
     } else if (fin == 'L') {
         int n = csi_param(0, 1);
@@ -537,6 +564,7 @@ static void term_handle_csi(int fin) {
         if (n > g_cols - g_cx) n = g_cols - g_cx;
         for (c = g_cols - 1; c >= g_cx + n; c--) buf[off + c] = buf[off + c - n];
         for (c = g_cx; c < g_cx + n; c++) buf[off + c] = fill;
+        term_mark_row(g_cy);
         g_dirty = 1;
     } else if (fin == 'P') {
         int n = csi_param(0, 1);
@@ -546,6 +574,7 @@ static void term_handle_csi(int fin) {
         if (n > g_cols - g_cx) n = g_cols - g_cx;
         for (c = g_cx; c < g_cols - n; c++) buf[off + c] = buf[off + c + n];
         for (c = g_cols - n; c < g_cols; c++) buf[off + c] = fill;
+        term_mark_row(g_cy);
         g_dirty = 1;
     } else if (fin == 'S') {
         term_scroll_up_region(g_scroll_top, g_scroll_bot, csi_param(0, 1));
@@ -699,6 +728,7 @@ static void term_feed_char(int ch) {
         }
         int *buf = active_buf();
         buf[g_cy * TERM_MAX_COLS + g_cx] = pack_cell(ch, g_fg, g_bg, g_attr);
+        term_mark_row(g_cy);
         if (g_cx + 1 >= g_cols) {
             if (g_decawm) g_pending_wrap = 1;
             else g_cx = g_cols - 1;
@@ -732,6 +762,7 @@ static void term_update_size(int notify_pty) {
             g_scroll_bot = g_rows - 1;
         }
         term_clamp_cursor();
+        term_mark_all();
         if (notify_pty && g_master_fd >= 0) pty_set_size(g_master_fd, g_cols, g_rows);
     }
 }
@@ -754,42 +785,92 @@ static int *row_ptr_for_view(int vr) {
 
 static void term_draw(void) {
     wm_begin_draw(g_wid);
+    if (wm_skip_draw()) {
+        wm_end_draw(g_wid);
+        g_dirty = 0;
+        return;
+    }
     int w = wm_width();
     int h = wm_height();
     int def_bg = g_palette[COL_DEF_BG];
-    wm_clear(def_bg);
 
+    if (wm_needs_full_redraw()) term_mark_all();
+    if (g_prev_view_off != g_view_off) term_mark_all();
+    if (g_prev_cy != g_cy || g_prev_cx != g_cx) {
+        term_mark_row(g_prev_cy);
+        term_mark_row(g_cy);
+    }
+
+    int full = g_full_redraw;
+    if (full) {
+        wm_clear(def_bg);
+        int rr;
+        for (rr = 0; rr < g_rows; rr++) g_row_dirty[rr] = 1;
+    }
+
+    char run_txt[TERM_MAX_COLS];
     int r, c;
     for (r = 0; r < g_rows; r++) {
+        if (!g_row_dirty[r]) continue;
         int py = PAD_Y + r * CELL_H;
         if (py + CELL_H > h) break;
+        if (!full) wm_rect(0, py, w, CELL_H, def_bg);
         int *row = row_ptr_for_view(r);
-        for (c = 0; c < g_cols; c++) {
-            int px = PAD_X + c * CELL_W;
-            if (px + CELL_W > w) break;
+        c = 0;
+        while (c < g_cols) {
+            int px0 = PAD_X + c * CELL_W;
+            if (px0 + CELL_W > w) break;
             int cell = row[c];
             int ch = cell_ch(cell);
             int fgi = cell_fg(cell);
             int bgi = cell_bg(cell);
             int attr = cell_attr(cell);
-
             if ((attr & ATTR_BOLD) && fgi < 8) fgi += 8;
             int fg = (attr & ATTR_DIM) ? g_pal_dim[fgi] : g_palette[fgi];
             int bg = g_palette[bgi];
-            if (attr & ATTR_REV) {
-                int tmp = fg; fg = bg; bg = tmp;
-            }
-
+            if (attr & ATTR_REV) { int tmp = fg; fg = bg; bg = tmp; }
+            int ul = (attr & ATTR_UL) ? 1 : 0;
             int is_cur = (g_cursor_vis && g_view_off == 0 && r == g_cy && c == g_cx);
             if (is_cur) {
                 bg = rgb(100, 235, 170);
                 fg = rgb(10, 14, 22);
+                ul = 0;
+                wm_rect(px0, py, CELL_W, CELL_H, bg);
+                if (ch > 32 && ch < 127) wm_char(px0, py + 1, ch, fg, bg);
+                c++;
+                continue;
             }
-
-            if (bg != def_bg) wm_rect(px, py, CELL_W, CELL_H, bg);
-            if (ch > 32 && ch < 127) wm_char(px, py + 1, ch, fg, bg);
-            if ((attr & ATTR_UL) && !is_cur) wm_rect(px, py + 9, CELL_W, 1, fg);
+            /* Batch consecutive cells with matching (fg, bg, ul) */
+            int rlen = 0;
+            int has_ink = 0;
+            while (c + rlen < g_cols) {
+                if (PAD_X + (c + rlen) * CELL_W + CELL_W > w) break;
+                if (g_cursor_vis && g_view_off == 0 && r == g_cy && (c + rlen) == g_cx) break;
+                int cc = row[c + rlen];
+                int cf = cell_fg(cc);
+                int cb = cell_bg(cc);
+                int ca = cell_attr(cc);
+                if ((ca & ATTR_BOLD) && cf < 8) cf += 8;
+                int cfg = (ca & ATTR_DIM) ? g_pal_dim[cf] : g_palette[cf];
+                int cbg = g_palette[cb];
+                if (ca & ATTR_REV) { int tmp = cfg; cfg = cbg; cbg = tmp; }
+                int cul = (ca & ATTR_UL) ? 1 : 0;
+                if (cfg != fg || cbg != bg || cul != ul) break;
+                int cch = cell_ch(cc);
+                if (cch > 32 && cch < 127) {
+                    run_txt[rlen] = cch;
+                    has_ink = 1;
+                } else {
+                    run_txt[rlen] = ' ';
+                }
+                rlen++;
+            }
+            if (bg != def_bg) wm_rect(px0, py, rlen * CELL_W, CELL_H, bg);
+            if (has_ink) wm_text_n(px0, py + 1, run_txt, rlen, fg, bg);
+            if (ul) wm_rect(px0, py + 9, rlen * CELL_W, 1, fg);
+            c += rlen;
         }
+        g_row_dirty[r] = 0;
     }
 
     if (g_view_off > 0) {
@@ -798,6 +879,10 @@ static void term_draw(void) {
     }
 
     wm_end_draw(g_wid);
+    g_full_redraw = 0;
+    g_prev_cx = g_cx;
+    g_prev_cy = g_cy;
+    g_prev_view_off = g_view_off;
     g_dirty = 0;
 }
 
@@ -892,6 +977,10 @@ int main(void) {
     }
 
     init_palette();
+    g_scr = gfx_slot_alloc(TERM_GRID_SZ);
+    g_alt = gfx_slot_alloc(TERM_GRID_SZ);
+    g_sb  = gfx_slot_alloc(SB_SZ);
+    if (!g_scr || !g_alt || !g_sb) return 1;
     g_cols = 77;
     g_rows = 24;
     g_master_fd = -1;
@@ -963,10 +1052,11 @@ int main(void) {
         int t0 = ticks();
         int idle = 0;
         while (idle < 50000000) {
-            int got = drain_pty(2048);
+            int got = drain_pty(4096);
             int av_st = pty_avail(g_master_fd);
             if (got == 0 && av_st < 0) break;
             if ((ticks() - t0) > 25000000) break;
+            if (got == 0) sched_yield();
             idle++;
         }
         term_draw();
@@ -988,20 +1078,24 @@ int main(void) {
 
     while (1) {
         int ev;
+        int had_ev = 0;
         while ((ev = wm_poll_event(g_wid)) != WM_EV_NONE) {
+            had_ev = 1;
             int et = ev_type(ev);
             if (et == WM_EV_CLOSE) goto done;
             if (et == WM_EV_REDRAW) {
                 term_update_size(1);
+                term_mark_all();
                 g_dirty = 1;
             } else if (et == WM_EV_KEY) {
                 term_send_key(ev_key(ev));
             }
         }
 
-        drain_pty(2048);
+        int got = drain_pty(4096);
         if (g_dirty) term_draw();
         if (pty_avail(g_master_fd) < 0) break;
+        if (!had_ev && got == 0) sched_yield();
     }
 
 done:

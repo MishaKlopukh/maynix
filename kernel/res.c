@@ -17,6 +17,28 @@ void res_unlock(void) {
     poke(SHRAM_LOCK, 0);
 }
 
+void klock_acquire(int addr) {
+    if (g_hw.n_cores <= 1) return;
+    while (1) {
+        res_lock();
+        if (peek(addr) == 0) {
+            poke(addr, 1);
+            res_unlock();
+            return;
+        }
+        res_unlock();
+        int w;
+        for (w = 0; w < 16; w++) {}
+    }
+}
+
+void klock_release(int addr) {
+    if (g_hw.n_cores <= 1) return;
+    res_lock();
+    poke(addr, 0);
+    res_unlock();
+}
+
 static void res_probe_hw(void) {
     g_hw.arch_bits   = hw_is_64bit() ? 64 : 32;
     g_hw.n_cores     = hw_core_count();
@@ -140,6 +162,7 @@ void res_init(void) {
     int i;
     vmm_map_win(SHRAM_WIN, TILE_SHRAM, 0);
     for (i = 0; i < 32 + RES_MAX_DESCRIPTORS; i++) poke(RES_POOL_BASE + i, 0);
+    for (i = 0x00E4; i <= 0x00EC; i++) poke(SHRAM_BASE + i, 0);
 
     if (peek(SHRAM_BASE + 0) == MXBI_MAGIC) {
         g_boot_tiles      = peek(SHRAM_BASE + 3);

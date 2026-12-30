@@ -20,6 +20,18 @@
  */
 #define RES_POOL_BASE  (SHRAM_BASE + 0x0A00)
 
+/* Bank 0 fine-grained kernel spinlocks & cross-core wakeup bitmask
+ * (valid on all SHRAM sizes >= 64Kw; strictly above SMP_NEXT_PID at 0x00E1) */
+#define KLOCK_WM       (SHRAM_BASE + 0x00E4)
+#define KLOCK_GFX      (SHRAM_BASE + 0x00E5)
+#define KLOCK_MFS      (SHRAM_BASE + 0x00E6)
+#define KLOCK_SYS      (SHRAM_BASE + 0x00E7)
+#define KLOCK_DIV      (SHRAM_BASE + 0x00E8)
+#define KLOCK_FPU      (SHRAM_BASE + 0x00E9)
+#define KLOCK_UART     (SHRAM_BASE + 0x00EA)
+#define KLOCK_C0REQ    (SHRAM_BASE + 0x00EB)
+#define SMP_WAKE_MASK  (SHRAM_BASE + 0x00EC)
+
 extern int g_boot_stage;
 extern int g_boot_tiles;
 extern int g_boot_mfs_lba;
@@ -31,6 +43,8 @@ extern int g_hw_resource_count;
 
 void res_lock(void);
 void res_unlock(void);
+void klock_acquire(int addr);
+void klock_release(int addr);
 void res_init(void);
 
 /* Atomic multi-resource provisioning for SMP tasks & userspace */

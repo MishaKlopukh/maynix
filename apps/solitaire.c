@@ -42,6 +42,28 @@ static int g_moves;
 static int g_won;
 static int g_prev_btn;
 
+static int  g_dirty_full;
+static int  g_dirty_hud;
+static int  g_dirty_stock;
+static int  g_dirty_waste;
+static char g_dirty_fnd[4];
+static char g_dirty_tab[7];
+
+static void sol_clear_dirty(void) {
+    int i;
+    g_dirty_full = 0;
+    g_dirty_hud = 0;
+    g_dirty_stock = 0;
+    g_dirty_waste = 0;
+    for (i = 0; i < 4; i++) g_dirty_fnd[i] = 0;
+    for (i = 0; i < 7; i++) g_dirty_tab[i] = 0;
+}
+
+static void sol_mark_sel_dirty(void) {
+    if (g_sel_kind == 1) g_dirty_waste = 1;
+    else if (g_sel_kind == 2 && g_sel_col >= 0 && g_sel_col < 7) g_dirty_tab[g_sel_col] = 1;
+}
+
 static void sol_deal(void) {
     int i;
     for (i = 0; i < 52; i++) {
@@ -71,24 +93,29 @@ static void sol_deal(void) {
     g_sel_kind = 0;
     g_moves    = 0;
     g_won      = 0;
+    sol_clear_dirty();
+    g_dirty_full = 1;
 }
 
 static void sol_check_win(void) {
     int tot = g_fnd_n[0] + g_fnd_n[1] + g_fnd_n[2] + g_fnd_n[3];
-    if (tot >= 52) g_won = 1;
+    if (tot >= 52) { g_won = 1; g_dirty_full = 1; }
 }
 
 static void sol_draw_stock(void) {
+    sol_mark_sel_dirty();
     g_sel_kind = 0;
     if (g_stock_n > 0) {
         int card = card_flip(g_stock[--g_stock_n]);
         g_waste[g_waste_n++] = card;
         g_moves++;
+        g_dirty_stock = 1; g_dirty_waste = 1; g_dirty_hud = 1;
     } else if (g_waste_n > 0) {
         while (g_waste_n > 0) {
             g_stock[g_stock_n++] = g_waste[--g_waste_n] & 63;
         }
         g_moves++;
+        g_dirty_stock = 1; g_dirty_waste = 1; g_dirty_hud = 1;
     }
 }
 
@@ -122,6 +149,7 @@ static int sol_try_move_to_fnd(int f) {
             g_waste_n--;
             g_sel_kind = 0;
             g_moves++;
+            g_dirty_waste = 1; g_dirty_fnd[f] = 1; g_dirty_hud = 1;
             sol_check_win();
             return 1;
         }
@@ -135,6 +163,7 @@ static int sol_try_move_to_fnd(int f) {
                 sol_flip_top(c);
                 g_sel_kind = 0;
                 g_moves++;
+                g_dirty_tab[c] = 1; g_dirty_fnd[f] = 1; g_dirty_hud = 1;
                 sol_check_win();
                 return 1;
             }
@@ -151,11 +180,12 @@ static int sol_try_move_to_tab(int dst) {
             g_waste_n--;
             g_sel_kind = 0;
             g_moves++;
+            g_dirty_waste = 1; g_dirty_tab[dst] = 1; g_dirty_hud = 1;
             return 1;
         }
     } else if (g_sel_kind == 2) {
         int src = g_sel_col;
-        if (src == dst) { g_sel_kind = 0; return 0; }
+        if (src == dst) { g_sel_kind = 0; g_dirty_tab[src] = 1; return 0; }
         int cnt = g_tab_n[src] - g_sel_idx;
         if (cnt <= 0 || g_tab_n[dst] + cnt > 20) return 0;
         int lead = g_tab[src * 20 + g_sel_idx];
@@ -168,6 +198,7 @@ static int sol_try_move_to_tab(int dst) {
             sol_flip_top(src);
             g_sel_kind = 0;
             g_moves++;
+            g_dirty_tab[src] = 1; g_dirty_tab[dst] = 1; g_dirty_hud = 1;
             return 1;
         }
     }
@@ -187,6 +218,7 @@ static void sol_auto_fnd(void) {
                 g_fnd[f * 13 + g_fnd_n[f]++] = card;
                 g_waste_n--;
                 g_moves++;
+                g_dirty_waste = 1; g_dirty_fnd[f] = 1; g_dirty_hud = 1;
                 sol_check_win();
                 return;
             }
@@ -203,6 +235,7 @@ static void sol_auto_fnd(void) {
                     g_tab_n[c]--;
                     sol_flip_top(c);
                     g_moves++;
+                    g_dirty_tab[c] = 1; g_dirty_fnd[f] = 1; g_dirty_hud = 1;
                     sol_check_win();
                     return;
                 }
@@ -280,50 +313,70 @@ static void draw_slot(int x, int y, const char *lbl) {
     if (lbl) gfx_text(x + 14, y + 40, lbl, rgb(130, 200, 150), rgb(18, 92, 48));
 }
 
-static void sol_draw(void) {
-    int c_felt = rgb(22, 110, 58);
-    int c_hud  = rgb(18, 44, 34);
-    int c_wht  = rgb(255, 255, 255);
-
-    gfx_clear(c_felt);
-    gfx_rect(0, 0, W_SCR, HUD_H, c_hud);
-    gfx_text(12, 10, "KLONDIKE SOLITAIRE", rgb(255, 224, 96), c_hud);
-    gfx_text(182, 10, "MOVES:", c_wht, c_hud);
+static void sol_draw_hud(int full) {
+    int c_hud = rgb(18, 44, 34);
+    int c_wht = rgb(255, 255, 255);
+    if (full) {
+        gfx_rect(0, 0, W_SCR, HUD_H, c_hud);
+        gfx_text(12, 10, "KLONDIKE SOLITAIRE", rgb(255, 224, 96), c_hud);
+        gfx_text(182, 10, "MOVES:", c_wht, c_hud);
+        gfx_text(300, 10, "Click/D:Draw A:Auto R:Deal Q:Quit", rgb(186, 220, 198), c_hud);
+    } else {
+        gfx_rect(236, 8, 56, 12, c_hud);
+    }
     gfx_int(236, 10, g_moves, rgb(120, 255, 140), c_hud);
-    gfx_text(300, 10, "Click/D:Draw A:Auto R:Deal Q:Quit", rgb(186, 220, 198), c_hud);
+    g_dirty_hud = 0;
+}
 
-    /* Stock & Waste */
+static void sol_draw_stock_slot(void) {
     int sx = LEFT_X;
-    int wx = LEFT_X + (CARD_W + COL_GAP);
     if (g_stock_n > 0) draw_card(sx, TOP_Y, g_stock[g_stock_n - 1] & 63, 0);
     else draw_slot(sx, TOP_Y, "DEAL");
+    g_dirty_stock = 0;
+}
 
+static void sol_draw_waste_slot(void) {
+    int wx = LEFT_X + (CARD_W + COL_GAP);
     if (g_waste_n > 0) draw_card(wx, TOP_Y, g_waste[g_waste_n - 1], g_sel_kind == 1);
     else draw_slot(wx, TOP_Y, "WST");
+    g_dirty_waste = 0;
+}
 
-    /* 4 Foundations */
-    int f;
-    for (f = 0; f < 4; f++) {
-        int fx = LEFT_X + (3 + f) * (CARD_W + COL_GAP);
-        if (g_fnd_n[f] > 0) draw_card(fx, TOP_Y, g_fnd[f * 13 + g_fnd_n[f] - 1], 0);
-        else draw_slot(fx, TOP_Y, "ACE");
-    }
+static void sol_draw_fnd(int f) {
+    int fx = LEFT_X + (3 + f) * (CARD_W + COL_GAP);
+    if (g_fnd_n[f] > 0) draw_card(fx, TOP_Y, g_fnd[f * 13 + g_fnd_n[f] - 1], 0);
+    else draw_slot(fx, TOP_Y, "ACE");
+    g_dirty_fnd[f] = 0;
+}
 
-    /* 7 Tableau Columns */
-    int c, k;
-    for (c = 0; c < 7; c++) {
-        int tx = LEFT_X + c * (CARD_W + COL_GAP);
-        int n = g_tab_n[c];
-        if (n == 0) {
-            draw_slot(tx, TAB_Y, "K");
-            continue;
-        }
+static void sol_draw_tab(int c, int erase) {
+    int tx = LEFT_X + c * (CARD_W + COL_GAP);
+    if (erase) gfx_rect(tx, TAB_Y, CARD_W, H_SCR - TAB_Y, rgb(22, 110, 58));
+    int n = g_tab_n[c];
+    if (n == 0) {
+        draw_slot(tx, TAB_Y, "K");
+    } else {
         int step = (n > 10) ? 16 : 20;
+        int k;
         for (k = 0; k < n; k++) {
             int sel = (g_sel_kind == 2 && g_sel_col == c && k >= g_sel_idx);
             draw_card(tx, TAB_Y + k * step, g_tab[c * 20 + k], sel);
         }
     }
+    g_dirty_tab[c] = 0;
+}
+
+static void sol_draw_full(void) {
+    int c_felt = rgb(22, 110, 58);
+    int c_wht  = rgb(255, 255, 255);
+
+    gfx_clear(c_felt);
+    sol_draw_hud(1);
+    sol_draw_stock_slot();
+    sol_draw_waste_slot();
+    int f, c;
+    for (f = 0; f < 4; f++) sol_draw_fnd(f);
+    for (c = 0; c < 7; c++) sol_draw_tab(c, 0);
 
     if (g_won) {
         gfx_rect(180, 200, 280, 72, rgb(18, 44, 34));
@@ -332,7 +385,19 @@ static void sol_draw(void) {
         gfx_text(216, 244, "R:New Deal    Q:Quit", c_wht, rgb(18, 44, 34));
     }
 
+    sol_clear_dirty();
     gfx_present();
+}
+
+static void sol_draw_dirty(void) {
+    if (g_dirty_full) { sol_draw_full(); return; }
+    int any = 0, i;
+    if (g_dirty_hud)   { sol_draw_hud(0); any = 1; }
+    if (g_dirty_stock) { sol_draw_stock_slot(); any = 1; }
+    if (g_dirty_waste) { sol_draw_waste_slot(); any = 1; }
+    for (i = 0; i < 4; i++) if (g_dirty_fnd[i]) { sol_draw_fnd(i); any = 1; }
+    for (i = 0; i < 7; i++) if (g_dirty_tab[i]) { sol_draw_tab(i, 1); any = 1; }
+    if (any) gfx_present();
 }
 
 static void sol_handle_click(int mx, int my) {
@@ -347,8 +412,11 @@ static void sol_handle_click(int mx, int my) {
                     int f;
                     for (f = 0; f < 4; f++) if (sol_try_move_to_fnd(f)) return;
                     g_sel_kind = 0;
+                    g_dirty_waste = 1;
                 } else {
+                    sol_mark_sel_dirty();
                     g_sel_kind = 1;
+                    g_dirty_waste = 1;
                 }
             }
             return;
@@ -373,7 +441,7 @@ static void sol_handle_click(int mx, int my) {
                 if (sol_try_move_to_tab(c)) return;
             }
             int n = g_tab_n[c];
-            if (n == 0) { g_sel_kind = 0; return; }
+            if (n == 0) { sol_mark_sel_dirty(); g_sel_kind = 0; return; }
             int step = (n > 10) ? 16 : 20;
             int idx = sdiv(my - TAB_Y, step);
             if (idx >= n) idx = n - 1;
@@ -382,18 +450,25 @@ static void sol_handle_click(int mx, int my) {
                     int f;
                     for (f = 0; f < 4; f++) if (sol_try_move_to_fnd(f)) return;
                     g_sel_kind = 0;
+                    g_dirty_tab[c] = 1;
                 } else {
+                    sol_mark_sel_dirty();
                     g_sel_kind = 2;
                     g_sel_col  = c;
                     g_sel_idx  = idx;
+                    g_dirty_tab[c] = 1;
                 }
             } else {
+                sol_mark_sel_dirty();
                 g_sel_kind = 0;
             }
             return;
         }
     }
-    g_sel_kind = 0;
+    if (g_sel_kind != 0) {
+        sol_mark_sel_dirty();
+        g_sel_kind = 0;
+    }
 }
 
 int main(void) {
@@ -410,31 +485,28 @@ int main(void) {
 
     if (demo) {
         sol_draw_stock();
-        sol_draw();
+        sol_draw_full();
         puts("solitaire: 640x480 demo frame OK\n");
         return 0;
     }
 
-    sol_draw();
+    sol_draw_full();
     while (1) {
         int ev = ps2_wait();
         int et = ev_type(ev);
-        int dirty = 0;
         if (et == EV_QUIT) return 0;
         if (et == EV_MOUSE_DOWN) {
             sol_handle_click(ev_mx(ev), ev_my(ev));
-            dirty = 1;
         } else if (et == EV_MOUSE_RCLICK) {
             sol_auto_fnd();
-            dirty = 1;
         } else if (et == EV_KEY_DOWN) {
             int k = ev_key(ev);
             if (k == 'q' || k == 'Q' || k == KEY_ESC) return 0;
-            if (k == 'r' || k == 'R') { sol_deal(); dirty = 1; }
-            else if (k == 'd' || k == 'D' || k == ' ') { sol_draw_stock(); dirty = 1; }
-            else if (k == 'a' || k == 'A') { sol_auto_fnd(); dirty = 1; }
+            if (k == 'r' || k == 'R') { sol_deal(); }
+            else if (k == 'd' || k == 'D' || k == ' ') { sol_draw_stock(); }
+            else if (k == 'a' || k == 'A') { sol_auto_fnd(); }
         }
-        if (dirty) sol_draw();
+        sol_draw_dirty();
     }
     return 0;
 }

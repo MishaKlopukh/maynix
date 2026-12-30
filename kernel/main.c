@@ -47,12 +47,13 @@ int main(void) {
 
     vmm_init();
     res_init();
+    vmm_init_shram();
     io_reset();
     ksys_init();
     net_init();
-    drv_smp_boot_all();
     mfs_init_root();
     proc_init();
+    drv_smp_boot_all();
 
     kernel_init_shell();
     return 0;

@@ -83,6 +83,8 @@ static int _mexe_sys(int num, int a0, int a1, int a2) {
 #define pty_set_size(fd,c,r)  _mexe_sys(58, 1, (int)(fd), (((r) & 0xFFFF) << 16) | ((c) & 0xFFFF))
 #define pty_get_size(fd)      _mexe_sys(58, 2, (int)(fd), 0)
 #define pty_avail(fd)         _mexe_sys(58, 3, (int)(fd), 0)
+#define usleep(cyc)           _mexe_sys(67, (int)(cyc), 0, 0)
+#define sched_yield()         _mexe_sys(68, 0, 0, 0)
 
 #endif /* __MCC__ */
 #endif /* MAYNIX_MEXE_SYS_H */

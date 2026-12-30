@@ -6,12 +6,12 @@
  *
  *   Header-only & self-contained (zero kernel WM code, zero external libc
  *   dependencies) — works identically on BOTH MAYN64 and MAYN32!
- *   - Shared WM state (`wm_state_t`, 2182 words) lives in SHRAM Bank
+ *   - Shared WM state (`wm_state_t`, <2200 words) lives in SHRAM Bank
  *     `SHRAM_BASE + 0x1F000` (4Kw reserved, cleared by kernel ksys_init).
  *   - Configured solely by `/etc/wm.conf` (resolution + visual theme).
  *   - Desktop panels & launchers are registered dynamically by `/bin/mde`.
  *   - Spawns standalone GUI apps via `spawn(..., SPAWN_PREEMPT)`.
- *   - Uses `SYS_GFX` (32), `SYS_KSTAT` (53), `SYS_SPAWN` (45), `SYS_KILL` (47).
+ *   - Uses batched `SYS_GFX` (32), `SYS_KSTAT` (53), `SYS_SPAWN` (45), `SYS_KILL` (47).
  * ============================================================================ */
 
 #include "gfx.h"
@@ -59,16 +59,24 @@ typedef struct {
     int  win_h[WM_MAX_WINS];
     int  win_pid[WM_MAX_WINS];
     int  win_pending_ev[WM_MAX_WINS];
+    int  win_chrome_dirty[WM_MAX_WINS]; /* 0=clean, 1=full chrome+client, 2=titlebar only */
     int  zorder[WM_MAX_WINS];
     char win_title[WM_MAX_WINS * 20];
     int  zcount;
     int  focus_wid;
     int  cascade;
     int  dirty_bg;
+    int  dirty_bar;
     int  repaint_idx;
+    int  last_prune_tick;
+    int  peek_ev;
     int  drag_win;
     int  drag_ox;
     int  drag_oy;
+    int  drag_old_x;
+    int  drag_old_y;
+    int  drag_old_w;
+    int  drag_old_h;
     int  resize_win;
     int  resize_mx;
     int  resize_my;
@@ -76,12 +84,14 @@ typedef struct {
     int  resize_oh;
 } wm_state_t;
 
-static wm_state_t  g_wm_fallback_state;
 static wm_state_t *g_wm_state_ptr;
 static int g_wmc_x;
 static int g_wmc_y;
 static int g_wmc_w;
 static int g_wmc_h;
+static int g_wmc_skip;
+static int g_wmc_need_full;
+static int g_wmc_locked;
 
 /* Tiny self-contained string/number helpers (no external libc needed) */
 static int wm_strlen(const char *s) {
@@ -127,16 +137,9 @@ static int wm_parse_int(const char *s) {
 }
 
 static void wm_draw_num_abs(int x, int y, int n, int fg, int bg) {
-    char buf[16];
-    int p = 0;
-    if (n == 0) { gfx_char(x, y, '0', fg, bg); return; }
-    if (n < 0) { buf[p++] = '-'; n = -n; }
-    char tmp[14];
-    int t = 0;
-    while (n > 0 && t < 13) { tmp[t++] = '0' + smod(n, 10); n = sdiv(n, 10); }
-    while (t > 0) buf[p++] = tmp[--t];
-    buf[p] = 0;
-    gfx_text(x, y, buf, fg, bg);
+    char buf[26];
+    int len = gfx_fmt_int(n, buf);
+    gfx_text_n(x, y, buf, len, fg, bg);
 }
 
 static wm_state_t *wm_state(void) {
@@ -145,7 +148,14 @@ static wm_state_t *wm_state(void) {
     if (hwinfo((int)&hi) == 0 && hi.shram_words >= 0x140000) {
         g_wm_state_ptr = (wm_state_t *)WM_SHRAM_STATE_ADDR;
     } else {
-        g_wm_state_ptr = &g_wm_fallback_state;
+        int *p = gfx_slot_alloc(2304);
+        if (p) {
+            p[0] = 0;
+            p[1] = 0;
+            g_wm_state_ptr = (wm_state_t *)p;
+        } else {
+            g_wm_state_ptr = (wm_state_t *)WM_SHRAM_STATE_ADDR;
+        }
     }
     return g_wm_state_ptr;
 }
@@ -188,6 +198,11 @@ static void wm_load_config(wm_state_t *wm) {
 static wm_state_t *wm_ensure_init(void) {
     wm_state_t *wm = wm_state();
     if (wm->magic == WM_STATE_MAGIC && wm->inited) return wm;
+    kstat(KSTAT_IRQ_MASK, 0, 0);
+    if (wm->magic == WM_STATE_MAGIC && wm->inited) {
+        kstat(KSTAT_IRQ_UNMASK, 0, 0);
+        return wm;
+    }
     wm->magic = WM_STATE_MAGIC;
     wm->panel_count = 0;
     wm->panel_title[0] = 0;
@@ -200,15 +215,22 @@ static wm_state_t *wm_ensure_init(void) {
         wm->win_used[i] = 0;
         wm->win_pid[i] = 0;
         wm->win_pending_ev[i] = 0;
+        wm->win_chrome_dirty[i] = 0;
     }
     wm->zcount = 0;
     wm->focus_wid = -1;
     wm->cascade = 0;
     wm->dirty_bg = 1;
+    wm->dirty_bar = 1;
     wm->repaint_idx = -1;
+    wm->last_prune_tick = 0;
+    wm->peek_ev = 0;
     wm->drag_win = -1;
+    wm->drag_old_w = 0;
+    wm->drag_old_h = 0;
     wm->resize_win = -1;
     wm->inited = 1;
+    kstat(KSTAT_IRQ_UNMASK, 0, 0);
     return wm;
 }
 
@@ -307,26 +329,42 @@ static void wm_trigger_full_repaint(wm_state_t *wm) {
     gfx_clear(wm->col_bg);
     wm_draw_topbar(wm, wm->focus_wid);
     wm->dirty_bg = 0;
+    wm->dirty_bar = 0;
+    wm->drag_old_w = 0;
+    wm->drag_old_h = 0;
+    int i;
+    for (i = 0; i < wm->zcount; i++) {
+        int w = wm->zorder[i];
+        if (wm->win_used[w]) wm->win_chrome_dirty[w] = 1;
+    }
     if (wm->zcount > 0) {
         wm->repaint_idx = 0;
         wm->win_pending_ev[wm->zorder[0]] = (8 << 24); /* WM_EV_REDRAW */
+        gfx_flush();
     } else {
         wm->repaint_idx = -1;
         gfx_present();
     }
 }
 
-static void wm_prune_dead(wm_state_t *wm) {
+static void wm_prune_dead(wm_state_t *wm, int force) {
+    int now = ticks();
+    if (!force && wm->last_prune_tick != 0 && (now - wm->last_prune_tick) < 100000) return;
+    wm->last_prune_tick = now;
     int i, pruned = 0;
-    for (i = 0; i < WM_MAX_WINS; i++) {
-        if (wm->win_used[i] && wm->win_pid[i] > 0) {
-            if (kill(wm->win_pid[i], 0) < 0) {
-                wm->win_used[i] = 0;
-                wm->win_pid[i] = 0;
-                wm->win_pending_ev[i] = 0;
-                wm_z_remove(wm, i);
-                pruned = 1;
-            }
+    for (i = wm->zcount - 1; i >= 0; i--) {
+        int wid = wm->zorder[i];
+        if (wid < 0 || wid >= WM_MAX_WINS) continue;
+        if (!wm->win_used[wid]) {
+            wm_z_remove(wm, wid);
+            pruned = 1;
+        } else if (wm->win_pid[wid] > 0 && kill(wm->win_pid[wid], 0) < 0) {
+            wm->win_used[wid] = 0;
+            wm->win_pid[wid] = 0;
+            wm->win_pending_ev[wid] = 0;
+            wm->win_chrome_dirty[wid] = 0;
+            wm_z_remove(wm, wid);
+            pruned = 1;
         }
     }
     if (pruned) {
@@ -342,7 +380,7 @@ static void wm_focus_window(wm_state_t *wm, int target_wid) {
     wm_trigger_full_repaint(wm);
 }
 
-static int wm_spawn(const char *cmd) {
+static int wm_spawn_ex(const char *cmd, int extra_flags) {
     if (!cmd || !cmd[0]) return -1;
     char buf[96];
     char *av[8];
@@ -356,7 +394,11 @@ static int wm_spawn(const char *cmd) {
     }
     if (argc == 0) return -1;
     av[argc] = (char *)0;
-    return spawn(av[0], av, SPAWN_PREEMPT);
+    return spawn(av[0], av, SPAWN_PREEMPT | extra_flags);
+}
+
+static int wm_spawn(const char *cmd) {
+    return wm_spawn_ex(cmd, 0);
 }
 
 static int wm_is_occluded(wm_state_t *wm, int wid) {
@@ -370,6 +412,32 @@ static int wm_is_occluded(wm_state_t *wm, int wid) {
         if (x1 < r2 && r1 > x2 && y1 < b2 && b1 > y2) return 1;
     }
     return 0;
+}
+
+static int wm_ps2_next(wm_state_t *wm, int blocking) {
+    int ev;
+    if (wm->peek_ev != 0) {
+        ev = wm->peek_ev;
+        wm->peek_ev = 0;
+    } else if (blocking) {
+        ev = ps2_wait();
+    } else if (ps2_count() > 0) {
+        ev = ps2_pop();
+    } else {
+        return 0;
+    }
+    if (((ev >> 24) & 255) == 5) {
+        while (ps2_count() > 0) {
+            int nxt = ps2_pop();
+            if (((nxt >> 24) & 255) == 5) {
+                ev = nxt;
+            } else {
+                wm->peek_ev = nxt;
+                break;
+            }
+        }
+    }
+    return ev;
 }
 
 static int wm_filter_client_event(wm_state_t *wm, int wid, int ev) {
@@ -389,7 +457,7 @@ static int wm_filter_client_event(wm_state_t *wm, int wid, int ev) {
                 int bi = sdiv(mx - pstart, 48);
                 if (bi >= 0 && bi < wm->panel_count) {
                     kstat(KSTAT_IRQ_UNMASK, 0, 0);
-                    wm_spawn(&wm->panel_cmd[bi * 32]);
+                    wm_spawn_ex(&wm->panel_cmd[bi * 32], SPAWN_NOWAIT);
                     kstat(KSTAT_IRQ_MASK, 0, 0);
                     return 0;
                 }
@@ -452,8 +520,14 @@ static int wm_filter_client_event(wm_state_t *wm, int wid, int ev) {
             if (nx < 0) nx = 0;
             if (nx + w > wm->w) nx = wm->w - w;
             if (ny + h > wm->h) ny = wm->h - h;
+            if (nx == x && ny == y) return 0;
+            if (wm->drag_old_w == 0) {
+                wm->drag_old_x = x; wm->drag_old_y = y;
+                wm->drag_old_w = w; wm->drag_old_h = h;
+            }
             wm->win_x[wid] = nx; wm->win_y[wid] = ny;
             wm->dirty_bg = 1;
+            wm->win_chrome_dirty[wid] = 1;
             return (8 << 24); /* WM_EV_REDRAW */
         }
         if (wm->resize_win == wid) {
@@ -463,8 +537,14 @@ static int wm_filter_client_event(wm_state_t *wm, int wid, int ev) {
             if (nh < 120) nh = 120;
             if (x + nw > wm->w) nw = wm->w - x;
             if (y + nh > wm->h) nh = wm->h - y;
+            if (nw == w && nh == h) return 0;
+            if (wm->drag_old_w == 0) {
+                wm->drag_old_x = x; wm->drag_old_y = y;
+                wm->drag_old_w = w; wm->drag_old_h = h;
+            }
             wm->win_w[wid] = nw; wm->win_h[wid] = nh;
             wm->dirty_bg = 1;
+            wm->win_chrome_dirty[wid] = 1;
             return (8 << 24); /* WM_EV_REDRAW */
         }
         if (mx >= cx && mx < cx + cw && my >= cy && my < cy + ch) {
@@ -479,7 +559,7 @@ static int wm_filter_client_event(wm_state_t *wm, int wid, int ev) {
 static int wm_create(const char *title, int req_w, int req_h) {
     wm_state_t *wm = wm_ensure_init();
     kstat(KSTAT_IRQ_MASK, 0, 0);
-    wm_prune_dead(wm);
+    wm_prune_dead(wm, 1);
     int wid = -1, i;
     for (i = 0; i < WM_MAX_WINS; i++) {
         if (!wm->win_used[i]) { wid = i; break; }
@@ -492,7 +572,10 @@ static int wm_create(const char *title, int req_w, int req_h) {
 
     if (wm->zcount > 0) {
         int prev = wm->zorder[wm->zcount - 1];
-        if (wm->win_used[prev]) wm_draw_titlebar(wm, prev, 0);
+        if (wm->win_used[prev]) {
+            wm_draw_titlebar(wm, prev, 0);
+            gfx_flush();
+        }
     }
 
     int cx = 24 + (wm->cascade & 3) * 38;
@@ -506,6 +589,7 @@ static int wm_create(const char *title, int req_w, int req_h) {
     wm->win_used[wid] = 1;
     wm->win_pid[wid] = getpid();
     wm->win_pending_ev[wid] = 0;
+    wm->win_chrome_dirty[wid] = 1;
     wm->win_w[wid] = req_w;
     wm->win_h[wid] = req_h;
     wm->win_x[wid] = cx;
@@ -514,7 +598,10 @@ static int wm_create(const char *title, int req_w, int req_h) {
     wm_z_push(wm, wid);
     wm->focus_wid = wid;
     wm->dirty_bg = (wm->zcount == 1) ? 1 : 0;
+    wm->dirty_bar = 1;
     wm->drag_win = -1;
+    wm->drag_old_w = 0;
+    wm->drag_old_h = 0;
     wm->resize_win = -1;
     kstat(KSTAT_IRQ_UNMASK, 0, 0);
     return wid;
@@ -527,9 +614,12 @@ static void wm_destroy(int wid) {
         wm->win_used[wid] = 0;
         wm->win_pid[wid] = 0;
         wm->win_pending_ev[wid] = 0;
+        wm->win_chrome_dirty[wid] = 0;
     }
     wm_z_remove(wm, wid);
     wm->drag_win = -1;
+    wm->drag_old_w = 0;
+    wm->drag_old_h = 0;
     wm->resize_win = -1;
     wm->focus_wid = (wm->zcount > 0) ? wm->zorder[wm->zcount - 1] : -1;
     wm_trigger_full_repaint(wm);
@@ -550,42 +640,99 @@ static void wm_set_title(int wid, const char *title) {
     if (wid < 0 || wid >= WM_MAX_WINS || !wm->win_used[wid]) return;
     kstat(KSTAT_IRQ_MASK, 0, 0);
     wm_strncpy(&wm->win_title[wid * 20], title ? title : "App", 20);
+    if (wm->win_chrome_dirty[wid] == 0) wm->win_chrome_dirty[wid] = 2;
+    wm->dirty_bar = 1;
     kstat(KSTAT_IRQ_UNMASK, 0, 0);
 }
 
-static int wm_width(void)  { return g_wmc_w; }
-static int wm_height(void) { return g_wmc_h; }
+static int wm_width(void)           { return g_wmc_w; }
+static int wm_height(void)          { return g_wmc_h; }
+static int wm_skip_draw(void)       { return g_wmc_skip; }
+static int wm_needs_full_redraw(void) { return g_wmc_need_full; }
 
 static void wm_begin_draw(int wid) {
     wm_state_t *wm = wm_ensure_init();
-    if (wid < 0 || wid >= WM_MAX_WINS || !wm->win_used[wid]) return;
+    g_wmc_locked = 0;
+    if (wid < 0 || wid >= WM_MAX_WINS || !wm->win_used[wid]) {
+        g_wmc_skip = 1;
+        g_wmc_need_full = 0;
+        return;
+    }
     kstat(KSTAT_IRQ_MASK, 0, 0);
+    g_wmc_locked = 1;
     wm_refresh_geom(wid);
+    g_wmc_skip = 0;
+    g_wmc_need_full = 0;
     if (wm->repaint_idx >= 0) {
         if (wm->repaint_idx < wm->zcount && wid == wm->zorder[wm->repaint_idx]) {
             wm_draw_chrome(wm, wid, (wid == wm->focus_wid) ? 1 : 0);
+            wm->win_chrome_dirty[wid] = 0;
+            g_wmc_need_full = 1;
+        } else {
+            g_wmc_skip = 1;
         }
         return;
     }
     int preempt = kstat(KSTAT_PREEMPT_ACTIVE, 0, 0);
     if (preempt && wid != wm->focus_wid) {
-        if (wm_is_occluded(wm, wid)) return;
-        wm_draw_chrome(wm, wid, 0);
+        if (wm_is_occluded(wm, wid)) {
+            g_wmc_skip = 1;
+            return;
+        }
+        if (wm->win_chrome_dirty[wid] == 1) {
+            wm_draw_chrome(wm, wid, 0);
+            g_wmc_need_full = 1;
+        } else if (wm->win_chrome_dirty[wid] == 2) {
+            wm_draw_titlebar(wm, wid, 0);
+        }
+        wm->win_chrome_dirty[wid] = 0;
         return;
     }
     if (wm->dirty_bg) {
-        wm_draw_desktop_bg(wm, wid);
+        if (wm->zcount == 1 && wm->drag_old_w > 0) {
+            int ox = wm->drag_old_x, oy = wm->drag_old_y;
+            int ow = wm->drag_old_w + 3, oh = wm->drag_old_h + 3;
+            if (oy < wm->bar_h) { oh -= (wm->bar_h - oy); oy = wm->bar_h; }
+            if (ox < 0) { ow += ox; ox = 0; }
+            if (ow > 0 && oh > 0) gfx_rect(ox, oy, ow, oh, wm->col_bg);
+            wm->drag_old_w = 0;
+            wm->drag_old_h = 0;
+            if (wm->dirty_bar) {
+                wm_draw_topbar(wm, wid);
+                wm->dirty_bar = 0;
+            }
+        } else {
+            wm_draw_desktop_bg(wm, wid);
+            wm->dirty_bar = 0;
+            wm->drag_old_w = 0;
+            wm->drag_old_h = 0;
+        }
         wm->dirty_bg = 0;
-    } else {
+        wm->win_chrome_dirty[wid] = 1;
+    } else if (wm->dirty_bar) {
         wm_draw_topbar(wm, wid);
+        wm->dirty_bar = 0;
     }
-    wm_draw_chrome(wm, wid, 1);
+    if (wm->win_chrome_dirty[wid] == 1) {
+        wm_draw_chrome(wm, wid, 1);
+        g_wmc_need_full = 1;
+        wm->win_chrome_dirty[wid] = 0;
+    } else if (wm->win_chrome_dirty[wid] == 2) {
+        wm_draw_titlebar(wm, wid, 1);
+        wm->win_chrome_dirty[wid] = 0;
+    }
 }
 
 static void wm_end_draw(int wid) {
     wm_state_t *wm = wm_ensure_init();
     if (wid < 0 || wid >= WM_MAX_WINS || !wm->win_used[wid]) {
-        kstat(KSTAT_IRQ_UNMASK, 0, 0);
+        g_wmc_skip = 0;
+        if (g_wmc_locked) { g_wmc_locked = 0; kstat(KSTAT_IRQ_UNMASK, 0, 0); }
+        return;
+    }
+    if (g_wmc_skip) {
+        g_wmc_skip = 0;
+        if (g_wmc_locked) { g_wmc_locked = 0; kstat(KSTAT_IRQ_UNMASK, 0, 0); }
         return;
     }
     int preempt = kstat(KSTAT_PREEMPT_ACTIVE, 0, 0);
@@ -593,18 +740,17 @@ static void wm_end_draw(int wid) {
         if (wid == wm->focus_wid) wm_draw_grip(wm, wid);
         wm->repaint_idx++;
         if (wm->repaint_idx < wm->zcount) {
+            gfx_flush();
             wm->win_pending_ev[wm->zorder[wm->repaint_idx]] = (8 << 24); /* WM_EV_REDRAW */
         } else {
             wm->repaint_idx = -1;
             gfx_present();
         }
-    } else if (!preempt || wid == wm->focus_wid) {
-        wm_draw_grip(wm, wid);
-        gfx_present();
-    } else if (!wm_is_occluded(wm, wid)) {
+    } else {
+        if (!preempt || wid == wm->focus_wid) wm_draw_grip(wm, wid);
         gfx_present();
     }
-    kstat(KSTAT_IRQ_UNMASK, 0, 0);
+    if (g_wmc_locked) { g_wmc_locked = 0; kstat(KSTAT_IRQ_UNMASK, 0, 0); }
 }
 
 static int wm_wait_event(int wid) {
@@ -612,7 +758,7 @@ static int wm_wait_event(int wid) {
     if (wid < 0 || wid >= WM_MAX_WINS || !wm->win_used[wid]) return WM_EV_NONE;
     while (1) {
         kstat(KSTAT_IRQ_MASK, 0, 0);
-        wm_prune_dead(wm);
+        wm_prune_dead(wm, 0);
         if (wm->win_pending_ev[wid] != 0) {
             int pev = wm->win_pending_ev[wid];
             wm->win_pending_ev[wid] = 0;
@@ -621,20 +767,23 @@ static int wm_wait_event(int wid) {
         }
         int preempt = kstat(KSTAT_PREEMPT_ACTIVE, 0, 0);
         if (!preempt) {
-            int raw = ps2_wait();
+            int raw = wm_ps2_next(wm, 1);
             int out = wm_filter_client_event(wm, wid, raw);
             kstat(KSTAT_IRQ_UNMASK, 0, 0);
             if (out != 0) return out;
         } else if (wid == wm->focus_wid) {
-            if (ps2_count() > 0) {
-                int out = wm_filter_client_event(wm, wid, ps2_pop());
+            int raw = wm_ps2_next(wm, 0);
+            if (raw != 0) {
+                int out = wm_filter_client_event(wm, wid, raw);
                 kstat(KSTAT_IRQ_UNMASK, 0, 0);
                 if (out != 0) return out;
             } else {
                 kstat(KSTAT_IRQ_UNMASK, 0, 0);
+                usleep(4000);
             }
         } else {
             kstat(KSTAT_IRQ_UNMASK, 0, 0);
+            usleep(12000);
         }
     }
 }
@@ -643,7 +792,7 @@ static int wm_poll_event(int wid) {
     wm_state_t *wm = wm_ensure_init();
     if (wid < 0 || wid >= WM_MAX_WINS || !wm->win_used[wid]) return WM_EV_NONE;
     kstat(KSTAT_IRQ_MASK, 0, 0);
-    wm_prune_dead(wm);
+    wm_prune_dead(wm, 0);
     if (wm->win_pending_ev[wid] != 0) {
         int pev = wm->win_pending_ev[wid];
         wm->win_pending_ev[wid] = 0;
@@ -652,8 +801,9 @@ static int wm_poll_event(int wid) {
     }
     int preempt = kstat(KSTAT_PREEMPT_ACTIVE, 0, 0);
     if (!preempt || wid == wm->focus_wid) {
-        while (ps2_count() > 0) {
-            int out = wm_filter_client_event(wm, wid, ps2_pop());
+        int raw;
+        while ((raw = wm_ps2_next(wm, 0)) != 0) {
+            int out = wm_filter_client_event(wm, wid, raw);
             if (out != 0) { kstat(KSTAT_IRQ_UNMASK, 0, 0); return out; }
         }
     }
@@ -667,6 +817,7 @@ static void wm_panel_reset(const char *title) {
     wm->panel_count = 0;
     if (title) wm_strncpy(wm->panel_title, title, 16);
     else wm->panel_title[0] = 0;
+    wm->dirty_bar = 1;
     kstat(KSTAT_IRQ_UNMASK, 0, 0);
 }
 
@@ -677,16 +828,19 @@ static void wm_panel_add(const char *label, const char *cmd) {
         wm_strncpy(&wm->panel_lbl[wm->panel_count * 12], label, 12);
         wm_strncpy(&wm->panel_cmd[wm->panel_count * 32], cmd, 32);
         wm->panel_count++;
+        wm->dirty_bar = 1;
     }
     kstat(KSTAT_IRQ_UNMASK, 0, 0);
 }
 
 /* Window-relative clipped drawing primitives */
 static void wm_clear(int col) {
+    if (g_wmc_skip) return;
     gfx_rect(g_wmc_x, g_wmc_y, g_wmc_w, g_wmc_h, col);
 }
 
 static void wm_rect(int x, int y, int w, int h, int col) {
+    if (g_wmc_skip) return;
     if (x < 0) { w += x; x = 0; }
     if (y < 0) { h += y; y = 0; }
     if (x + w > g_wmc_w) w = g_wmc_w - x;
@@ -695,39 +849,52 @@ static void wm_rect(int x, int y, int w, int h, int col) {
 }
 
 static void wm_box(int x, int y, int w, int h, int col) {
+    if (g_wmc_skip || w <= 0 || h <= 0) return;
+    if (x >= 0 && y >= 0 && x + w <= g_wmc_w && y + h <= g_wmc_h) {
+        gfx_box(g_wmc_x + x, g_wmc_y + y, w, h, col);
+        return;
+    }
     wm_rect(x, y, w, 1, col);
-    wm_rect(x, y + h - 1, w, 1, col);
-    wm_rect(x, y, 1, h, col);
-    wm_rect(x + w - 1, y, 1, h, col);
-}
-
-static void wm_text(int x, int y, const char *s, int fg, int bg) {
-    if (x < 0 || y < 0 || y + 8 > g_wmc_h || x >= g_wmc_w) return;
-    int i = 0;
-    while (s[i] && x + i * 8 + 8 <= g_wmc_w) {
-        gfx_char(g_wmc_x + x + i * 8, g_wmc_y + y, s[i], fg, bg);
-        i++;
+    if (h > 1) wm_rect(x, y + h - 1, w, 1, col);
+    if (h > 2) {
+        wm_rect(x, y + 1, 1, h - 2, col);
+        if (w > 1) wm_rect(x + w - 1, y + 1, 1, h - 2, col);
     }
 }
 
+static void wm_text_n(int x, int y, const char *s, int len, int fg, int bg) {
+    if (g_wmc_skip || !s || len <= 0 || y < 0 || y + 8 > g_wmc_h) return;
+    if (x < 0) {
+        int skip = (-x + 7) >> 3;
+        if (skip >= len) return;
+        s += skip;
+        len -= skip;
+        x += skip * 8;
+    }
+    if (x >= g_wmc_w) return;
+    int maxc = (g_wmc_w - x) >> 3;
+    if (maxc <= 0) return;
+    if (len > maxc) len = maxc;
+    gfx_text_n(g_wmc_x + x, g_wmc_y + y, s, len, fg, bg);
+}
+
+static void wm_text(int x, int y, const char *s, int fg, int bg) {
+    if (g_wmc_skip || !s) return;
+    int len = 0;
+    while (s[len]) len++;
+    wm_text_n(x, y, s, len, fg, bg);
+}
+
 static void wm_char(int x, int y, int ch, int fg, int bg) {
-    if (x < 0 || y < 0 || x + 8 > g_wmc_w || y + 8 > g_wmc_h) return;
+    if (g_wmc_skip || x < 0 || y < 0 || x + 8 > g_wmc_w || y + 8 > g_wmc_h) return;
     gfx_char(g_wmc_x + x, g_wmc_y + y, ch, fg, bg);
 }
 
 static void wm_int(int x, int y, int v, int fg, int bg) {
-    char buf[16];
-    int p = 0;
-    if (v < 0) { buf[p++] = '-'; v = -v; }
-    if (v == 0) { buf[p++] = '0'; }
-    else {
-        char tmp[14];
-        int n = 0;
-        while (v > 0 && n < 13) { tmp[n++] = '0' + smod(v, 10); v = sdiv(v, 10); }
-        while (n > 0) buf[p++] = tmp[--n];
-    }
-    buf[p] = 0;
-    wm_text(x, y, buf, fg, bg);
+    if (g_wmc_skip) return;
+    char buf[26];
+    int len = gfx_fmt_int(v, buf);
+    wm_text_n(x, y, buf, len, fg, bg);
 }
 
 #endif
