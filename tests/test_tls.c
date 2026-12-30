@@ -77,6 +77,7 @@ static void test_tls13_loopback(void) {
 typedef struct {
     pipe_q_t c2s, s2c;
     int step;
+    int request_cert;
     unsigned char s_priv[32], s_pub[32];
     unsigned char s_hs_key[32], s_hs_iv[12], c_hs_key[32], c_hs_iv[12];
     unsigned char s_ap_key[32], s_ap_iv[12], c_ap_key[32], c_ap_iv[12];
@@ -169,6 +170,12 @@ static void mock_srv_respond_hello(mock_srv_t *s) {
     unsigned char ee[6] = {8, 0, 0, 2, 0, 0};
     tls_sha256_update(&s->tr, ee, 6);
     mock_srv_send_enc(s, s->s_hs_key, s->s_hs_iv, &s->s_hs_seq, 22, ee, 6);
+
+    if (s->request_cert) {
+        unsigned char cr[15] = {13, 0, 0, 11, 0, 0, 8, 0, 13, 0, 4, 0, 2, 8, 7};
+        tls_sha256_update(&s->tr, cr, sizeof(cr));
+        mock_srv_send_enc(s, s->s_hs_key, s->s_hs_iv, &s->s_hs_seq, 22, cr, sizeof(cr));
+    }
 
     /* Server Finished */
     unsigned char tr_hash[32], fin_key[32], fin_msg[36];
@@ -296,6 +303,8 @@ int main(void) {
 
     const char *http_resp = "HTTP/1.0 200 OK\r\n\r\n<h1>TLS 1.3 Works!</h1>";
     mock_srv_send_enc(&srv, srv.s_ap_key, srv.s_ap_iv, &srv.s_ap_seq, 23,
+                      (const unsigned char *)"", 0);
+    mock_srv_send_enc(&srv, srv.s_ap_key, srv.s_ap_iv, &srv.s_ap_seq, 23,
                       (const unsigned char *)http_resp, (int)strlen(http_resp));
     unsigned char rbuf[128];
     int rn = tls_read(&cli, rbuf, sizeof(rbuf) - 1);
@@ -331,6 +340,39 @@ int main(void) {
 
     assert(tls_close(&cli) == TLS_OK);
     printf("PASS TLS 1.3 encrypted application write + close_notify\n");
+
+    /* An anonymous client must answer CertificateRequest, and its Finished
+     * transcript includes the empty Certificate message. */
+    memset(&srv, 0, sizeof(srv)); srv.request_cert = 1;
+    memcpy(srv.s_priv, bob_sk, 32); tls_x25519_base(srv.s_pub, srv.s_priv);
+    tls_init_callbacks(&cli, &srv, mock_send, mock_recv);
+    assert(tls_connect_with_random(&cli, "gemini.test", crnd, alice_sk) == TLS_OK);
+    int off = 5 + ((srv.c2s.buf[3] << 8) | srv.c2s.buf[4]);
+    unsigned char expected_cert[9] = {11, 0, 0, 4, 0, 0, 0, 0, 22};
+    int clen = (srv.c2s.buf[off + 3] << 8) | srv.c2s.buf[off + 4];
+    make_srv_nonce(srv.c_hs_iv, 0, nonce);
+    assert(tls_aead_decrypt(srv.c_hs_key, nonce, srv.c2s.buf + off, 5,
+                           srv.c2s.buf + off + 5, clen - 16,
+                           srv.c2s.buf + off + 5 + clen - 16, decoded) == TLS_OK);
+    assert(clen == 25 && !memcmp(decoded, expected_cert, 9));
+    tls_sha256_update(&srv.tr, expected_cert, 8);
+    off += 5 + clen;
+    clen = (srv.c2s.buf[off + 3] << 8) | srv.c2s.buf[off + 4];
+    make_srv_nonce(srv.c_hs_iv, 1, nonce);
+    assert(tls_aead_decrypt(srv.c_hs_key, nonce, srv.c2s.buf + off, 5,
+                           srv.c2s.buf + off + 5, clen - 16,
+                           srv.c2s.buf + off + 5 + clen - 16, decoded) == TLS_OK);
+    unsigned char digest[32], finished_key[32], expected_finished[32];
+    tls_sha256_final(&srv.tr, digest);
+    tls_hkdf_expand_label(srv.c_hs_secret, "finished", 0, 0, finished_key, 32);
+    tls_hmac_sha256(finished_key, 32, digest, 32, expected_finished);
+    assert(clen == 53 && decoded[0] == 20 && decoded[36] == 22);
+    assert(!memcmp(decoded + 4, expected_finished, 32));
+    unsigned char alert[2] = {2, 10};
+    mock_srv_send_enc(&srv, srv.s_ap_key, srv.s_ap_iv, &srv.s_ap_seq, 21, alert, 2);
+    assert(tls_read(&cli, rbuf, sizeof(rbuf)) == TLS_ERR_ALERT);
+    assert(tls_close(&cli) == TLS_OK);
+    printf("PASS TLS optional client CertificateRequest and fatal alert reporting\n");
 
     (void)pipe_send; (void)pipe_recv; (void)test_tls13_loopback;
     return 0;

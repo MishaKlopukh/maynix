@@ -1,0 +1,20 @@
+SSH(1)                          MAYNIX                             SSH(1)
+NAME
+    ssh - native SSH-2 terminal and remote command client
+SYNOPSIS
+    ssh [-v] -F SHA256_HEX [-i identity] [-l user] [-p port] host ['command']
+DESCRIPTION
+    Requires the trusted host public-key blob's SHA256 hash as 64 hex digits.
+    The default login is root and default port is 22. Identity files use the
+    native CRT hex format produced by the host C ssh_provision tool. Without
+    -i, prompts for a password without echo. Redirected input requires -i.
+    Interactive sessions support a PTY; Ctrl-] disconnects. Remote command
+    exit status is returned to the shell. -v prints connection stages.
+LIMITS
+    Experimental, unaudited implementation. RSA-2048/65537 keys only.
+    curve25519-sha256, rsa-sha2-256, aes128-ctr, hmac-sha2-256, no compression.
+    One channel; no forwarding, SFTP, SCP subsystem, known_hosts, or rekey.
+    Closes at 256 MiB or one million packets. Requires a healthy RNG tile.
+    See docs/REMOTE.md in the host source tree for provisioning and scope.
+SEE ALSO
+    sshd(8), telnet(1), rng(4), net(3)

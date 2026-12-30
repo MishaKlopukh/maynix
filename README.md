@@ -42,6 +42,8 @@ make run32    # 32-bit
 ```
 
 ## Documentation
+- [Native Telnet/SSH, credential provisioning, and the RNG tile](docs/REMOTE.md)
+- Gopher and Gemini: `smallweb [URL]` opens the GUI; `smallweb-tui [URL]` opens the terminal browser. Both use the same protocol/navigation library and support `-d` for one-page smoke tests. See `man smallweb` for controls and TLS limitations. `make test-smallweb` runs parser and local protocol tests (host tests require OpenSSL, pkg-config, and localhost sockets).
 - [Architecture, 2-Stage Boot & Banked VMM](docs/ARCHITECTURE.md)
 - [Kernel Syscall ABI & MEXE Format](docs/SYSCALLS.md)
 - [Optimizing Self-Hosting Toolchain (`cc`, `as`, `ld`, `dis`)](docs/TOOLCHAIN.md)

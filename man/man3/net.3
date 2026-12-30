@@ -12,6 +12,8 @@ SYNOPSIS
     int  net_ping(int dst_ip, int seq, int timeout_polls);
     int  net_resolve(const char *hostname, int *out_ip);
     int  net_poll(void);
+    int  m_sock_avail(int fd);
+    int  m_sock_cloexec(int fd);
 
     int  m_socket(int type);
     int  m_bind(int fd, int port);
@@ -33,6 +35,11 @@ DESCRIPTION
     Connected TCP sockets and UDP sockets returned by m_socket() and
     m_accept() are standard file descriptors and support read(), write(),
     and close() from <libc/unistd.h>.
+
+    m_sock_avail polls the network and returns the buffered byte count,
+    zero while idle, -1 after EOF, or -2 for an invalid descriptor. Buffered
+    data is reported before EOF. m_sock_cloexec prevents a socket from being
+    inherited by spawned programs. Both return through SYS_NET.
 
     IPv4 addresses are passed as packed 32-bit values in network byte order
     (a << 24 | b << 16 | c << 8 | d). net_parse_ip() returns 1 on valid

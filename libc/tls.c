@@ -280,7 +280,7 @@ int tls_connect_with_random(tls_conn_t *c, const char *hostname,
     unsigned char *dec = c->rx_buf;
     unsigned char hdr[5], rtype = 0;
     unsigned char fin_key[32], fin_verify[32], fin_msg[36];
-    int ch_len, rlen = 0, dec_len = 0, got_fin = 0, rc;
+    int ch_len, rlen = 0, dec_len = 0, got_fin = 0, cert_requested = 0, rc;
 
     crypto_x25519_base(eph_pub, eph_priv);
     ch_len = build_client_hello(ch_buf, hostname, client_random, eph_pub);
@@ -322,6 +322,13 @@ int tls_connect_with_random(tls_conn_t *c, const char *hostname,
             unsigned char htype = dec[pos];
             int hlen = ((int)dec[pos + 1] << 16) | ((int)dec[pos + 2] << 8) | (int)dec[pos + 3];
             if (pos + 4 + hlen > dec_len) return TLS_ERR_PROTO;
+            if (htype == 13) {
+                /* Initial-handshake CertificateRequest has an empty context.
+                 * No client identity is configured; reply with an empty list. */
+                if (cert_requested || hlen < 3 || dec[pos + 4] != 0 ||
+                    t_load_be16(dec + pos + 5) != (unsigned int)(hlen - 3)) return TLS_ERR_PROTO;
+                cert_requested = 1;
+            }
             if (htype == 20) {
                 unsigned char expect_hash[32], expect_fin[32];
                 crypto_sha256_ctx_t tcopy = c->transcript;
@@ -344,6 +351,13 @@ int tls_connect_with_random(tls_conn_t *c, const char *hostname,
     crypto_hkdf_extract(derived, 32, zeros, 32, master);
     crypto_derive_secret(master, "c ap traffic", &c->transcript, c->c_app_secret);
     crypto_derive_secret(master, "s ap traffic", &c->transcript, c->s_app_secret);
+
+    if (cert_requested) {
+        unsigned char empty_cert[8] = {11, 0, 0, 4, 0, 0, 0, 0};
+        rc = send_enc_record(c, 22, empty_cert, 8);
+        if (rc != TLS_OK) return rc;
+        crypto_sha256_update(&c->transcript, empty_cert, 8);
+    }
 
     {
         unsigned char tr_hash[32];
@@ -421,8 +435,12 @@ int tls_read(tls_conn_t *c, unsigned char *buf, int max_len) {
         rc = recv_enc_record(c, &itype, c->rx_buf, &dec_len);
         if (rc != TLS_OK) return rc;
         if (itype == 22) continue;
-        if (itype == 21) { c->closed = 1; return 0; }
+        if (itype == 21) {
+            c->closed = 1;
+            return dec_len == 2 && c->rx_buf[1] == 0 ? 0 : TLS_ERR_ALERT;
+        }
         if (itype != 23) return TLS_ERR_PROTO;
+        if (dec_len == 0) continue;
         c->rx_pos = 0;
         c->rx_len = dec_len;
         n = dec_len;

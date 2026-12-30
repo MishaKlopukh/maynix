@@ -59,6 +59,13 @@
 | `70` | `SYS_SIGMASK` | `(how, mask)` | Update blocked signal mask (`SIG_BLOCK`/`UNBLOCK`/`SETMASK`) |
 | `71` | `SYS_NICE` | `(pid, prio)` | Set task scheduling priority (`0=HIGH`, `1=NORMAL`, `2=LOW`) |
 | `72` | `SYS_SHM` | `(op, a1, a2)` | Shared-memory bank segments (`SHM_OP_OPEN`/`ATTACH`/`DETACH`/`UNLINK`) |
+| `77` | `SYS_NET` | `(op, a1, a2)` | IPv4 configuration, DNS, TCP/UDP sockets and receive polling |
 | `78` | `SYS_DEBUG` | `(op, a1, a2)` | Native foreground debugger transport (`DEBUG_EXEC`/`READ`/`WRITE` in `maynix/debug.h`) |
+| `79` | `SYS_GETRANDOM` | `(buf, len, 0)` | Up to 4096 cryptographic random bytes from a healthy RNG tile; returns len or -1 |
+
+Remote-terminal extensions add `NET_OP_AVAIL` (TCP receive bytes, idle 0,
+EOF -1, invalid/non-TCP -2), `NET_OP_CLOEXEC` (exclude a socket from spawn),
+and `PTY_OP_EOF` (drain pending PTY input then return EOF to the slave).
+See [remote terminals and RNG](REMOTE.md) for the native client/server setup.
 
 `DEBUG_EXEC` takes a `debug_request_t*` in `a1` and zero in `a2`. It launches the normal foreground executable with pinned arguments, invokes the monitor on a separate stack when a software breakpoint or fault stops the CPU, and returns a child PID for `waitpid` after exit. The monitor receives the saved `debug_frame_t` and returns `DEBUG_RESUME` or `DEBUG_QUIT`. `DEBUG_READ` takes a target word address and output pointer; `DEBUG_WRITE` takes an address and word value. These operations access the stopped target's mappings. The initial transport supports core 0 with preemptive scheduling inactive; see `mdb(1)` for its limits.

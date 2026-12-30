@@ -56,6 +56,7 @@ int   openpty(int *fds);
 int   pty_set_size(int fd, int cols, int rows);
 int   pty_get_size(int fd);
 int   pty_avail(int fd);
+int   pty_eof(int fd);
 void  exit(int code);
 
 /* MAYN hardware provisioning & query extensions */
@@ -74,6 +75,8 @@ int   thread_run(int period, int *stats_out);
 int   smp_job_spawn(void *req);
 int   smp_job_wait(int slot, int *out_rc_cid);
 int   u_ticks(void);
+/* Cryptographic entropy; fails when the platform has no entropy provider. */
+int   getrandom(char *buf, int len);
 int   u_sdiv(int a, int b);
 int   u_smod(int a, int b);
 int   u_argc(void);

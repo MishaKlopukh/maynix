@@ -9,6 +9,9 @@ int net_arp_list(net_arp_entry_t *out, int max_entries);
 int net_ping(int dst_ip, int seq, int timeout_polls);
 int net_resolve(const char *hostname, int *out_ip);
 int net_poll(void);
+/* TCP buffered bytes, 0 while idle, -1 after EOF; -2 for invalid/non-TCP. */
+int m_sock_avail(int fd);
+int m_sock_cloexec(int fd);
 
 int m_socket(int type);
 int m_bind(int fd, int port);

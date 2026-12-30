@@ -9,6 +9,7 @@ SYNOPSIS
     int pty_set_size(int fd, int cols, int rows);
     int pty_get_size(int fd);
     int pty_avail(int fd);
+    int pty_eof(int master);
 
 DESCRIPTION
     openpty creates a master/slave pair in fds[0] and fds[1], returning zero
@@ -21,6 +22,10 @@ DESCRIPTION
     bits 15..0 and rows in bits 31..16. pty_avail returns the queued input
     count for that endpoint, zero when empty with a live peer, or -1 when
     no data remains and the peer is closed. Invalid descriptors return -1.
+
+    pty_eof closes the master's input direction while leaving output open.
+    Slave reads consume queued bytes before returning EOF. Further writes
+    to the master fail. This is used for SSH channel EOF.
 
 SEE ALSO
     term(1), process(2), open(2), unistd(3)

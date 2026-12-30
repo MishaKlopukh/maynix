@@ -22,6 +22,7 @@
 #define MAYN_RES_XALU     0x000B
 #define MAYN_RES_NET      0x000C
 #define MAYN_RES_BITOP    0x000D
+#define MAYN_RES_RNG      0x000E
 #define MAYN_RES_VENDOR_BASE 0x8000
 
 #define MAYN_RES_EXCLUSIVE 1

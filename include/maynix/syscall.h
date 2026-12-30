@@ -100,6 +100,7 @@
 #define SYS_SETGID     76
 #define SYS_NET        77
 #define SYS_DEBUG      78
+#define SYS_GETRANDOM  79
 
 /* Network opcodes (SYS_NET) */
 #define NET_OP_INFO      0
@@ -116,6 +117,8 @@
 #define NET_OP_DNS       11
 #define NET_OP_POLL      12
 #define NET_OP_CLOSE     13
+#define NET_OP_AVAIL     14
+#define NET_OP_CLOEXEC   15
 
 #define SOCK_DGRAM       1
 #define SOCK_STREAM      2
@@ -172,6 +175,7 @@ typedef struct {
 #define PTY_OP_SET_SZ  1
 #define PTY_OP_GET_SZ  2
 #define PTY_OP_AVAIL   3
+#define PTY_OP_EOF     4
 
 /* KSTAT opcodes */
 #define KSTAT_CORE_INFO      0

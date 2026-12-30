@@ -40,6 +40,7 @@
 #define TILE_PS2          0x900
 #define TILE_ETH          0xC00
 #define TILE_BITOP        0xD00
+#define TILE_RNG      0xD40
 #define PORTAL_BITOP      7
 
 /* BITOP/Crypto tile register offsets (0xD00..0xD07) */

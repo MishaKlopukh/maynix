@@ -21,7 +21,7 @@
 | **Memory & Resource Provisioning** | `lsmem` (windows & arch-scaled user banks: 64×64Kw on MAYN64, 32×16Kw on MAYN32), `lstiles`, `lshw`, `free`, `df` |
 | **Multiprocessor & Kernel** | `uname`, `dmesg`, `ps`, `preempt`, `cores`, `smpbench`, `schedtest` |
 | **Hardware Drivers & GUI** | `hwbench` (DMA bank-copy + DIV + FPU), `wm`, `mde`, `term`, `calc`, `edit`, `files`, `browser`, `sysmon` |
-| **Networking** | `ifconfig`, `arp`, `ping`, `nc`, `httpget`, `curl`, `nettest` |
+| **Networking** | `ifconfig`, `arp`, `ping`, `nc`, `httpget`, `curl`, `nettest`, `telnet`, `telnetd`, `ssh`, `sshd` |
 
 ## Graphical web browser
 

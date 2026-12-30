@@ -145,7 +145,7 @@ static void wm_draw_num_abs(int x, int y, int n, int fg, int bg) {
 static wm_state_t *wm_state(void) {
     if (g_wm_state_ptr) return g_wm_state_ptr;
     hwinfo_t hi;
-    if (hwinfo((int)&hi) == 0 && hi.shram_words >= 0x140000) {
+    if (hwinfo(&hi) == 0 && hi.shram_words >= 0x140000) {
         g_wm_state_ptr = (wm_state_t *)WM_SHRAM_STATE_ADDR;
     } else {
         int *p = gfx_slot_alloc(2304);

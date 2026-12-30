@@ -49,6 +49,7 @@ typedef struct {
     int type;
     int parent;
     int size;
+    int private_file;
     int direct[MFS_DIRECT];
     int indirect;
     int indirect2;
@@ -327,7 +328,7 @@ static int h_mfs_finalize(int is64) {
             }
             ib[off + 9]  = (u ? (uint64_t)(int64_t)g_ino[ino].indirect  : (uint64_t)-1LL) & mask;
             ib[off + 10] = (u ? (uint64_t)(int64_t)g_ino[ino].indirect2 : (uint64_t)-1LL) & mask;
-            ib[off + 11] = u ? (uint64_t)MFS_PACK_META(h_default_mode(g_ino[ino].type), 0, 0) : 0;
+            ib[off + 11] = u ? (uint64_t)MFS_PACK_META(g_ino[ino].private_file ? 0600 : h_default_mode(g_ino[ino].type), 0, 0) : 0;
             for (int k = 0; k < 4; k++) {
                 uint64_t w = 0;
                 if (u) {
@@ -350,6 +351,7 @@ int main(int argc, char **argv) {
     const char *out_path = NULL;
     const char *bin_names[MAX_PACK_BINS], *bin_paths[MAX_PACK_BINS];
     const char *file_dsts[MAX_PACK_FILES], *file_srcs[MAX_PACK_FILES];
+    int file_private[MAX_PACK_FILES];
     int n_bins = 0, n_files = 0;
 
     for (int i = 1; i < argc; i++) {
@@ -366,14 +368,15 @@ int main(int argc, char **argv) {
             char *eq = strchr(spec, '=');
             if (eq) { *eq = 0; bin_names[n_bins] = spec; bin_paths[n_bins] = eq + 1; n_bins++; }
         }
-        else if (strcmp(argv[i], "-f") == 0 && i + 1 < argc) {
+        else if ((strcmp(argv[i], "-f") == 0 || strcmp(argv[i], "-p") == 0) && i + 1 < argc) {
+            int private_file = strcmp(argv[i], "-p") == 0;
             if (n_files >= MAX_PACK_FILES) {
                 fprintf(stderr, "mkdisk: too many -f files (max %d)\n", MAX_PACK_FILES);
                 return 1;
             }
             char *spec = argv[++i];
             char *eq = strchr(spec, '=');
-            if (eq) { *eq = 0; file_dsts[n_files] = spec; file_srcs[n_files] = eq + 1; n_files++; }
+            if (eq) { *eq = 0; file_dsts[n_files] = spec; file_srcs[n_files] = eq + 1; file_private[n_files] = private_file; n_files++; }
         }
         else if (strcmp(argv[i], "-blks") == 0 && i + 1 < argc) {
             g_mfs_blks = atoi(argv[++i]);
@@ -383,7 +386,7 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) out_path = argv[++i];
     }
     if (!s2_path || !k_path || !out_path) {
-        fprintf(stderr, "Usage: %s <-64|-32> -s2 stage2.bin -k kernel.bin [-b name=mexe] [-f /mfs/path=host] -o disk.img\n", argv[0]);
+        fprintf(stderr, "Usage: %s <-64|-32> -s2 stage2.bin -k kernel.bin [-b name=mexe] [-f /mfs/path=host] [-p /private/path=host] -o disk.img\n", argv[0]);
         return 1;
     }
 
@@ -454,6 +457,7 @@ int main(int argc, char **argv) {
         "panel=CALC:/bin/calc\n"
         "panel=SYS:/bin/sysmon\n"
         "menu=Web Browser:/bin/browser\n"
+        "menu=Gopher + Gemini:/bin/smallweb\n"
         "menu=Flappy Bird:/bin/flappy\n"
         "menu=Snake:/bin/snake\n"
         "menu=Minesweeper:/bin/mines\n"
@@ -519,6 +523,10 @@ int main(int argc, char **argv) {
     /* Pack all requested host source & header files into MFS3 */
     for (int f = 0; f < n_files; f++) {
         h_write_host_file(file_dsts[f], file_srcs[f]);
+        if (file_private[f]) {
+            int ino = h_create_path(file_dsts[f], FT_FILE);
+            g_ino[ino].private_file = 1;
+        }
     }
 
     int mfs_inos = h_mfs_finalize(is64);

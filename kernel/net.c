@@ -827,6 +827,16 @@ int net_sock_open(int type) {
 
 int net_sock_close(int sid) {
     if (sid < 0 || sid >= NET_MAX_SOCKS || !g_sk_used[sid]) return -1;
+    if (g_sk_state[sid] == TCP_ST_LISTEN) {
+        int i;
+        g_sk_used[sid] = 0;
+        for (i = 0; i < NET_MAX_SOCKS; i++) {
+            if (g_sk_used[i] && g_sk_parent[i] == sid) {
+                if (!g_sk_accepted[i]) net_sock_close(i);
+                else g_sk_parent[i] = -1;
+            }
+        }
+    }
     if (g_sk_type[sid] == SOCK_STREAM &&
         (g_sk_state[sid] == TCP_ST_ESTABLISHED || g_sk_state[sid] == TCP_ST_CLOSE_WAIT)) {
         send_tcp_seg(g_sk_rip[sid], g_sk_lport[sid], g_sk_rport[sid],
@@ -842,7 +852,12 @@ int net_sock_close(int sid) {
 
 int net_sock_bind(int sid, int port) {
     if (sid < 0 || sid >= NET_MAX_SOCKS || !g_sk_used[sid]) return -1;
-    g_sk_lport[sid] = port & 0xFFFF;
+    if (port < 1 || port > 65535) return -1;
+    int i;
+    for (i = 0; i < NET_MAX_SOCKS; i++) {
+        if (i != sid && g_sk_used[i] && g_sk_type[i] == g_sk_type[sid] && g_sk_lport[i] == port) return -1;
+    }
+    g_sk_lport[sid] = port;
     return 0;
 }
 
@@ -956,6 +971,16 @@ int net_sock_recvfrom(int sid, char *buf, int max_len, int *out_ip, int *out_por
     return 0;
 }
 
+int net_sock_avail(int sid) {
+    if (sid < 0 || sid >= NET_MAX_SOCKS || !g_sk_used[sid]) return -2;
+    if (g_sk_type[sid] != SOCK_STREAM) return -2;
+    net_poll();
+    int n = sk_rx_avail(sid);
+    if (n > 0) return n;
+    if (g_sk_eof[sid] || g_sk_state[sid] == TCP_ST_CLOSED) return -1;
+    return 0;
+}
+
 int net_sock_read(int sid, char *buf, int len) {
     if (sid < 0 || sid >= NET_MAX_SOCKS || !g_sk_used[sid]) return -1;
     if (!buf || len <= 0) return 0;
@@ -1003,8 +1028,9 @@ int net_sock_write(int sid, const char *buf, int len) {
         if (chunk > 1024) chunk = 1024;
         int i;
         for (i = 0; i < chunk; i++) wr_b(g_net_l4, 20 + i, buf[sent + i] & 0xFF);
-        if (send_tcp_seg(g_sk_rip[sid], g_sk_lport[sid], g_sk_rport[sid],
-                         g_sk_seq[sid], g_sk_ack[sid], TCP_PSH | TCP_ACK, chunk) < 0) {
+        if (send_tcp_seg_w(g_sk_rip[sid], g_sk_lport[sid], g_sk_rport[sid],
+                           g_sk_seq[sid], g_sk_ack[sid], TCP_PSH | TCP_ACK,
+                           sk_rx_free(sid), chunk) < 0) {
             return sent > 0 ? sent : -1;
         }
         g_sk_seq[sid] = (g_sk_seq[sid] + chunk) & 0xFFFFFFFF;

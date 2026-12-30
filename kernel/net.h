@@ -23,6 +23,7 @@ int  net_sock_connect(int sid, int dst_ip, int dst_port);
 int  net_sock_sendto(int sid, const char *buf, int len, int dst_ip, int dst_port);
 int  net_sock_recvfrom(int sid, char *buf, int max_len, int *out_ip, int *out_port, int nonblock);
 int  net_sock_read(int sid, char *buf, int len);
+int  net_sock_avail(int sid);
 int  net_sock_write(int sid, const char *buf, int len);
 
 #endif

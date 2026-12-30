@@ -45,7 +45,7 @@ C_MODS := \
 OBJS64 := $(OBJ)/crt0.64.mo $(patsubst %.c,$(OBJ)/%.64.mo,$(C_MODS))
 OBJS32 := $(OBJ)/crt0.32.mo $(patsubst %.c,$(OBJ)/%.32.mo,$(C_MODS))
 
-.PHONY: all clean run run32 run-gui run-gui32 run-wm test test-apps test-emu test-sh test-net test-tls test-rtl test-mdb test-browser
+.PHONY: all clean run run32 run-gui run-gui32 run-wm test test-apps test-emu test-sh test-net test-tls test-rtl test-mdb test-browser test-smallweb
 
 all: $(LD_MAYN) \
      $(BUILD)/maynix64.img $(BUILD)/maynix32.img \
@@ -56,6 +56,42 @@ $(BUILD) $(OBJ):
 
 $(BUILD)/mkdisk: tools/mkdisk.c | $(BUILD)
 	$(HOST_CC) -o $@ $<
+
+$(BUILD)/ssh_provision: tools/ssh_provision.c libc/crypto.c include/libc/crypto.h | $(BUILD)
+	$(HOST_CC) -o $@ $<
+
+$(BUILD)/ssh_host: tests/ssh_host.c tests/remote_host.h user/remote.h user/ssh.c user/ssh_transport.h user/ssh_crypto.h libc/crypto.c | $(BUILD)
+	$(HOST_CC) -Wno-unused-function -Wno-sign-compare -o $@ $<
+
+$(BUILD)/sshd_host: tests/ssh_host.c tests/remote_host.h user/remote.h user/ssh.c user/ssh_transport.h user/ssh_crypto.h libc/crypto.c | $(BUILD)
+	$(HOST_CC) -Wno-unused-function -Wno-sign-compare -DCMD_SSHD=1 -o $@ $<
+
+$(BUILD)/test_ssh_crypto: tests/ssh_crypto_host.c user/ssh_crypto.h libc/crypto.c | $(BUILD)
+	$(HOST_CC) -Wno-unused-function -o $@ $<
+
+.PHONY: test-remote-proto test-remote-host test-remote-guest
+test-remote-proto: | $(BUILD)
+	$(HOST_CC) -o $(BUILD)/test_telnet tests/test_telnet.c
+	$(BUILD)/test_telnet
+	$(HOST_CC) -Wno-unused-function -Wno-sign-compare -o $(BUILD)/test_ssh_packets tests/ssh_packets.c
+	$(BUILD)/test_ssh_packets
+
+test-remote-host: test-remote-proto $(BUILD)/ssh_provision $(BUILD)/ssh_host $(BUILD)/sshd_host $(BUILD)/test_ssh_crypto
+	sh tools/test_remote.sh
+
+test-remote-guest: test-remote-proto $(BUILD)/ssh_provision $(BUILD)/sshd_host
+	MAYN_ROOT="$(abspath $(MAYN_ROOT))" sh tools/test_remote_guest.sh
+
+# Optional credentials, generated outside the source tree. No default keys.
+SSH_DIR ?=
+SSH_FILES := $(if $(SSH_DIR),$(wildcard $(SSH_DIR)/ssh.key $(SSH_DIR)/ssh.auth $(SSH_DIR)/ssh.pass $(SSH_DIR)/identity.key))
+SSH_PACK := $(foreach f,$(SSH_FILES),-p /etc/$(notdir $(f))=$(f))
+
+.PHONY: remote-config-force
+$(BUILD)/ssh-pack.cfg: remote-config-force | $(BUILD)
+	@printf '%s\n' '$(SSH_PACK)' > $@.tmp
+	@cmp -s $@.tmp $@ || cp $@.tmp $@
+	@$(RM) $@.tmp
 
 $(LD_MAYN): tools/maynix_ld.c | $(BUILD)
 	$(HOST_CC) -o $@ $<
@@ -109,7 +145,7 @@ $(BUILD)/maynix32.bin: $(OBJS32) $(LD_MAYN)
 	$(LD_MAYN) -32 --org 0x0F00 --entry _start -s $(BUILD)/maynix32.sym -o $@ $(OBJS32)
 
 # Standalone MEX2 Graphical Apps, Desktop Environment, Window Manager, Shell & Games
-GAMES := flappy snake mines solitaire spider term calc edit files browser sysmon mde wm cc as ld sh
+GAMES := flappy snake mines solitaire spider term calc edit files browser smallweb smallweb-tui sysmon mde wm cc as ld sh
 GAMES64 := $(patsubst %,$(BUILD)/game_%64.mexe,$(GAMES))
 GAMES32 := $(patsubst %,$(BUILD)/game_%32.mexe,$(GAMES))
 
@@ -117,7 +153,7 @@ GAMES32 := $(patsubst %,$(BUILD)/game_%32.mexe,$(GAMES))
 BINS_TOOLS := ls cat wc grep head tail cp mv rm mkdir touch stat chmod ln mkfifo fsck hexdump diff sort uniq echo man lshw
 SYS_TOOLS  := uname dmesg free df lsmem lstiles ps cores preempt hwbench smpbench schedtest kfstest
 NET_TOOLS  := ifconfig arp ping nc httpget nettest
-ALL_USER_BINS := $(BINS_TOOLS) $(SYS_TOOLS) $(NET_TOOLS) curl vi dis make mdb
+ALL_USER_BINS := $(BINS_TOOLS) $(SYS_TOOLS) $(NET_TOOLS) telnet telnetd ssh sshd curl vi dis make mdb
 BINS64 := $(patsubst %,$(BUILD)/bin_%64.mexe,$(ALL_USER_BINS))
 BINS32 := $(patsubst %,$(BUILD)/bin_%32.mexe,$(ALL_USER_BINS))
 
@@ -140,6 +176,13 @@ $(foreach t,$(BINS_TOOLS),$(eval $(call BIN_RULE,$(t),user/bins.c,-DCMD_$(shell 
 $(foreach t,$(SYS_TOOLS),$(eval $(call BIN_RULE,$(t),user/sysutils.c,-DCMD_$(shell echo $(t) | tr a-z A-Z)=1)))
 $(foreach t,$(NET_TOOLS),$(eval $(call BIN_RULE,$(t),user/netutils.c,-DCMD_$(shell echo $(t) | tr a-z A-Z)=1)))
 $(eval $(call BIN_RULE,curl,user/curl.c,))
+$(eval $(call BIN_RULE,telnet,user/telnet.c,))
+$(eval $(call BIN_RULE,telnetd,user/telnet.c,-DCMD_TELNETD=1))
+$(eval $(call BIN_RULE,ssh,user/ssh.c,))
+$(eval $(call BIN_RULE,sshd,user/ssh.c,-DCMD_SSHD=1))
+$(eval $(call BIN_RULE,remotecheck,tests/remotecheck.c,))
+
+$(BUILD)/bin_ssh64.mexe $(BUILD)/bin_ssh32.mexe $(BUILD)/bin_sshd64.mexe $(BUILD)/bin_sshd32.mexe: libc/crypto.c
 $(eval $(call BIN_RULE,vi,user/vi.c,))
 $(eval $(call BIN_RULE,dis,toolchain/dis.c,))
 $(eval $(call BIN_RULE,make,user/make.c,))
@@ -207,23 +250,37 @@ $(BUILD)/game_%32.mexe: apps/%.c $(HDRS) $(CC_MAYN) $(LD_MAYN) | $(OBJ)
 	$(CC_MAYN) -m32 -O2 -c --mexe -Iinclude/libc -Iinclude/maynix -o $(OBJ)/apps/$*.32.mo $<
 	$(LD_MAYN) -32 -f mexe --org 0x600000 --entry _mexe_entry -o $@ $(OBJ)/apps/$*.32.mo
 
+SMALLWEB_HDRS := apps/smallweb_core.h apps/smallweb_protocol.h apps/smallweb_page.h include/libc/crypto.h libc/crypto.c include/libc/tls.h libc/tls.c
+$(BUILD)/game_smallweb64.mexe $(BUILD)/game_smallweb32.mexe $(BUILD)/game_smallweb-tui64.mexe $(BUILD)/game_smallweb-tui32.mexe: $(SMALLWEB_HDRS)
+
+$(BUILD)/game_smallweb64.mexe $(BUILD)/game_smallweb-tui64.mexe: $(BUILD)/game_%64.mexe: apps/%.c $(HDRS) $(SH_LIB_OBJS64) $(CC_MAYN) $(LD_MAYN) | $(OBJ)
+	$(CC_MAYN) -m64 -O2 -c --mexe -Iinclude/libc -Iinclude/maynix -o $(OBJ)/apps/$*.64.mo $<
+	$(LD_MAYN) -64 -f mexe --org 0x6000000000000 --entry _mexe_entry -o $@ $(OBJ)/apps/$*.64.mo $(SH_LIB_OBJS64)
+
+$(BUILD)/game_smallweb32.mexe $(BUILD)/game_smallweb-tui32.mexe: $(BUILD)/game_%32.mexe: apps/%.c $(HDRS) $(SH_LIB_OBJS32) $(CC_MAYN) $(LD_MAYN) | $(OBJ)
+	$(CC_MAYN) -m32 -O2 -c --mexe -Iinclude/libc -Iinclude/maynix -o $(OBJ)/apps/$*.32.mo $<
+	$(LD_MAYN) -32 -f mexe --org 0x600000 --entry _mexe_entry -o $@ $(OBJ)/apps/$*.32.mo $(SH_LIB_OBJS32)
+
 $(BUILD)/game_browser64.mexe $(BUILD)/game_browser32.mexe: apps/browser_page.h include/libc/crypto.h libc/crypto.c include/libc/tls.h libc/tls.c
 $(BUILD)/bin_curl64.mexe $(BUILD)/bin_curl32.mexe: user/curl_http.h include/libc/crypto.h libc/crypto.c include/libc/tls.h libc/tls.c
 
 # Bootable 2-Stage Disk Images (Stage-2 + Pure SMP Kernel + MFS3 + /bin Tools/Apps + All Sources/Headers)
-$(BUILD)/maynix64.img: $(BUILD)/mkdisk $(BUILD)/stage2_64.bin $(BUILD)/maynix64.bin $(GAMES64) $(BINS64) $(SRC_FILES) $(INC_FILES) $(MAN_FILES)
+$(BUILD)/remote64.img: $(BUILD)/bin_remotecheck64.mexe
+$(BUILD)/remote32.img: $(BUILD)/bin_remotecheck32.mexe
+
+$(BUILD)/maynix64.img $(BUILD)/remote64.img: $(BUILD)/mkdisk $(BUILD)/stage2_64.bin $(BUILD)/maynix64.bin $(GAMES64) $(BINS64) $(SRC_FILES) $(INC_FILES) $(MAN_FILES) $(SSH_FILES) $(BUILD)/ssh-pack.cfg
 	$(BUILD)/mkdisk -64 -s2 $(BUILD)/stage2_64.bin -k $(BUILD)/maynix64.bin \
 		$(foreach g,$(GAMES),-b $(g)=$(BUILD)/game_$(g)64.mexe) \
 		-b gui=$(BUILD)/game_wm64.mexe \
 		$(foreach b,$(ALL_USER_BINS),-b $(b)=$(BUILD)/bin_$(b)64.mexe) \
-		$(MKDISK_SRCS) -o $@
+		$(MKDISK_SRCS) $(SSH_PACK) $(if $(filter $(BUILD)/remote64.img,$@),-b remotecheck=$(BUILD)/bin_remotecheck64.mexe) -o $@
 
-$(BUILD)/maynix32.img: $(BUILD)/mkdisk $(BUILD)/stage2_32.bin $(BUILD)/maynix32.bin $(GAMES32) $(BINS32) $(SRC_FILES) $(INC_FILES) $(MAN_FILES)
+$(BUILD)/maynix32.img $(BUILD)/remote32.img: $(BUILD)/mkdisk $(BUILD)/stage2_32.bin $(BUILD)/maynix32.bin $(GAMES32) $(BINS32) $(SRC_FILES) $(INC_FILES) $(MAN_FILES) $(SSH_FILES) $(BUILD)/ssh-pack.cfg
 	$(BUILD)/mkdisk -32 -s2 $(BUILD)/stage2_32.bin -k $(BUILD)/maynix32.bin \
 		$(foreach g,$(GAMES),-b $(g)=$(BUILD)/game_$(g)32.mexe) \
 		-b gui=$(BUILD)/game_wm32.mexe \
 		$(foreach b,$(ALL_USER_BINS),-b $(b)=$(BUILD)/bin_$(b)32.mexe) \
-		$(MKDISK_SRCS) -o $@
+		$(MKDISK_SRCS) $(SSH_PACK) $(if $(filter $(BUILD)/remote32.img,$@),-b remotecheck=$(BUILD)/bin_remotecheck32.mexe) -o $@
 
 run: all
 	$(EMU64) --cfg $(EMU64_CFG) -B $(BUILD)/maynix64.img -c 0:$(BUILD)/stage1_64.bin
@@ -420,7 +477,12 @@ test-browser: all
 	$(BUILD)/test_browser_page
 	bash tools/test_browser.sh
 
-test: test-apps test-emu test-sh test-net test-rtl test-mdb test-browser
+test-smallweb: all
+	$(HOST_CC) -Wno-unused-function -o $(BUILD)/test_smallweb tests/smallweb.c
+	$(BUILD)/test_smallweb
+	bash tools/test_smallweb.sh
+
+test: test-apps test-emu test-sh test-net test-rtl test-mdb test-browser test-smallweb test-remote-proto
 
 clean:
 	rm -rf $(BUILD)

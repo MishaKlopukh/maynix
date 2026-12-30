@@ -96,6 +96,7 @@ int pty_set_size(int fd, int cols, int rows) {
 }
 int pty_get_size(int fd)                        { return syscall(SYS_PTY, PTY_OP_GET_SZ, fd, 0); }
 int pty_avail(int fd)                           { return syscall(SYS_PTY, PTY_OP_AVAIL, fd, 0); }
+int pty_eof(int fd)                             { return syscall(SYS_PTY, PTY_OP_EOF, fd, 0); }
 void exit(int code)                             { syscall(SYS_EXIT, code, 0, 0); }
 int hwinfo(hwinfo_t *info)                      { return syscall(SYS_SYSINFO, (int)info, 0, 0); }
 int bank_alloc(void)                            { return syscall(SYS_BANK_ALLOC, 0, 0, 0); }
@@ -620,6 +621,17 @@ int net_resolve(const char *hostname, int *out_ip) {
 
 int net_poll(void) {
     return syscall(SYS_NET, NET_OP_POLL, 0, 0);
+}
+
+int m_sock_avail(int fd) {
+    return syscall(SYS_NET, NET_OP_AVAIL, fd, 0);
+}
+int m_sock_cloexec(int fd) {
+    return syscall(SYS_NET, NET_OP_CLOEXEC, fd, 0);
+}
+
+int getrandom(char *buf, int len) {
+    return syscall(SYS_GETRANDOM, (int)buf, len, 0);
 }
 
 int m_socket(int type) {

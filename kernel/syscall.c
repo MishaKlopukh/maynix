@@ -162,6 +162,7 @@ static int  g_pty_srefs[MAX_PTYS];
 static int  g_pty_raw[MAX_PTYS];
 static int  g_pty_cols[MAX_PTYS];
 static int  g_pty_rows[MAX_PTYS];
+static int  g_pty_eof[MAX_PTYS];
 
 /* Reaped foreground / synthetic background / preemptive exit status table */
 #define REAP_MAX 16
@@ -246,7 +247,8 @@ static int pty_m_get(int p, int f) {
     if (f == 7) return g_pty_srefs[p];
     if (f == 8) return g_pty_raw[p];
     if (f == 9) return g_pty_cols[p];
-    return g_pty_rows[p];
+    if (f == 10) return g_pty_rows[p];
+    return g_pty_eof[p];
 }
 static void pty_m_set(int p, int f, int v) {
     if (g_hw.shram_words >= 0x140000) { poke(pty_meta_addr(p, f), v); return; }
@@ -260,7 +262,8 @@ static void pty_m_set(int p, int f, int v) {
     else if (f == 7) g_pty_srefs[p] = v;
     else if (f == 8) g_pty_raw[p] = v;
     else if (f == 9) g_pty_cols[p] = v;
-    else g_pty_rows[p] = v;
+    else if (f == 10) g_pty_rows[p] = v;
+    else g_pty_eof[p] = v;
 }
 
 static int mex2_pid_get(int s)   { return (g_hw.shram_words >= 0x140000) ? peek(MEX2_PID_SH + s) : g_mex2_pid[s]; }
@@ -493,6 +496,7 @@ static int ksys_pty(int op, int a1, int a2) {
         pty_m_set(p, 3, 0); pty_m_set(p, 4, 0); pty_m_set(p, 5, 0);
         pty_m_set(p, 6, 1); pty_m_set(p, 7, 1);
         pty_m_set(p, 8, 0); pty_m_set(p, 9, 80); pty_m_set(p, 10, 24);
+        pty_m_set(p, 11, 0);
         g_fd_type[midx] = FD_PTY_M; g_fd_pipe[midx] = p; g_fd_ino[midx] = 0; g_fd_pos[midx] = 0; g_fd_flags[midx] = FD_FLAG_CLOEXEC;
         g_fd_type[sidx] = FD_PTY_S; g_fd_pipe[sidx] = p; g_fd_ino[sidx] = 0; g_fd_pos[sidx] = 0; g_fd_flags[sidx] = 0;
         fds[0] = mfd;
@@ -505,6 +509,12 @@ static int ksys_pty(int op, int a1, int a2) {
     int t = g_fd_type[idx];
     if (t != FD_PTY_M && t != FD_PTY_S) return -1;
     int p = g_fd_pipe[idx];
+    if (op == PTY_OP_EOF) {
+        if (t != FD_PTY_M) return -1;
+        pty_m_set(p, 11, 1);
+        wake_chan_any(WCHAN_PTY_IN(p));
+        return 0;
+    }
     if (op == PTY_OP_SET_SZ) {
         int c = a2 & 0xFFFF;
         int r = (a2 >> 16) & 0xFFFF;
@@ -526,7 +536,7 @@ static int ksys_pty(int op, int a1, int a2) {
         } else {
             int ic = pty_m_get(p, 2);
             if (ic > 0) return ic;
-            if (pty_m_get(p, 6) == 0) return -1;
+            if (pty_m_get(p, 6) == 0 || pty_m_get(p, 11)) return -1;
             return 0;
         }
     }
@@ -728,8 +738,9 @@ int ksys_read_fd(int fd, char *buf, int len) {
                 return got;
             }
             int mrefs = pty_m_get(p, 6);
+            int eof = pty_m_get(p, 11);
             klock_release(KLOCK_SYS);
-            if (mrefs <= 0 || (!g_preempt_active && !on_ap)) {
+            if (eof || mrefs <= 0 || (!g_preempt_active && !on_ap)) {
                 kirq_restore(irq);
                 return 0;
             }
@@ -828,7 +839,7 @@ int ksys_write_fd(int fd, const char *buf, int len) {
         int irq = kirq_save();
         klock_acquire(KLOCK_SYS);
         int p = g_fd_pipe[idx];
-        if (pty_m_get(p, 7) <= 0) { klock_release(KLOCK_SYS); kirq_restore(irq); return -1; }
+        if (pty_m_get(p, 7) <= 0 || pty_m_get(p, 11)) { klock_release(KLOCK_SYS); kirq_restore(irq); return -1; }
         char *ib = pty_in_buf(p);
         int cap = pty_in_cap();
         int it = pty_m_get(p, 1);
@@ -2584,7 +2595,7 @@ int ksys_dispatch(int num, int a0, int a1, int a2) {
             klock_acquire(KLOCK_SYS);
             int p = g_fd_pipe[idx];
             int r = -1;
-            if (a0 == 0) r = (pty_m_get(p, 2) > 0 ? 1 : 0) | 2;
+            if (a0 == 0) r = (pty_m_get(p, 2) > 0 || pty_m_get(p, 11) ? 1 : 0) | 2;
             else if (a0 == 1) { pty_m_set(p, 8, (a1 != 0) ? 1 : 0); r = 0; }
             else if (a0 == 2) r = ((pty_m_get(p, 10) & 0xFFFF) << 16) | (pty_m_get(p, 9) & 0xFFFF);
             klock_release(KLOCK_SYS);
@@ -2656,6 +2667,31 @@ int ksys_dispatch(int num, int a0, int a1, int a2) {
         }
         return -1;
     }
+    if (num == SYS_GETRANDOM) {
+        char *out = (char *)a0;
+        int i;
+        if (a1 < 0 || a1 > 4096) return -1;
+        if (a1 == 0) return 0;
+        if (!out) return -1;
+        int ri = res_find_class(MAYN_RES_RNG, 0);
+        if (ri < 0) return -1;
+        int irq = kirq_save();
+        klock_acquire(KLOCK_SYS);
+        portal_map(3, g_hw_resources[ri].tile, 0);
+        int base = portal_addr(3, 0);
+        int ok = peek(base) == 0x524E4731;
+        for (i = 0; ok && i < a1; i++) {
+            if ((peek(base + 1) & 3) != 1) { ok = 0; break; }
+            int r = peek(base + 2);
+            int j;
+            for (j = 0; j < 4 && i < a1; j++) out[i++] = (r >> (8 * j)) & 255;
+            i--;
+        }
+        if (!ok) for (i = 0; i < a1; i++) out[i] = 0;
+        klock_release(KLOCK_SYS);
+        kirq_restore(irq);
+        return ok ? a1 : -1;
+    }
     if (num == SYS_NET) {
         int ts = cur_task_slot();
         if (a0 == NET_OP_INFO) return net_get_info((net_info_t *)a1);
@@ -2668,6 +2704,19 @@ int ksys_dispatch(int num, int a0, int a1, int a2) {
         if (a0 == NET_OP_PING)     return net_ping(a1, a2 & 0xFFFF, (a2 >> 16) & 0xFFFF);
         if (a0 == NET_OP_DNS)      return net_dns_resolve((const char *)a1, (int *)a2);
         if (a0 == NET_OP_POLL)     { net_poll(); return 0; }
+        if (a0 == NET_OP_AVAIL) {
+            if (a1 < 0 || a1 >= MAX_FDS) return -2;
+            int idx = fd_idx(ts, a1);
+            if (g_fd_type[idx] != FD_SOCK) return -2;
+            return net_sock_avail(g_fd_pipe[idx]);
+        }
+        if (a0 == NET_OP_CLOEXEC) {
+            if (a1 < 0 || a1 >= MAX_FDS) return -1;
+            int idx = fd_idx(ts, a1);
+            if (g_fd_type[idx] != FD_SOCK) return -1;
+            g_fd_flags[idx] |= FD_FLAG_CLOEXEC;
+            return 0;
+        }
         if (a0 == NET_OP_SOCKET) {
             int fd = fd_alloc_task(ts, 0);
             if (fd < 0) return -1;
@@ -2865,6 +2914,7 @@ void ksys_init(void) {
         g_pty_out_head[i] = 0; g_pty_out_tail[i] = 0; g_pty_out_cnt[i] = 0;
         g_pty_mrefs[i] = 0; g_pty_srefs[i] = 0;
         g_pty_raw[i] = 0; g_pty_cols[i] = 80; g_pty_rows[i] = 24;
+        g_pty_eof[i] = 0;
     }
     for (i = 0; i < STAGE_DEPTHS; i++) { stage_used_set(i, 0); stage_own_set(i, 0); }
     for (i = 0; i < REAP_MAX; i++) g_reap_valid[i] = 0;
@@ -2880,7 +2930,7 @@ void ksys_init(void) {
         }
         for (i = 0; i < MAX_PTYS; i++) {
             int k;
-            for (k = 0; k < 11; k++) pty_m_set(i, k, 0);
+            for (k = 0; k < 12; k++) pty_m_set(i, k, 0);
             pty_m_set(i, 9, 80);
             pty_m_set(i, 10, 24);
         }

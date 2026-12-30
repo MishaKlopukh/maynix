@@ -1,7 +1,16 @@
 #ifndef MAYNIX_GFX_H
 #define MAYNIX_GFX_H
 
+/* Opt in when the application links libc instead of the standalone ABI. */
+#ifdef MAYNIX_GFX_LIBC
+#include "unistd.h"
+static int gfx_sys(int op, int a, int b) { return syscall(SYS_GFX, op, a, b); }
+static int sdiv(int a, int b) { return u_sdiv(a, b); }
+static int smod(int a, int b) { return u_smod(a, b); }
+static int ticks(void) { return u_ticks(); }
+#else
 #include "../maynix/mexe_sys.h"
+#endif
 
 /* ============================================================================
  * MAYNIX Standalone Userspace Graphics & Input Library (include/libc/gfx.h)

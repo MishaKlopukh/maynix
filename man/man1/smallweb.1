@@ -1,0 +1,62 @@
+SMALLWEB(1)                    MAYNIX Manual                    SMALLWEB(1)
+
+NAME
+    smallweb, smallweb-tui - graphical and terminal Gopher/Gemini browsers
+
+SYNOPSIS
+    smallweb [-d] [URL]
+    smallweb-tui [-d] [URL]
+
+DESCRIPTION
+    Two separate programs share a bounded protocol and navigation library.
+    smallweb opens a resizable GUI window; smallweb-tui runs in a terminal
+    without a window manager or framebuffer. Both start at about:home.
+    The desktop Gopher + Gemini menu launches the GUI. The existing web
+    browser remains a separate program.
+
+    Supported URLs: gopher://host[:port]/TYPEselector (default port 70),
+    gemini://host[:port]/path (default port 1965), and file:///absolute/path.
+    Local .gmi files render as Gemtext; other files render as plain text.
+    Explicit protocol schemes are required for network URLs.
+
+    Gopher supports menus (type 1), text (type 0), and search (type 7).
+    Append ?escaped-query to a type 7 URL to search. Percent escapes in
+    selectors are decoded; selector slashes and dot segments are preserved.
+    Binary types cannot be opened. Menus may link to Gemini capsules.
+
+    Gemini supports TLS 1.3, Gemtext, and other text media types. Relative
+    links resolve against the current URL. Redirects appear as links for
+    manual confirmation. Input statuses show the server prompt; edit the
+    address and append ?escaped-query to submit ordinary input. Sensitive
+    input (status 11) has no masked entry: do not submit secrets. Server
+    failures and client-certificate requirements display their status.
+
+GUI CONTROLS
+    Ctrl+L or click the address bar, type a URL, Enter to open. Escape
+    cancels editing. Click links or Tab then Enter. Up/Down scroll;
+    Page Up/Down or Space page. Toolbar: Back, Forward, Reload, Home.
+
+TERMINAL CONTROLS
+    o or Ctrl+L edits the address; Enter opens it, Escape cancels.
+    j/k scroll, Space/u page down/up. Tab selects and reveals links;
+    Enter follows the selected link. b/f navigate history, r reloads,
+    h opens home, q quits. Terminal size is read on each redraw.
+    Use inside /bin/term or another ANSI terminal. Raw mode and the
+    alternate screen are restored on normal exit and end of input.
+
+OPTIONS
+    -d loads one page, prints status and text, and exits (nonzero on a
+    failed load). The GUI also draws one frame; the TUI needs no display.
+
+LIMITS
+    8191 source characters, 16 links, 8 history entries, 191-byte URLs.
+    IPv4/hostnames only. Unicode is displayed as ASCII placeholders.
+    Preformatted lines preserve spaces and line breaks but wrap at the edge.
+    No downloads, client certificates, or automatic redirects.
+    Gemini inherits the existing TLS library's limits: TLS 1.3 with
+    X25519/ChaCha20-Poly1305 only; no certificate identity verification or
+    TOFU pinning. Do not rely on it for authenticated or sensitive use.
+    Network loads wait for kernel DNS/TCP timeouts; GUI loads are synchronous.
+
+SEE ALSO
+    browser(1), term(1), ifconfig(1), tls(3), wm(3)
