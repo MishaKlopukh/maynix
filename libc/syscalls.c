@@ -8,6 +8,7 @@
 #include "../include/libc/stdio.h"
 #include "../include/libc/stdlib.h"
 #include "../include/libc/string.h"
+#include "../include/libc/net.h"
 
 int syscall(int num, int a0, int a1, int a2) {
     /* Invoke kernel ksys_dispatch(num, a0, a1, a2) via SHRAM ABI vector */
@@ -588,4 +589,145 @@ int snprintf(char *buf, int cap, const char *fmt, ...) {
     }
     buf[pos] = 0;
     return pos;
+}
+
+int net_info(net_info_t *out) {
+    return syscall(SYS_NET, NET_OP_INFO, (int)out, 0);
+}
+
+int net_set_cfg(int ip, int netmask, int gateway, int dns, int loopback) {
+    int cfg[5];
+    cfg[0] = ip;
+    cfg[1] = netmask;
+    cfg[2] = gateway;
+    cfg[3] = dns;
+    cfg[4] = loopback;
+    return syscall(SYS_NET, NET_OP_SET_CFG, (int)cfg, 0);
+}
+
+int net_arp_list(net_arp_entry_t *out, int max_entries) {
+    return syscall(SYS_NET, NET_OP_ARP_LIST, (int)out, max_entries);
+}
+
+int net_ping(int dst_ip, int seq, int timeout_polls) {
+    int p = (seq & 0xFFFF) | ((timeout_polls & 0xFFFF) << 16);
+    return syscall(SYS_NET, NET_OP_PING, dst_ip, p);
+}
+
+int net_resolve(const char *hostname, int *out_ip) {
+    return syscall(SYS_NET, NET_OP_DNS, (int)hostname, (int)out_ip);
+}
+
+int net_poll(void) {
+    return syscall(SYS_NET, NET_OP_POLL, 0, 0);
+}
+
+int m_socket(int type) {
+    return syscall(SYS_NET, NET_OP_SOCKET, type, 0);
+}
+
+int m_bind(int fd, int port) {
+    return syscall(SYS_NET, NET_OP_BIND, fd, port);
+}
+
+int m_listen(int fd) {
+    return syscall(SYS_NET, NET_OP_LISTEN, fd, 0);
+}
+
+int m_accept(int fd, int *out_ip, int *out_port) {
+    net_req_t rq;
+    rq.fd = fd;
+    rq.ip = 0;
+    rq.port = 0;
+    rq.buf = 0;
+    rq.len = 0;
+    rq.flags = 0;
+    int r = syscall(SYS_NET, NET_OP_ACCEPT, (int)&rq, 0);
+    if (r >= 0) {
+        if (out_ip) *out_ip = rq.ip;
+        if (out_port) *out_port = rq.port;
+    }
+    return r;
+}
+
+int m_connect(int fd, int dst_ip, int dst_port) {
+    net_req_t rq;
+    rq.fd = fd;
+    rq.ip = dst_ip;
+    rq.port = dst_port;
+    rq.buf = 0;
+    rq.len = 0;
+    rq.flags = 0;
+    return syscall(SYS_NET, NET_OP_CONNECT, (int)&rq, 0);
+}
+
+int m_sendto(int fd, const char *buf, int len, int dst_ip, int dst_port) {
+    net_req_t rq;
+    rq.fd = fd;
+    rq.ip = dst_ip;
+    rq.port = dst_port;
+    rq.buf = (int)buf;
+    rq.len = len;
+    rq.flags = 0;
+    return syscall(SYS_NET, NET_OP_SENDTO, (int)&rq, 0);
+}
+
+int m_recvfrom(int fd, char *buf, int max_len, int *out_ip, int *out_port, int nonblock) {
+    net_req_t rq;
+    rq.fd = fd;
+    rq.ip = 0;
+    rq.port = 0;
+    rq.buf = (int)buf;
+    rq.len = max_len;
+    rq.flags = nonblock;
+    int r = syscall(SYS_NET, NET_OP_RECVFROM, (int)&rq, 0);
+    if (out_ip) *out_ip = rq.ip;
+    if (out_port) *out_port = rq.port;
+    return r;
+}
+
+int net_parse_ip(const char *s, int *out_ip) {
+    int parts[4];
+    int pi = 0, val = 0, has_d = 0, i = 0;
+    if (!s || !out_ip) return 0;
+    while (1) {
+        char c = s[i];
+        if (c >= '0' && c <= '9') {
+            val = val * 10 + (c - '0');
+            if (val > 255) return 0;
+            has_d = 1;
+        } else if (c == '.' || c == 0) {
+            if (!has_d || pi >= 4) return 0;
+            parts[pi++] = val;
+            val = 0;
+            has_d = 0;
+            if (c == 0) break;
+        } else {
+            return 0;
+        }
+        i++;
+    }
+    if (pi != 4) return 0;
+    *out_ip = (((parts[0] & 0xFF) << 24) | ((parts[1] & 0xFF) << 16) |
+               ((parts[2] & 0xFF) << 8) | (parts[3] & 0xFF)) & 0xFFFFFFFF;
+    return 1;
+}
+
+void net_fmt_ip(int ip, char *buf) {
+    int a = (ip >> 24) & 0xFF;
+    int b = (ip >> 16) & 0xFF;
+    int c = (ip >> 8) & 0xFF;
+    int d = ip & 0xFF;
+    int pos = 0;
+    char tmp[8];
+    int nums[4];
+    nums[0] = a; nums[1] = b; nums[2] = c; nums[3] = d;
+    int k;
+    for (k = 0; k < 4; k++) {
+        if (k > 0) buf[pos++] = '.';
+        itoa(nums[k], tmp, 10);
+        int j = 0;
+        while (tmp[j]) buf[pos++] = tmp[j++];
+    }
+    buf[pos] = 0;
 }

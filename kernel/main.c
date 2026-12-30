@@ -15,6 +15,7 @@
 #include "io.h"
 #include "proc.h"
 #include "syscall.h"
+#include "net.h"
 #include "../drivers/smp.h"
 
 void kernel_init_shell(void) {
@@ -48,6 +49,7 @@ int main(void) {
     res_init();
     io_reset();
     ksys_init();
+    net_init();
     drv_smp_boot_all();
     mfs_init_root();
     proc_init();

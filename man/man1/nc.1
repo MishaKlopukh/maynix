@@ -1,0 +1,26 @@
+NC(1)                      MAYNIX General Commands                     NC(1)
+
+NAME
+    nc - simple TCP and UDP network client
+
+SYNOPSIS
+    nc [-u] <host> <port>
+
+DESCRIPTION
+    Resolves <host>, opens a TCP (default) or UDP (-u) socket to <port>,
+    reads up to 255 bytes from standard input, sends them to the remote
+    endpoint, and writes the response to standard output.
+
+OPTIONS
+    -u      Use UDP (SOCK_DGRAM) instead of TCP (SOCK_STREAM).
+
+EXIT STATUS
+    Returns 0 on success, or 1 if arguments are invalid, name resolution
+    fails, or the connection cannot be opened.
+
+EXAMPLES
+    echo hello | nc 10.0.2.3 7
+    echo hello | nc -u 10.0.2.3 7
+
+SEE ALSO
+    httpget(1), ping(1), nettest(1), net(2), net(3), eth(4)

@@ -1,0 +1,25 @@
+HTTPGET(1)                 MAYNIX General Commands                HTTPGET(1)
+
+NAME
+    httpget - fetch a resource over HTTP/1.0
+
+SYNOPSIS
+    httpget <host> [port] [path]
+
+DESCRIPTION
+    Resolves <host>, connects over TCP to <port> (default 80), sends an
+    HTTP/1.0 GET request for <path> (default "/"), and prints the raw
+    response (headers and body) to standard output.
+
+    In the emulator's default NAT mode, 10.0.2.3:80 serves a built-in
+    plain-text HTTP response ("Hello from MAYN Virtual Network!").
+
+EXIT STATUS
+    Returns 0 if at least one byte was received, or 1 on error.
+
+EXAMPLES
+    httpget 10.0.2.3
+    httpget 10.0.2.3 80 /
+
+SEE ALSO
+    nc(1), ping(1), nettest(1), net(2), net(3), eth(4)

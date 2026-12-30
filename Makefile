@@ -31,16 +31,18 @@ C_MODS := \
     kernel/io.c \
     kernel/proc.c \
     kernel/syscall.c \
+    kernel/net.c \
     kernel/main.c \
     drivers/dma.c \
     drivers/math_hw.c \
     drivers/fb.c \
+    drivers/eth.c \
     drivers/smp.c
 
 OBJS64 := $(OBJ)/crt0.64.mo $(patsubst %.c,$(OBJ)/%.64.mo,$(C_MODS))
 OBJS32 := $(OBJ)/crt0.32.mo $(patsubst %.c,$(OBJ)/%.32.mo,$(C_MODS))
 
-.PHONY: all clean run run32 run-gui run-gui32 run-wm test test-apps test-emu test-sh test-rtl
+.PHONY: all clean run run32 run-gui run-gui32 run-wm test test-apps test-emu test-sh test-net test-rtl
 
 all: $(LD_MAYN) \
      $(BUILD)/maynix64.img $(BUILD)/maynix32.img \
@@ -111,7 +113,8 @@ GAMES32 := $(patsubst %,$(BUILD)/game_%32.mexe,$(GAMES))
 # Standalone MEX2 Userspace Coreutils, System Utilities, Benchmarks, vi & dis
 BINS_TOOLS := ls cat wc grep head tail cp mv rm mkdir touch stat chmod ln mkfifo fsck hexdump diff sort uniq echo man lshw
 SYS_TOOLS  := uname dmesg free df lsmem lstiles ps cores preempt hwbench smpbench schedtest kfstest
-ALL_USER_BINS := $(BINS_TOOLS) $(SYS_TOOLS) vi dis make
+NET_TOOLS  := ifconfig arp ping nc httpget nettest
+ALL_USER_BINS := $(BINS_TOOLS) $(SYS_TOOLS) $(NET_TOOLS) vi dis make
 BINS64 := $(patsubst %,$(BUILD)/bin_%64.mexe,$(ALL_USER_BINS))
 BINS32 := $(patsubst %,$(BUILD)/bin_%32.mexe,$(ALL_USER_BINS))
 
@@ -132,6 +135,7 @@ endef
 
 $(foreach t,$(BINS_TOOLS),$(eval $(call BIN_RULE,$(t),user/bins.c,-DCMD_$(shell echo $(t) | tr a-z A-Z)=1)))
 $(foreach t,$(SYS_TOOLS),$(eval $(call BIN_RULE,$(t),user/sysutils.c,-DCMD_$(shell echo $(t) | tr a-z A-Z)=1)))
+$(foreach t,$(NET_TOOLS),$(eval $(call BIN_RULE,$(t),user/netutils.c,-DCMD_$(shell echo $(t) | tr a-z A-Z)=1)))
 $(eval $(call BIN_RULE,vi,user/vi.c,))
 $(eval $(call BIN_RULE,dis,toolchain/dis.c,))
 $(eval $(call BIN_RULE,make,user/make.c,))
@@ -346,27 +350,43 @@ test-sh: all
 	@grep -q "sub32:4" $(BUILD)/sh32-test.log
 	@grep -q "MAYNIX halted" $(BUILD)/sh32-test.log
 
+test-net: all
+	@cp $(BUILD)/maynix64.img $(BUILD)/test_net64.img
+	@cp $(BUILD)/maynix32.img $(BUILD)/test_net32.img
+	@echo "=== MAYNIX Ethernet + IPv4/ARP/ICMP/UDP/TCP Suite (64b) ==="
+	@printf 'ifconfig\nnettest\narp\nping -c 2 10.0.2.2\nhttpget 10.0.2.3 80 /\nhalt\n' | $(EMU64) -n 4 --max-cycles 500000000 -s 16777216 -B $(BUILD)/test_net64.img -c 0:$(BUILD)/stage1_64.bin | tee $(BUILD)/net64-test.log
+	@grep -q 'nettest: ALL PASS' $(BUILD)/net64-test.log
+	@grep -q 'Hello from MAYN Virtual Network!' $(BUILD)/net64-test.log
+	@grep -q 'MAYNIX halted' $(BUILD)/net64-test.log
+	@echo "=== MAYNIX Ethernet + IPv4/ARP/ICMP/UDP/TCP Suite (32b) ==="
+	@printf 'ifconfig\nnettest\narp\nping -c 2 10.0.2.2\nhttpget 10.0.2.3 80 /\nhalt\n' | $(EMU32) -n 4 --max-cycles 500000000 -s 2097152 -B $(BUILD)/test_net32.img -c 0:$(BUILD)/stage1_32.bin | tee $(BUILD)/net32-test.log
+	@grep -q 'nettest: ALL PASS' $(BUILD)/net32-test.log
+	@grep -q 'Hello from MAYN Virtual Network!' $(BUILD)/net32-test.log
+	@grep -q 'MAYNIX halted' $(BUILD)/net32-test.log
+
 test-rtl: all
 	@cp $(BUILD)/maynix32.img $(BUILD)/test_rtl32.img
 	@cp $(BUILD)/maynix64.img $(BUILD)/test_rtl64.img
 	@echo "=== MAYNIX 1.0 (32b, 2-Stage Disk Boot + /bin/sh + SMP) on 4-Core Verilator RTL ==="
-	@cd $(MAYN_ROOT) && printf 'uname\nfsck\necho "rtl32:$$((6*7))"\nsmpbench\ncores\nhwbench\nhalt\n' | build/mayn32_mp_rtl -v -B maynix/build/test_rtl32.img -c 0:maynix/build/stage1_32.bin | tee maynix/build/rtl32-test.log
+	@cd $(MAYN_ROOT) && printf 'uname\nfsck\necho "rtl32:$$((6*7))"\nsmpbench\ncores\nhwbench\nifconfig\nnettest --loopback\nhalt\n' | build/mayn32_mp_rtl -v -B maynix/build/test_rtl32.img -c 0:maynix/build/stage1_32.bin | tee maynix/build/rtl32-test.log
 	@grep -q 'fsck: clean' $(BUILD)/rtl32-test.log
 	@grep -q 'rtl32:42' $(BUILD)/rtl32-test.log
 	@grep -q 'SMP parallel tasks (6 C jobs): sum=91 core_mask=14' $(BUILD)/rtl32-test.log
 	@grep -q 'DMA bank-copy (64w): OK' $(BUILD)/rtl32-test.log
+	@grep -q 'nettest: ALL PASS' $(BUILD)/rtl32-test.log
 	@grep -q 'MAYNIX halted' $(BUILD)/rtl32-test.log
 	@! grep -E 'OFFLINE|FAIL|command not found' $(BUILD)/rtl32-test.log
 	@echo "=== MAYNIX 1.0 (64b, 2-Stage Disk Boot + /bin/sh + SMP) on 4-Core Verilator RTL ==="
-	@cd $(MAYN_ROOT) && printf 'uname\nfsck\necho "rtl64:$$((6*7))"\nsmpbench\ncores\nhwbench\nhalt\n' | build/mayn64_mp_rtl -v -B maynix/build/test_rtl64.img -c 0:maynix/build/stage1_64.bin | tee maynix/build/rtl64-test.log
+	@cd $(MAYN_ROOT) && printf 'uname\nfsck\necho "rtl64:$$((6*7))"\nsmpbench\ncores\nhwbench\nifconfig\nnettest --loopback\nhalt\n' | build/mayn64_mp_rtl -v -B maynix/build/test_rtl64.img -c 0:maynix/build/stage1_64.bin | tee maynix/build/rtl64-test.log
 	@grep -q 'fsck: clean' $(BUILD)/rtl64-test.log
 	@grep -q 'rtl64:42' $(BUILD)/rtl64-test.log
 	@grep -q 'SMP parallel tasks (6 C jobs): sum=91 core_mask=14' $(BUILD)/rtl64-test.log
 	@grep -q 'DMA bank-copy (64w): OK' $(BUILD)/rtl64-test.log
+	@grep -q 'nettest: ALL PASS' $(BUILD)/rtl64-test.log
 	@grep -q 'MAYNIX halted' $(BUILD)/rtl64-test.log
 	@! grep -E 'OFFLINE|FAIL|command not found' $(BUILD)/rtl64-test.log
 
-test: test-apps test-emu test-sh test-rtl
+test: test-apps test-emu test-sh test-net test-rtl
 
 clean:
 	rm -rf $(BUILD)

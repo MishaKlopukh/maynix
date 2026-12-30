@@ -98,6 +98,57 @@
 #define SYS_SETUID     74
 #define SYS_GETGID     75
 #define SYS_SETGID     76
+#define SYS_NET        77
+
+/* Network opcodes (SYS_NET) */
+#define NET_OP_INFO      0
+#define NET_OP_SET_CFG   1
+#define NET_OP_ARP_LIST  2
+#define NET_OP_PING      3
+#define NET_OP_SOCKET    4
+#define NET_OP_BIND      5
+#define NET_OP_LISTEN    6
+#define NET_OP_ACCEPT    7
+#define NET_OP_CONNECT   8
+#define NET_OP_SENDTO    9
+#define NET_OP_RECVFROM  10
+#define NET_OP_DNS       11
+#define NET_OP_POLL      12
+#define NET_OP_CLOSE     13
+
+#define SOCK_DGRAM       1
+#define SOCK_STREAM      2
+
+typedef struct {
+    int present;
+    int link_up;
+    int loopback;
+    int mac_hi;
+    int mac_lo;
+    int ip;
+    int netmask;
+    int gateway;
+    int dns;
+    int tx_cnt;
+    int rx_cnt;
+    int drop_cnt;
+} net_info_t;
+
+typedef struct {
+    int valid;
+    int ip;
+    int mac_hi;
+    int mac_lo;
+} net_arp_entry_t;
+
+typedef struct {
+    int fd;
+    int ip;
+    int port;
+    int buf;
+    int len;
+    int flags;
+} net_req_t;
 
 /* FSCTL opcodes */
 #define FSCTL_FSCK_CHECK     0

@@ -20,6 +20,7 @@
 #define MAYN_RES_DISPLAY  0x0009
 #define MAYN_RES_INPUT    0x000A
 #define MAYN_RES_XALU     0x000B
+#define MAYN_RES_NET      0x000C
 #define MAYN_RES_VENDOR_BASE 0x8000
 
 #define MAYN_RES_EXCLUSIVE 1
@@ -56,6 +57,7 @@ typedef struct {
     int has_dma;
     int has_fb;
     int has_ps2;
+    int has_eth;
     int shram_words;
     int lram_words;
     int fb_w;

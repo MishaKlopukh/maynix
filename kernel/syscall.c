@@ -3,6 +3,7 @@
 #include "proc.h"
 #include "vmm.h"
 #include "res.h"
+#include "net.h"
 #include "../drivers/dma.h"
 #include "../drivers/math_hw.h"
 #include "../drivers/fb.h"
@@ -23,6 +24,7 @@ static int g_gfx_bg;
 #define FD_TTY     6
 #define FD_PTY_M   7
 #define FD_PTY_S   8
+#define FD_SOCK    9
 #define FD_FLAG_CLOEXEC 0x1000
 
 /* Clean SHRAM partitioning above PCBs (0x10000..0x17FFF) and below stacks (0x20000+):
@@ -256,6 +258,8 @@ static void fd_ref_dec(int idx) {
         if (g_pty_srefs[p] > 0) g_pty_srefs[p]--;
         proc_wake_chan(WCHAN_PTY_IN(p));
         proc_wake_chan(WCHAN_PTY_OUT(p));
+    } else if (t == FD_SOCK) {
+        net_sock_close(p);
     }
 }
 
@@ -547,6 +551,9 @@ int ksys_read_fd(int fd, char *buf, int len) {
         kirq_restore(irq);
         return got;
     }
+    if (t == FD_SOCK) {
+        return net_sock_read(g_fd_pipe[idx], buf, len);
+    }
     if (t == FD_PTY_S) {
         int p = g_fd_pipe[idx];
         for (;;) {
@@ -643,6 +650,9 @@ int ksys_write_fd(int fd, const char *buf, int len) {
         if (put > 0) proc_wake_chan(WCHAN_PTY_IN(p));
         kirq_restore(irq);
         return put;
+    }
+    if (t == FD_SOCK) {
+        return net_sock_write(g_fd_pipe[idx], buf, len);
     }
     if (t == FD_PTY_S) {
         int p = g_fd_pipe[idx];
@@ -1858,6 +1868,93 @@ int ksys_dispatch(int num, int a0, int a1, int a2) {
             int *out = (int *)a2;
             if (out) { out[0] = rc; out[1] = cid; }
             return r;
+        }
+        return -1;
+    }
+    if (num == SYS_NET) {
+        int ts = cur_task_slot();
+        if (a0 == NET_OP_INFO) return net_get_info((net_info_t *)a1);
+        if (a0 == NET_OP_SET_CFG) {
+            int *cfg = (int *)a1;
+            if (!cfg) return -1;
+            return net_set_cfg(cfg[0], cfg[1], cfg[2], cfg[3], cfg[4]);
+        }
+        if (a0 == NET_OP_ARP_LIST) return net_arp_list((net_arp_entry_t *)a1, a2);
+        if (a0 == NET_OP_PING)     return net_ping(a1, a2 & 0xFFFF, (a2 >> 16) & 0xFFFF);
+        if (a0 == NET_OP_DNS)      return net_dns_resolve((const char *)a1, (int *)a2);
+        if (a0 == NET_OP_POLL)     { net_poll(); return 0; }
+        if (a0 == NET_OP_SOCKET) {
+            int fd = fd_alloc_task(ts, 0);
+            if (fd < 0) return -1;
+            int sid = net_sock_open(a1);
+            if (sid < 0) return -1;
+            int idx = fd_idx(ts, fd);
+            g_fd_type[idx] = FD_SOCK;
+            g_fd_pipe[idx] = sid;
+            g_fd_ino[idx] = 0;
+            g_fd_pos[idx] = 0;
+            g_fd_flags[idx] = 0;
+            return fd;
+        }
+        if (a0 == NET_OP_BIND) {
+            if (a1 < 0 || a1 >= MAX_FDS) return -1;
+            int idx = fd_idx(ts, a1);
+            if (g_fd_type[idx] != FD_SOCK) return -1;
+            return net_sock_bind(g_fd_pipe[idx], a2);
+        }
+        if (a0 == NET_OP_LISTEN) {
+            if (a1 < 0 || a1 >= MAX_FDS) return -1;
+            int idx = fd_idx(ts, a1);
+            if (g_fd_type[idx] != FD_SOCK) return -1;
+            return net_sock_listen(g_fd_pipe[idx]);
+        }
+        if (a0 == NET_OP_ACCEPT) {
+            net_req_t *rq = (net_req_t *)a1;
+            if (!rq || rq->fd < 0 || rq->fd >= MAX_FDS) return -1;
+            int idx = fd_idx(ts, rq->fd);
+            if (g_fd_type[idx] != FD_SOCK) return -1;
+            int nfd = fd_alloc_task(ts, 0);
+            if (nfd < 0) return -1;
+            int cip = 0, cport = 0;
+            int csid = net_sock_accept(g_fd_pipe[idx], &cip, &cport);
+            if (csid < 0) return -1;
+            int nidx = fd_idx(ts, nfd);
+            g_fd_type[nidx] = FD_SOCK;
+            g_fd_pipe[nidx] = csid;
+            g_fd_ino[nidx] = 0;
+            g_fd_pos[nidx] = 0;
+            g_fd_flags[nidx] = 0;
+            rq->ip = cip;
+            rq->port = cport;
+            return nfd;
+        }
+        if (a0 == NET_OP_CONNECT) {
+            net_req_t *rq = (net_req_t *)a1;
+            if (!rq || rq->fd < 0 || rq->fd >= MAX_FDS) return -1;
+            int idx = fd_idx(ts, rq->fd);
+            if (g_fd_type[idx] != FD_SOCK) return -1;
+            return net_sock_connect(g_fd_pipe[idx], rq->ip, rq->port);
+        }
+        if (a0 == NET_OP_SENDTO) {
+            net_req_t *rq = (net_req_t *)a1;
+            if (!rq || rq->fd < 0 || rq->fd >= MAX_FDS) return -1;
+            int idx = fd_idx(ts, rq->fd);
+            if (g_fd_type[idx] != FD_SOCK) return -1;
+            return net_sock_sendto(g_fd_pipe[idx], (const char *)rq->buf, rq->len, rq->ip, rq->port);
+        }
+        if (a0 == NET_OP_RECVFROM) {
+            net_req_t *rq = (net_req_t *)a1;
+            if (!rq || rq->fd < 0 || rq->fd >= MAX_FDS) return -1;
+            int idx = fd_idx(ts, rq->fd);
+            if (g_fd_type[idx] != FD_SOCK) return -1;
+            int sip = 0, sport = 0;
+            int n = net_sock_recvfrom(g_fd_pipe[idx], (char *)rq->buf, rq->len, &sip, &sport, rq->flags);
+            rq->ip = sip;
+            rq->port = sport;
+            return n;
+        }
+        if (a0 == NET_OP_CLOSE) {
+            return ksys_close_task(ts, a1);
         }
         return -1;
     }

@@ -29,6 +29,7 @@ static void res_probe_hw(void) {
     g_hw.has_dma     = (g_boot_tiles & 4) ? 1 : 0;
     g_hw.has_fb      = (g_boot_tiles & 32) ? 1 : 0;
     g_hw.has_ps2     = (g_boot_tiles & 64) ? 1 : 0;
+    g_hw.has_eth     = 0;
     g_hw.shram_words = 65536;
     g_hw.lram_words  = 65536;
     g_hw.fb_w        = 640;
@@ -43,7 +44,7 @@ static void res_probe_hw(void) {
         g_hw.n_cores = peek(portal_addr(3, SYS_CORE_COUNT));
         g_hw.n_mailboxes = g_hw.n_uarts = g_hw.n_blks = 0;
         g_hw.n_divs = g_hw.n_fpus = g_hw.n_xalus = 0;
-        g_hw.has_dma = g_hw.has_fb = g_hw.has_ps2 = 0;
+        g_hw.has_dma = g_hw.has_fb = g_hw.has_ps2 = g_hw.has_eth = 0;
         int i;
         for (i = 0; i < n; i++) {
             portal_map(3, TILE_SYSCTRL, SYS_RESOURCE_BASE + i * SYS_RESOURCE_STRIDE);
@@ -63,6 +64,7 @@ static void res_probe_hw(void) {
             else if (d->class_id == MAYN_RES_DISPLAY) { g_hw.has_fb = 1; g_hw.fb_w = d->capacity & 0xFFFF; g_hw.fb_h = (d->capacity >> 16) & 0xFFFF; }
             else if (d->class_id == MAYN_RES_INPUT) g_hw.has_ps2 = 1;
             else if (d->class_id == MAYN_RES_XALU) g_hw.n_xalus++;
+            else if (d->class_id == MAYN_RES_NET) g_hw.has_eth = 1;
         }
         portal_map(3, TILE_SYSCTRL, 0);
     }

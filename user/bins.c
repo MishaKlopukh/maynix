@@ -728,6 +728,8 @@ int main(void) {
              hw.n_mailboxes, hw.n_uarts, hw.n_blks, hw.has_dma, hw.busy_dmas);
     u_printf("  Graphics   : Display=%s (%dx%d)  PS/2=%s\n",
              hw.has_fb ? "yes" : "no", hw.fb_w, hw.fb_h, hw.has_ps2 ? "yes" : "no");
+    u_printf("  Network    : Ethernet=%s (Tile 0xC00)\n",
+             hw.has_eth ? "yes" : "no");
     u_printf("  Storage    : MFS3 %d/%d blocks (%dKw)\n",
              hw.mfs_used_blks, hw.mfs_total_blks, hw.mfs_total_blks >> 2);
     return 0;

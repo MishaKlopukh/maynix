@@ -1,0 +1,28 @@
+NETTEST(1)                MAYNIX General Commands                NETTEST(1)
+
+NAME
+    nettest - run automated Ethernet and IPv4/UDP/TCP stack verification
+
+SYNOPSIS
+    nettest [--loopback]
+
+DESCRIPTION
+    Exercises the MAYNIX networking stack end-to-end and prints PASS/FAIL
+    diagnostics.
+
+    In default mode (emulator NAT backend), runs six tests:
+      1. Loopback ping to 127.0.0.1
+      2. ARP resolution and ICMP ping to gateway 10.0.2.2
+      3. DNS lookup of "gateway" -> 10.0.2.2
+      4. UDP echo against 10.0.2.3:7
+      5. TCP echo against 10.0.2.3:7
+      6. HTTP/1.0 GET against 10.0.2.3:80
+
+    Prints "nettest: ALL PASS" and exits 0 when all tests succeed.
+
+OPTIONS
+    --loopback  Test hardware L2 TX-to-RX loopback on Tile 0xC00 (used on
+                Verilator RTL builds without an external NAT backend).
+
+SEE ALSO
+    ifconfig(1), arp(1), ping(1), nc(1), httpget(1), eth(4)

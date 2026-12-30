@@ -38,6 +38,7 @@
 #define TILE_FPU          0x700
 #define TILE_FB           0x800
 #define TILE_PS2          0x900
+#define TILE_ETH          0xC00
 
 /* Shared System Control and per-core register blocks */
 #define SYS_MAGIC          0x0000
