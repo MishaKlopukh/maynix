@@ -1,8 +1,10 @@
-/* Small standalone HTTP/HTML browser. No external libraries or kernel changes. */
+/* Small standalone HTTP/HTTPS/HTML browser with TLS 1.3 (RFC 8446). */
 #include "../include/libc/wm.h"
+#include "../libc/tls.c"
 #include "browser_page.h"
 
 #define BR_HISTORY 8
+static tls_conn_t g_tls;
 static char g_url[BR_URL];
 static char g_address[BR_URL];
 static char g_history[BR_HISTORY * BR_URL];
@@ -24,7 +26,9 @@ static void browser_status(const char *s) { br_copy(g_status, s, 96); }
 
 static int browser_fetch(const char *url) {
     char host[BR_URL], path[BR_URL], req[512];
-    int i = 7, h = 0, p = 0, port = 80, ip = 0, fd, n, total = 0;
+    int use_tls = br_prefix(url, "https://");
+    int scheme_len = use_tls ? 8 : 7;
+    int i = scheme_len, h = 0, p = 0, port = use_tls ? 443 : 80, ip = 0, fd, n, total = 0;
     net_req_t rq;
     while (url[i] && url[i] != ':' && url[i] != '/' && url[i] != '?') host[h++] = url[i++];
     host[h] = 0;
@@ -60,26 +64,38 @@ static int browser_fetch(const char *url) {
     if (_mexe_sys(SYS_NET, NET_OP_CONNECT, (int)&rq, 0) < 0) {
         close(fd); browser_status("Connection failed"); return -1;
     }
+    if (use_tls) {
+        browser_status("TLS 1.3 handshake..."); browser_draw();
+        if (tls_connect(&g_tls, fd, host) != TLS_OK) {
+            close(fd); browser_status("TLS handshake failed"); return -1;
+        }
+    }
     /* All pieces are bounded by BR_URL; req is large enough for both. */
     br_copy(req, "GET ", 512);
     n = 4; br_copy(req + n, path, 512 - n); n += br_len(path);
     br_copy(req + n, " HTTP/1.0\r\nHost: ", 512 - n); n += 17;
     /* Preserve the explicit port in the Host header. */
-    i = 7;
+    i = scheme_len;
     while (url[i] && url[i] != '/' && url[i] != '?') req[n++] = url[i++];
     br_copy(req + n, "\r\nConnection: close\r\nAccept: text/html, text/plain\r\n\r\n", 512 - n);
     n = br_len(req);
     i = 0;
     while (i < n) {
-        p = write(fd, req + i, n - i);
-        if (p <= 0) { close(fd); browser_status("Request failed"); return -1; }
+        p = use_tls ? tls_write(&g_tls, (const unsigned char *)(req + i), n - i)
+                    : write(fd, req + i, n - i);
+        if (p <= 0) {
+            if (use_tls) tls_close(&g_tls);
+            close(fd); browser_status("Request failed"); return -1;
+        }
         i += p;
     }
     while (total < BR_DOC + 1023) {
-        n = read(fd, g_response + total, BR_DOC + 1023 - total);
+        n = use_tls ? tls_read(&g_tls, (unsigned char *)(g_response + total), BR_DOC + 1023 - total)
+                    : read(fd, g_response + total, BR_DOC + 1023 - total);
         if (n <= 0) break;
         total += n;
     }
+    if (use_tls) tls_close(&g_tls);
     close(fd);
     g_response[total] = 0;
     if (!br_prefix(g_response, "HTTP/1.")) { browser_status("Invalid HTTP response"); return -1; }
@@ -121,8 +137,8 @@ static void browser_home(void) {
         "<h2>Controls</h2><p>Click the address bar or press Ctrl+L. Type a URL and press Enter.</p>"
         "<p>Click blue links. Up/Down and Page Up/Down scroll. Tab selects links; Enter opens one.</p>"
         "<p>Toolbar: Back, Forward, Reload, Home. Escape leaves the address bar.</p>"
-        "<h2>Supported pages</h2><p>HTTP, local files, basic HTML and plain text. "
-        "No HTTPS, CSS, JavaScript, images or forms. Pages are limited to 8K characters and 16 links.</p>", BR_DOC);
+        "<h2>Supported pages</h2><p>HTTP, HTTPS (TLS 1.3 ChaCha20-Poly1305/X25519), local files, basic HTML and plain text. "
+        "No CSS, JavaScript, images or forms. Pages are limited to 8K characters and 16 links.</p>", BR_DOC);
     br_parse("about:home", 1);
     browser_status("Ready - Ctrl+L to enter a URL");
 }
@@ -131,7 +147,7 @@ static void browser_open(const char *ref, int record) {
     char target[BR_URL];
     int fd, n, total;
     if (br_url("", ref, target) < 0) {
-        browser_status("Use http://host/path, file:///path, or about:home");
+        browser_status("Use http://, https://, file:///path, or about:home");
         return;
     }
     browser_status("Loading..."); browser_draw();

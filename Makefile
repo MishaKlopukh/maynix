@@ -204,7 +204,7 @@ $(BUILD)/game_%32.mexe: apps/%.c $(HDRS) $(CC_MAYN) $(LD_MAYN) | $(OBJ)
 	$(CC_MAYN) -m32 -O2 -c --mexe -Iinclude/libc -Iinclude/maynix -o $(OBJ)/apps/$*.32.mo $<
 	$(LD_MAYN) -32 -f mexe --org 0x600000 --entry _mexe_entry -o $@ $(OBJ)/apps/$*.32.mo
 
-$(BUILD)/game_browser64.mexe $(BUILD)/game_browser32.mexe: apps/browser_page.h
+$(BUILD)/game_browser64.mexe $(BUILD)/game_browser32.mexe: apps/browser_page.h include/libc/crypto.h libc/crypto.c include/libc/tls.h libc/tls.c
 
 # Bootable 2-Stage Disk Images (Stage-2 + Pure SMP Kernel + MFS3 + /bin Tools/Apps + All Sources/Headers)
 $(BUILD)/maynix64.img: $(BUILD)/mkdisk $(BUILD)/stage2_64.bin $(BUILD)/maynix64.bin $(GAMES64) $(BINS64) $(SRC_FILES) $(INC_FILES) $(MAN_FILES)

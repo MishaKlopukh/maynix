@@ -52,6 +52,7 @@ static void res_probe_hw(void) {
     g_hw.has_fb      = (g_boot_tiles & 32) ? 1 : 0;
     g_hw.has_ps2     = (g_boot_tiles & 64) ? 1 : 0;
     g_hw.has_eth     = 0;
+    g_hw.n_bitops    = 0;
     g_hw.shram_words = 65536;
     g_hw.lram_words  = 65536;
     g_hw.fb_w        = 640;
@@ -65,7 +66,7 @@ static void res_probe_hw(void) {
         if (n > RES_MAX_DESCRIPTORS) n = RES_MAX_DESCRIPTORS;
         g_hw.n_cores = peek(portal_addr(3, SYS_CORE_COUNT));
         g_hw.n_mailboxes = g_hw.n_uarts = g_hw.n_blks = 0;
-        g_hw.n_divs = g_hw.n_fpus = g_hw.n_xalus = 0;
+        g_hw.n_divs = g_hw.n_fpus = g_hw.n_xalus = g_hw.n_bitops = 0;
         g_hw.has_dma = g_hw.has_fb = g_hw.has_ps2 = g_hw.has_eth = 0;
         int i;
         for (i = 0; i < n; i++) {
@@ -87,6 +88,7 @@ static void res_probe_hw(void) {
             else if (d->class_id == MAYN_RES_INPUT) g_hw.has_ps2 = 1;
             else if (d->class_id == MAYN_RES_XALU) g_hw.n_xalus++;
             else if (d->class_id == MAYN_RES_NET) g_hw.has_eth = 1;
+            else if (d->class_id == MAYN_RES_BITOP) g_hw.n_bitops++;
         }
         portal_map(3, TILE_SYSCTRL, 0);
     }
@@ -161,7 +163,7 @@ int res_bind_manifest(int owner, mexe_resource_req_t *req, int nreq,
 void res_init(void) {
     int i;
     vmm_map_win(SHRAM_WIN, TILE_SHRAM, 0);
-    for (i = 0; i < 32 + RES_MAX_DESCRIPTORS; i++) poke(RES_POOL_BASE + i, 0);
+    for (i = 0; i < RES_POOL_WORDS; i++) poke(RES_POOL_BASE + i, 0);
     for (i = 0x00E4; i <= 0x00EC; i++) poke(SHRAM_BASE + i, 0);
 
     if (peek(SHRAM_BASE + 0) == MXBI_MAGIC) {
@@ -186,6 +188,7 @@ static int res_kind_limit(int kind) {
     else if (kind == R_KIND_FPU)  n = g_hw.n_fpus;
     else if (kind == R_KIND_XALU) n = g_hw.n_xalus;
     else if (kind == R_KIND_DMA)  n = g_hw.has_dma;
+    else if (kind == R_KIND_BITOP) n = g_hw.n_bitops;
     if (n > RES_MAX_UNITS) n = RES_MAX_UNITS;
     return n;
 }
@@ -194,6 +197,7 @@ static int res_kind_base(int kind) {
     if (kind == R_KIND_DIV)  return RES_POOL_BASE + 0;
     if (kind == R_KIND_FPU)  return RES_POOL_BASE + 8;
     if (kind == R_KIND_XALU) return RES_POOL_BASE + 16;
+    if (kind == R_KIND_BITOP) return RES_POOL_BITOP;
     return RES_POOL_BASE + 24;
 }
 
@@ -231,7 +235,7 @@ int res_acquire_mask(int mask, int pid, int *out_div, int *out_fpu, int *out_xal
     if (mask == 0) return 0;
 
     res_lock();
-    int d = -1, f = -1, x = -1, dm = 0, i;
+    int d = -1, f = -1, x = -1, dm = 0, bo = -1, i;
     if (mask & RES_DIV) {
         int lim = res_kind_limit(R_KIND_DIV);
         for (i = 0; i < lim; i++) if (peek(RES_POOL_BASE + i) == 0) { d = i; break; }
@@ -251,10 +255,16 @@ int res_acquire_mask(int mask, int pid, int *out_div, int *out_fpu, int *out_xal
         if (!g_hw.has_dma || peek(RES_POOL_BASE + 24) != 0) { res_unlock(); return -1; }
         dm = 1;
     }
+    if (mask & RES_BITOP) {
+        int lim = res_kind_limit(R_KIND_BITOP);
+        for (i = 0; i < lim; i++) if (peek(RES_POOL_BITOP + i) == 0) { bo = i; break; }
+        if (bo < 0) { res_unlock(); return -1; }
+    }
     if (d >= 0) poke(RES_POOL_BASE + d, pid);
     if (f >= 0) poke(RES_POOL_BASE + 8 + f, pid);
     if (x >= 0) poke(RES_POOL_BASE + 16 + x, pid);
     if (dm)     poke(RES_POOL_BASE + 24, pid);
+    if (bo >= 0) poke(RES_POOL_BITOP + bo, pid);
     res_unlock();
 
     if (out_div)  *out_div  = d;
@@ -267,7 +277,7 @@ void res_release_pid(int pid) {
     if (pid <= 0) return;
     res_lock();
     int i;
-    for (i = 0; i < 32 + RES_MAX_DESCRIPTORS; i++) {
+    for (i = 0; i < RES_POOL_WORDS; i++) {
         if (peek(RES_POOL_BASE + i) == pid) poke(RES_POOL_BASE + i, 0);
     }
     res_unlock();

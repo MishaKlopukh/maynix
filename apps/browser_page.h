@@ -44,7 +44,7 @@ static int br_url(const char *base, const char *ref, char *out) {
     char tmp[BR_URL];
     int n = 0, i = 0, root = 0, j, start;
     if (!ref[0] || br_len(ref) >= BR_URL) return -1;
-    if (br_prefix(ref, "http://") || br_prefix(ref, "file://") || br_eq(ref, "about:home")) {
+    if (br_prefix(ref, "http://") || br_prefix(ref, "https://") || br_prefix(ref, "file://") || br_eq(ref, "about:home")) {
         br_copy(tmp, ref, BR_URL);
     } else if (ref[0] == '/' && ref[1] == '/') {
         if (br_len(ref) + 5 >= BR_URL) return -1;
@@ -60,8 +60,8 @@ static int br_url(const char *base, const char *ref, char *out) {
             n = br_len(scheme);
             br_copy(tmp, scheme, BR_URL);
         } else {
-            if (!br_prefix(base, "http://") && !br_prefix(base, "file://")) return -1;
-            root = 7;
+            if (!br_prefix(base, "http://") && !br_prefix(base, "https://") && !br_prefix(base, "file://")) return -1;
+            root = br_prefix(base, "https://") ? 8 : 7;
             while (base[root] && base[root] != '/' && base[root] != '?' && base[root] != '#') root++;
             n = root;
             if (ref[0] != '/') {
@@ -83,9 +83,10 @@ static int br_url(const char *base, const char *ref, char *out) {
     while (tmp[n] && tmp[n] != '#') n++;
     tmp[n] = 0;
     if (br_eq(tmp, "about:home")) { br_copy(out, tmp, BR_URL); return 0; }
-    root = 7;
+    root = br_prefix(tmp, "https://") ? 8 : 7;
     while (tmp[root] && tmp[root] != '/' && tmp[root] != '?') root++;
     if (br_prefix(tmp, "http://") && root == 7) return -1;
+    if (br_prefix(tmp, "https://") && root == 8) return -1;
     for (i = 0; i < root; i++) out[i] = tmp[i];
     n = root;
     i = root;

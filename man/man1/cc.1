@@ -19,9 +19,13 @@ OPTIONS
     -O0, -O1, -O2   Select optimization level (default -O2).
     -m32, -m64      Select MAYN32 or MAYN64 target architecture.
     -mdiv=soft|syscall|portal  Select division lowering.
+    -mfpu=auto|portal|soft|syscall  Select IEEE-754 float lowering mode
+                    (default: auto).
     -mno-mul        Disable hardware multiply.
     -mno-div        Use software division.
-    -mdma, -mfpu    Enable the corresponding hardware feature macros.
+    -mno-fpu        Alias for -mfpu=soft.
+    -mdma           Enable the DMA hardware feature macro (__MAYN_DMA__).
+    -mfpu           Alias for -mfpu=portal (defines __MAYN_FPU__).
     -I dir          Add an include search directory; -Idir also works.
     -D name[=value] Define a preprocessor macro; -Dname also works.
     -Wall, -Wextra  Enable warning sets.
@@ -34,5 +38,14 @@ OPTIONS
     Native cc defaults to the running architecture and executable mode.
     The host mcc driver emits an object rather than invoking the linker.
 
+FLOATING POINT
+    Both float and double are 1-word IEEE-754 single-precision (binary32).
+    -mfpu=portal inlines Portal 6 (TILE_FPU, 0x700) instructions and records
+    an MXR2 hardware requirement. -mfpu=soft emits pure-integer IEEE-754
+    software helpers with no hardware requirement. -mfpu=auto (default)
+    scans System Control (0x380, magic MSYS) descriptors via Portal 6 at
+    runtime without touching unmapped tiles, using TILE_FPU when present
+    and falling back seamlessly to software IEEE-754 otherwise.
+
 SEE ALSO
-    as(1), ld(1), dis(1), mexe(5)
+    as(1), ld(1), dis(1), mexe(5), tiles(4)

@@ -1,0 +1,111 @@
+CRYPTO(3)                MAYNIX Library Functions                CRYPTO(3)
+
+NAME
+    crypto - hardware-aware cryptographic primitives library
+
+SYNOPSIS
+    #include <libc/crypto.h>
+
+    int  crypto_hw_acquire(void);
+    void crypto_hw_release(void);
+    int  crypto_hw_active(void);
+    void crypto_set_bitop_addr(unsigned int base_addr);
+
+    void crypto_sha256_init(crypto_sha256_ctx_t *ctx);
+    void crypto_sha256_update(crypto_sha256_ctx_t *ctx,
+                              const unsigned char *data, int len);
+    void crypto_sha256_final(crypto_sha256_ctx_t *ctx,
+                             unsigned char out[32]);
+    void crypto_sha256(const unsigned char *data, int len,
+                       unsigned char out[32]);
+
+    void crypto_hmac_sha256(const unsigned char *key, int key_len,
+                            const unsigned char *msg, int msg_len,
+                            unsigned char out[32]);
+    void crypto_hkdf_extract(const unsigned char *salt, int salt_len,
+                             const unsigned char *ikm, int ikm_len,
+                             unsigned char prk[32]);
+    void crypto_hkdf_expand(const unsigned char prk[32],
+                            const unsigned char *info, int info_len,
+                            unsigned char *okm, int okm_len);
+    void crypto_hkdf_expand_label(const unsigned char secret[32],
+                                  const char *label,
+                                  const unsigned char *context,
+                                  int context_len,
+                                  unsigned char *out, int out_len);
+    void crypto_derive_secret(const unsigned char secret[32],
+                              const char *label,
+                              const crypto_sha256_ctx_t *transcript,
+                              unsigned char out[32]);
+
+    void crypto_chacha20_block(const unsigned char key[32],
+                               unsigned int counter,
+                               const unsigned char nonce[12],
+                               unsigned char out[64]);
+    void crypto_chacha20_xor(const unsigned char key[32],
+                             unsigned int counter,
+                             const unsigned char nonce[12],
+                             const unsigned char *in,
+                             unsigned char *out, int len);
+    void crypto_poly1305_mac(const unsigned char key[32],
+                             const unsigned char *msg, int msg_len,
+                             unsigned char tag[16]);
+    void crypto_aead_encrypt(const unsigned char key[32],
+                             const unsigned char nonce[12],
+                             const unsigned char *aad, int aad_len,
+                             const unsigned char *pt, int pt_len,
+                             unsigned char *ct, unsigned char tag[16]);
+    int  crypto_aead_decrypt(const unsigned char key[32],
+                             const unsigned char nonce[12],
+                             const unsigned char *aad, int aad_len,
+                             const unsigned char *ct, int ct_len,
+                             const unsigned char tag[16],
+                             unsigned char *pt);
+
+    void crypto_aes128_encrypt(const unsigned char key[16],
+                               const unsigned char in[16],
+                               unsigned char out[16]);
+    unsigned int crypto_clmul32(unsigned int a, unsigned int b);
+
+    void crypto_x25519(unsigned char out[32],
+                       const unsigned char scalar[32],
+                       const unsigned char point[32]);
+    void crypto_x25519_base(unsigned char out[32],
+                            const unsigned char scalar[32]);
+
+    int  crypto_ct_memeq(const unsigned char *a, const unsigned char *b,
+                         int n);
+
+DESCRIPTION
+    Provides portable cryptographic primitives written with 32-bit masked
+    arithmetic so they behave identically on MAYN32, MAYN64, and host C99
+    without requiring 64-bit or 128-bit compiler types.
+
+    crypto_hw_acquire() is refcounted. On MAYNIX it requests an exclusive
+    BITOP/crypto tile (0xD00..0xD07, class 0x000D) from the kernel via
+    SYS_RES_REQ(R_KIND_BITOP), maps it to compact Portal 7 (PORTAL_BITOP),
+    and returns 1. If no unit is present or all units are busy, it returns
+    0 and all primitives fall back transparently to software.
+
+    crypto_hw_release() decrements the lease refcount; when it reaches 0 it
+    unmaps Portal 7 and releases the unit via SYS_RES_REL(R_KIND_BITOP).
+    Leased units are also reclaimed automatically when a process exits.
+    Bare-metal callers may override the register base directly using
+    crypto_set_bitop_addr().
+
+    When hardware acceleration is active, the following operations dispatch
+    to TILE_BITOP registers:
+    - SHA-256:        SUM0, SUM1, SIG0, SIG1, CH, MAJ
+    - ChaCha20:       ROTL32
+    - AES-128:        AES_SBOX (4 bytes/read), AES_MIXCOL
+    - crypto_clmul32: CLMUL
+
+    crypto_aead_decrypt() verifies the Poly1305 tag in constant time and
+    returns CRYPTO_OK (0) or CRYPTO_ERR_BAD_MAC (-3).
+
+FILES
+    /include/libc/crypto.h
+    /src/libc/crypto.c
+
+SEE ALSO
+    tls(3), bitop(4), tiles(4), syscalls(2), hardware(3)

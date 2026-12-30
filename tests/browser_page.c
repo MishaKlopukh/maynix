@@ -25,7 +25,9 @@ int main(void) {
     url("http://host/a?q=1", "#part", "http://host/a?q=1");
     url("http://host/a", "//other/b", "http://other/b");
     url("file:///etc/browser.html", "../tmp/a.html", "file:///tmp/a.html");
-    assert(br_url("", "https://host/", out) < 0);
+    assert(br_url("", "https://host/", out) == 0 && strcmp(out, "https://host/") == 0);
+    assert(br_url("https://host/a/b", "../c", out) == 0 && strcmp(out, "https://host/c") == 0);
+    assert(br_url("", "https://", out) < 0);
     assert(!br_same("http://host/A", "http://host/a"));
     assert(br_url("http://host/", "javascript:alert(1)", out) < 0);
     memset(big, 'x', BR_URL); big[BR_URL] = 0;
@@ -43,7 +45,8 @@ int main(void) {
     br_copy(br_source, "<p>&#65; &#x42; &lt; &gt; &quot; &apos;</p><a href='https://host'>secure</a>", BR_DOC);
     br_parse("http://host/", 1);
     assert(strcmp(br_text, "A B < > \" '\nsecure") == 0);
-    assert(br_nlinks == 0);
+    assert(br_nlinks == 1);
+    assert(strcmp(br_links, "https://host/") == 0);
     br_copy(br_source, "<b>literal</b>\r\ntext", BR_DOC);
     br_parse("http://host/", 0);
     assert(strcmp(br_text, "<b>literal</b>\ntext") == 0);

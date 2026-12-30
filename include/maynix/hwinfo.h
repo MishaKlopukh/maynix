@@ -21,6 +21,7 @@
 #define MAYN_RES_INPUT    0x000A
 #define MAYN_RES_XALU     0x000B
 #define MAYN_RES_NET      0x000C
+#define MAYN_RES_BITOP    0x000D
 #define MAYN_RES_VENDOR_BASE 0x8000
 
 #define MAYN_RES_EXCLUSIVE 1
@@ -38,12 +39,14 @@ typedef struct {
 #define RES_XALU    4
 #define RES_DMA     8
 #define RES_BANK    16
+#define RES_BITOP   32
 
 /* Resource kinds for res_count_busy() / SYS_RES_REQ */
-#define R_KIND_DIV  0
-#define R_KIND_FPU  1
-#define R_KIND_XALU 2
-#define R_KIND_DMA  3
+#define R_KIND_DIV   0
+#define R_KIND_FPU   1
+#define R_KIND_XALU  2
+#define R_KIND_DMA   3
+#define R_KIND_BITOP 4
 
 typedef struct {
     int arch_bits;
@@ -58,6 +61,7 @@ typedef struct {
     int has_fb;
     int has_ps2;
     int has_eth;
+    int n_bitops;
     int shram_words;
     int lram_words;
     int fb_w;
@@ -68,6 +72,7 @@ typedef struct {
     int busy_fpus;
     int busy_xalus;
     int busy_dmas;
+    int busy_bitops;
     int boot_stage;
     int boot_tiles;
     int boot_mfs_lba;

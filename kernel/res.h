@@ -17,8 +17,12 @@
  *   +8..+15  : FPU[0..7]  owner PID (0=free)
  *   +16..+23 : XALU[0..7] owner PID (0=free)
  *   +24      : DMA        owner PID (0=free)
+ *   +32..+95 : Manifest descriptor leases (RES_MAX_DESCRIPTORS=64)
+ *   +128..+135: BITOP[0..7] owner PID (0=free)
  */
 #define RES_POOL_BASE  (SHRAM_BASE + 0x0A00)
+#define RES_POOL_BITOP (RES_POOL_BASE + 128)
+#define RES_POOL_WORDS 136
 
 /* Bank 0 fine-grained kernel spinlocks & cross-core wakeup bitmask
  * (valid on all SHRAM sizes >= 64Kw; strictly above SMP_NEXT_PID at 0x00E1) */

@@ -39,6 +39,40 @@
 #define TILE_FB           0x800
 #define TILE_PS2          0x900
 #define TILE_ETH          0xC00
+#define TILE_BITOP        0xD00
+#define PORTAL_BITOP      7
+
+/* BITOP/Crypto tile register offsets (0xD00..0xD07) */
+#define BITOP_A           0x00
+#define BITOP_B           0x01
+#define BITOP_C           0x02
+#define BITOP_CAPS        0x03
+#define BITOP_ROTL32      0x04
+#define BITOP_ROTR32      0x05
+#define BITOP_ROTL        0x06
+#define BITOP_ROTR        0x07
+#define BITOP_BSWAP32     0x08
+#define BITOP_BSWAP       0x09
+#define BITOP_BITREV      0x0A
+#define BITOP_CLZ         0x0B
+#define BITOP_CTZ         0x0C
+#define BITOP_POPCNT      0x0D
+#define BITOP_MULHU       0x0E
+#define BITOP_MULH        0x0F
+#define BITOP_CLMUL       0x10
+#define BITOP_CLMULH      0x11
+#define BITOP_SHA256_SIG0 0x12
+#define BITOP_SHA256_SIG1 0x13
+#define BITOP_SHA256_SUM0 0x14
+#define BITOP_SHA256_SUM1 0x15
+#define BITOP_SHA256_CH   0x16
+#define BITOP_SHA256_MAJ  0x17
+#define BITOP_ANDN        0x18
+#define BITOP_CT_SEL      0x19
+#define BITOP_ADC_SUM     0x1A
+#define BITOP_ADC_CARRY   0x1B
+#define BITOP_AES_SBOX    0x1C
+#define BITOP_AES_MIXCOL  0x1D
 
 /* Shared System Control and per-core register blocks */
 #define SYS_MAGIC          0x0000

@@ -2522,6 +2522,7 @@ int ksys_dispatch(int num, int a0, int a1, int a2) {
         dst->busy_fpus      = res_count_busy(R_KIND_FPU);
         dst->busy_xalus     = res_count_busy(R_KIND_XALU);
         dst->busy_dmas      = res_count_busy(R_KIND_DMA);
+        dst->busy_bitops    = res_count_busy(R_KIND_BITOP);
         dst->boot_stage     = g_boot_stage;
         dst->boot_tiles     = g_boot_tiles;
         dst->boot_mfs_lba   = g_boot_mfs_lba;
