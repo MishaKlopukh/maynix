@@ -445,11 +445,21 @@ int main(int argc, char **argv) {
         "panel=FILE:/bin/files /\n"
         "panel=CALC:/bin/calc\n"
         "panel=SYS:/bin/sysmon\n"
+        "menu=Web Browser:/bin/browser\n"
         "menu=Flappy Bird:/bin/flappy\n"
         "menu=Snake:/bin/snake\n"
         "menu=Minesweeper:/bin/mines\n"
         "menu=Solitaire:/bin/solitaire\n"
         "menu=Spider 4-S:/bin/spider\n");
+    h_write_text("/etc/browser.html",
+        "<h1>Maynix Web</h1><p>Enter an http:// URL or file:///path in the address bar.</p>"
+        "<p><a href='http://10.0.2.3/'>Visit the emulator test server</a></p>"
+        "<p><a href='about:home'>Browser home</a></p>"
+        "<h2>Keyboard</h2><p>Ctrl+L: address bar. Enter: navigate. Escape: cancel editing.</p>"
+        "<p>Up/Down, Page Up/Down, Home/End: scroll. Tab: select link. Enter: follow link.</p>"
+        "<h2>Limits</h2><p>Basic HTML and text only, 8K characters, 16 links, 8 history entries. "
+        "HTTPS, CSS, scripts, forms, images, compressed/chunked responses and automatic redirects "
+        "are unsupported. Network operations wait for the existing kernel timeouts.</p>");
 
     /* Quick-compile on-chip sample programs in /src/ */
     h_write_text("/src/hello.c",

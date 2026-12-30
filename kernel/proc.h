@@ -27,6 +27,7 @@ extern int  g_proc_high_pid;
 extern int  g_sched_irqs;
 extern int  g_sched_switches;
 extern int  g_preempt_active;
+extern int  g_fault_handler;
 
 void proc_init(void);
 int  proc_max(void);

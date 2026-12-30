@@ -17,7 +17,15 @@
 | **Shell Builtins** | `cd`, `pwd`, `echo`, `printf`, `export`, `unset`, `env`, `set`, `local`, `shift`, `return`, `break`, `continue`, `exit`, `true`, `false`, `:`, `test`/`[`, `eval`, `source`/`.`, `alias`, `unalias`, `type`, `which`, `read`, `jobs`, `wait`, `kill`, `history`, `sync`, `mount`, `uptime`, `help`, `halt`/`poweroff` |
 | **Files & Directories** | `ls`, `cat`, `head`, `tail`, `cp`, `mv`, `rm`, `mkdir`, `touch`, `stat`, `hexdump`, `diff`, `sort`, `uniq`, `vi` |
 | **Text & Filters** | `wc`, `grep` |
-| **Self-Hosting Toolchain** | `cc`, `as`, `ld`, `dis` |
+| **Self-Hosting Toolchain** | `cc`, `as`, `ld`, `dis`, `mdb` |
 | **Memory & Resource Provisioning** | `lsmem` (windows & arch-scaled user banks: 64×64Kw on MAYN64, 32×16Kw on MAYN32), `lstiles`, `lshw`, `free`, `df` |
 | **Multiprocessor & Kernel** | `uname`, `dmesg`, `ps`, `preempt`, `cores`, `smpbench`, `schedtest` |
-| **Hardware Drivers & GUI** | `hwbench` (DMA bank-copy + DIV + FPU), `wm`, `mde`, `term`, `calc`, `edit`, `files`, `sysmon` |
+| **Hardware Drivers & GUI** | `hwbench` (DMA bank-copy + DIV + FPU), `wm`, `mde`, `term`, `calc`, `edit`, `files`, `browser`, `sysmon` |
+
+## Graphical web browser
+
+Run `browser` or choose **APPS > Web Browser** in MDE. The resizable browser supports basic HTML, clickable relative links, local files, HTTP, an address bar (Ctrl+L), eight-entry back/forward history, reload, and keyboard scrolling. Try `browser http://10.0.2.3/` for the emulator's virtual HTTP server or `browser file:///etc/browser.html` for the local guide. `browser -d [URL]` renders one frame and prints extracted text for testing. Pages are limited to 8191 characters and 16 links; HTTPS, CSS, JavaScript, images, forms, encoded HTTP responses, and automatic redirects are unsupported. Loads use the kernel's blocking DNS/TCP timeouts. See `man browser`.
+
+## Instruction debugger
+
+`mdb /tmp/program [args ...]` starts a native foreground MEX2 program under kernel breakpoint control. The target executes on the CPU with its normal memory, devices and syscalls. Use `s` to step, `c` to continue, `b +68` to break at image offset 68, `r` for saved CPU registers, `x`/`w` for target memory and `u` to disassemble. Software interrupts save and restore the native context; single stepping uses a displaced instruction executed by the CPU. `h` lists commands; `man mdb` describes commands and current limits, including core-0 foreground sessions and no process attachment yet.

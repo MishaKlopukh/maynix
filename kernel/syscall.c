@@ -4,6 +4,7 @@
 #include "vmm.h"
 #include "res.h"
 #include "net.h"
+#include "debug.h"
 #include "../drivers/dma.h"
 #include "../drivers/math_hw.h"
 #include "../drivers/fb.h"
@@ -176,7 +177,7 @@ static int kirq_save(void) {
 }
 
 static void kirq_restore(int en) {
-    if (en && g_preempt_active) poke(MMIO_INT_ENABLE, 1);
+    if (en && (g_preempt_active || g_debug_active)) poke(MMIO_INT_ENABLE, 1);
 }
 
 static int pid_to_task_slot(int pid) {
@@ -1878,6 +1879,17 @@ static int ksys_spawn(const char *path, char **argv, int flags) {
     return pid;
 }
 
+int ksys_debug_spawn(const char *path, char **argv) {
+    int ino = ksys_resolve_bin(path), hdr[8];
+    if (ino < 0) return -2;
+    klock_acquire(KLOCK_MFS);
+    int n = mfs_read_at(ino, 0, hdr, 8);
+    klock_release(KLOCK_MFS);
+    if (n < 4 || hdr[2] < 0 || hdr[2] >= hdr[3] || (hdr[0] != MEXE_MAGIC_SH &&
+        !(n == 8 && hdr[0] == MEXE_MAGIC_RES && (hdr[7] & MEXE_RES_F_SHRAM)))) return -8;
+    return ksys_spawn(path, argv, 0);
+}
+
 static int ksys_waitpid(int pid, int *status, int options) {
     int i;
     for (;;) {
@@ -2270,6 +2282,10 @@ int ksys_sh_exec(const char *cmd) {
 }
 
 int ksys_dispatch(int num, int a0, int a1, int a2) {
+    if (num == SYS_DEBUG) return kdebug_control(a0, a1, a2);
+    /* The foreground debug transport owns this core's interrupt vector. */
+    if (g_debug_active && (num == SYS_THREAD ||
+        (num == SYS_SPAWN && (a2 & SPAWN_PREEMPT)))) return -16;
     int _ret = -1;
     if (num == SYS_EXIT)       { ksys_do_exit(a0); return a0; }
     /* Hot path syscalls dispatched first */
@@ -3089,8 +3105,10 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
                 poke(MEXE_SHRAM_BASE + 0x3F, hend);
             }
         }
+        int debugging = kdebug_loaded(MEXE_SHRAM_BASE + entry_off, nwords, slot_cap);
         kirq_restore(irq);
         rc = call_mexe_unwindable(MEXE_SHRAM_BASE + entry_off);
+        if (debugging) kdebug_done();
         irq = kirq_save();
         mexe_free_slot(slot);
         if (!on_ap && g_preempt_active) proc_set_sh_off(g_cur_pid, prev_pcb_sh);

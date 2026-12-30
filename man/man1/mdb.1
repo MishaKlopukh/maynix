@@ -1,0 +1,86 @@
+MDB(1)                     MAYNIX General Commands                     MDB(1)
+
+NAME
+    mdb - native MAYNIX debugger
+
+SYNOPSIS
+    mdb binary [args ...]
+
+DESCRIPTION
+    mdb starts a native foreground MEX2 program and stops at its entry point.
+    The target executes directly on the MAYN CPU, using the normal loader,
+    address space, devices and kernel syscalls. File writes and other program
+    effects are real.
+
+    Software breakpoints replace one instruction word with a software
+    interrupt. The kernel saves the target's CPU registers and ALU state,
+    switches to mdb's memory mapping and monitor stack, and restores the
+    target context on resume. Original words are restored while stopped.
+
+    Single stepping uses displaced execution: the CPU executes a temporary
+    DWI transfer with the original instruction's effective addressing,
+    followed by a debugger interrupt. The kernel restores the original IP/RP
+    semantics, including self branches. Syscalls run through the normal
+    syscall vector, stopping at the user return address. Kernel instructions
+    are not stepped.
+
+COMMANDS
+    h, help             Show commands.
+    s [count]           Step native instructions (default 1; 1..1000000).
+    c                   Continue until a breakpoint, fault or program exit.
+    b address           Set one of 16 breakpoints, numbered 0..15.
+    bl                  List breakpoints.
+    d slot              Delete a breakpoint.
+    r                   Show saved IP, RP, SP, FP, RA, RB, RC and SW.
+    set reg value       Change ip/rp/sp/fp/ra/rb/rc. IP must be in the image.
+    x address [count]   Examine target memory (default 8 words, maximum 256).
+    w address value     Write a target word.
+    u [address] [count] Disassemble (default current IP, 8 instructions).
+    q, quit             Terminate the target (status 130) and return to sh.
+
+    Numbers accept decimal, -decimal and 0x hexadecimal. A leading + means
+    a word offset from the executable base. Register names are also accepted:
+    x sp 8 displays the target's stack.
+
+    Breakpoints stop BEFORE the instruction. Continuing from a breakpoint
+    executes its original instruction once, then reinstalls breakpoints.
+    Setting a breakpoint at the current stopped IP does not immediately
+    re-hit it; it stops on the next visit. Stepping ignores breakpoints.
+    A syscall counts as one step. A program's final return ends the session.
+
+EXAMPLE
+    cc /src/fib.c -o /tmp/fib
+    mdb /tmp/fib
+    b +68
+    c
+    r
+    s 4
+    x sp 8
+    c
+
+LIMITATIONS
+    The current transport handles one foreground debug session on core 0.
+    It rejects sessions while preemptive scheduling is active or when started
+    on an application processor. Targets must use MEX2 or SHRAM MXR2 format;
+    the normal loader validates and provisions them. Memory inspection covers
+    target SHRAM mappings and the active local stack above 0xF800. Breakpoint
+    and disassembly addresses must be in the executable payload.
+
+    There is no process attachment, source-line information, symbol lookup,
+    watchpoints or automatic stack unwinding yet. Child processes are not
+    traced. Starting preemptive tasks/threads while debugging returns busy,
+    because the debug transport owns the core's interrupt vector. Select
+    instruction boundaries when placing breakpoints.
+
+    Code that changes the interrupt controller, remaps debugger/kernel
+    windows directly, or halts the core can disable debugging. Stepping an
+    interrupt-controller write is rejected. Continue has native run semantics:
+    an infinite loop requires a reachable breakpoint to stop again.
+
+    Debugger commands and target terminal input share standard input. A
+    target read can consume bytes intended as debugger commands. Hardware
+    faults stop in mdb where supported by the platform's fault vector; the
+    saved IP is the architectural fault context reported by that platform.
+
+SEE ALSO
+    cc(1), as(1), ld(1), dis(1), mexe(5)

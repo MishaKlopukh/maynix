@@ -30,6 +30,7 @@ C_MODS := \
     kernel/fs.c \
     kernel/io.c \
     kernel/proc.c \
+    kernel/debug.c \
     kernel/syscall.c \
     kernel/net.c \
     kernel/main.c \
@@ -42,7 +43,7 @@ C_MODS := \
 OBJS64 := $(OBJ)/crt0.64.mo $(patsubst %.c,$(OBJ)/%.64.mo,$(C_MODS))
 OBJS32 := $(OBJ)/crt0.32.mo $(patsubst %.c,$(OBJ)/%.32.mo,$(C_MODS))
 
-.PHONY: all clean run run32 run-gui run-gui32 run-wm test test-apps test-emu test-sh test-net test-rtl
+.PHONY: all clean run run32 run-gui run-gui32 run-wm test test-apps test-emu test-sh test-net test-rtl test-mdb test-browser
 
 all: $(LD_MAYN) \
      $(BUILD)/maynix64.img $(BUILD)/maynix32.img \
@@ -106,7 +107,7 @@ $(BUILD)/maynix32.bin: $(OBJS32) $(LD_MAYN)
 	$(LD_MAYN) -32 --org 0x0F00 --entry _start -s $(BUILD)/maynix32.sym -o $@ $(OBJS32)
 
 # Standalone MEX2 Graphical Apps, Desktop Environment, Window Manager, Shell & Games
-GAMES := flappy snake mines solitaire spider term calc edit files sysmon mde wm cc as ld sh
+GAMES := flappy snake mines solitaire spider term calc edit files browser sysmon mde wm cc as ld sh
 GAMES64 := $(patsubst %,$(BUILD)/game_%64.mexe,$(GAMES))
 GAMES32 := $(patsubst %,$(BUILD)/game_%32.mexe,$(GAMES))
 
@@ -114,7 +115,7 @@ GAMES32 := $(patsubst %,$(BUILD)/game_%32.mexe,$(GAMES))
 BINS_TOOLS := ls cat wc grep head tail cp mv rm mkdir touch stat chmod ln mkfifo fsck hexdump diff sort uniq echo man lshw
 SYS_TOOLS  := uname dmesg free df lsmem lstiles ps cores preempt hwbench smpbench schedtest kfstest
 NET_TOOLS  := ifconfig arp ping nc httpget nettest
-ALL_USER_BINS := $(BINS_TOOLS) $(SYS_TOOLS) $(NET_TOOLS) vi dis make
+ALL_USER_BINS := $(BINS_TOOLS) $(SYS_TOOLS) $(NET_TOOLS) vi dis make mdb
 BINS64 := $(patsubst %,$(BUILD)/bin_%64.mexe,$(ALL_USER_BINS))
 BINS32 := $(patsubst %,$(BUILD)/bin_%32.mexe,$(ALL_USER_BINS))
 
@@ -139,6 +140,7 @@ $(foreach t,$(NET_TOOLS),$(eval $(call BIN_RULE,$(t),user/netutils.c,-DCMD_$(she
 $(eval $(call BIN_RULE,vi,user/vi.c,))
 $(eval $(call BIN_RULE,dis,toolchain/dis.c,))
 $(eval $(call BIN_RULE,make,user/make.c,))
+$(eval $(call BIN_RULE,mdb,user/mdb.c,))
 
 SH_SRCS := sh/main.c sh/lex.c sh/parse.c sh/expand.c sh/eval.c sh/builtins.c sh/lineedit.c
 SH_LIB_SRCS := libc/string.c libc/syscalls.c libc/posix.c
@@ -201,6 +203,8 @@ $(BUILD)/game_%64.mexe: apps/%.c $(HDRS) $(CC_MAYN) $(LD_MAYN) | $(OBJ)
 $(BUILD)/game_%32.mexe: apps/%.c $(HDRS) $(CC_MAYN) $(LD_MAYN) | $(OBJ)
 	$(CC_MAYN) -m32 -O2 -c --mexe -Iinclude/libc -Iinclude/maynix -o $(OBJ)/apps/$*.32.mo $<
 	$(LD_MAYN) -32 -f mexe --org 0x600000 --entry _mexe_entry -o $@ $(OBJ)/apps/$*.32.mo
+
+$(BUILD)/game_browser64.mexe $(BUILD)/game_browser32.mexe: apps/browser_page.h
 
 # Bootable 2-Stage Disk Images (Stage-2 + Pure SMP Kernel + MFS3 + /bin Tools/Apps + All Sources/Headers)
 $(BUILD)/maynix64.img: $(BUILD)/mkdisk $(BUILD)/stage2_64.bin $(BUILD)/maynix64.bin $(GAMES64) $(BINS64) $(SRC_FILES) $(INC_FILES) $(MAN_FILES)
@@ -386,7 +390,15 @@ test-rtl: all
 	@grep -q 'MAYNIX halted' $(BUILD)/rtl64-test.log
 	@! grep -E 'OFFLINE|FAIL|command not found' $(BUILD)/rtl64-test.log
 
-test: test-apps test-emu test-sh test-net test-rtl
+test-mdb: all
+	bash tools/test_mdb.sh
+
+test-browser: all
+	$(HOST_CC) -o $(BUILD)/test_browser_page tests/browser_page.c
+	$(BUILD)/test_browser_page
+	bash tools/test_browser.sh
+
+test: test-apps test-emu test-sh test-net test-rtl test-mdb test-browser
 
 clean:
 	rm -rf $(BUILD)

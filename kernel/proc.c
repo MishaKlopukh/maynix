@@ -65,6 +65,7 @@ int g_proc_high_pid;
 int g_sched_irqs;
 int g_sched_switches;
 int g_preempt_active;
+int g_fault_handler;
 
 int g_isr_ra;
 int g_isr_rb;
@@ -342,6 +343,7 @@ void proc_init(void) {
     asm("    #_g_g_isr_ip ~> 0x3E");
     asm("_mx_fault_end:");
     asm("    _mx_fault_isr ~> 0x3F");
+    asm("    _mx_fault_isr ~> _g_g_fault_handler");
 }
 
 static int prio_quantum(int prio) {

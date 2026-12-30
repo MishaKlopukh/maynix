@@ -31,3 +31,7 @@ cc /src/full_c.c -o /bin/full_c      # #include, struct, ptr, enum, sizeof, swit
 - **Directives**: `.const NAME VAL`, `.word VAL`, `.space N`, `label:`
 - **Mnemonics**: `MOV`, `ADD`, `SUB`, `MUL`, `AND`, `OR`, `XOR`, `SHL`, `SHR`, `PUSH`, `POP`, `JMP`, `JZ`, `JNZ`, `CALL`, `SYSCALL`, `RET`
 - **Disassembler**: `dis /bin/<prog>` decodes any `MEXE64` or `MEXE32` binary in MFS2
+
+## Native instruction debugger (`mdb`)
+
+Compile with `cc /src/fib.c -o /tmp/fib`, then start `mdb /tmp/fib`. The debugger provides native instruction stepping, address breakpoints, CPU register editing, target memory inspection/editing and SWI/DWI disassembly on MAYN32 and MAYN64. The kernel stops and resumes the real program using software interrupts; the target uses the normal loader and syscall path. See `man mdb` for commands and current limits. Run `make test-mdb` for shell-based disk-boot integration tests on both architectures.

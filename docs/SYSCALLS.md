@@ -59,3 +59,6 @@
 | `70` | `SYS_SIGMASK` | `(how, mask)` | Update blocked signal mask (`SIG_BLOCK`/`UNBLOCK`/`SETMASK`) |
 | `71` | `SYS_NICE` | `(pid, prio)` | Set task scheduling priority (`0=HIGH`, `1=NORMAL`, `2=LOW`) |
 | `72` | `SYS_SHM` | `(op, a1, a2)` | Shared-memory bank segments (`SHM_OP_OPEN`/`ATTACH`/`DETACH`/`UNLINK`) |
+| `78` | `SYS_DEBUG` | `(op, a1, a2)` | Native foreground debugger transport (`DEBUG_EXEC`/`READ`/`WRITE` in `maynix/debug.h`) |
+
+`DEBUG_EXEC` takes a `debug_request_t*` in `a1` and zero in `a2`. It launches the normal foreground executable with pinned arguments, invokes the monitor on a separate stack when a software breakpoint or fault stops the CPU, and returns a child PID for `waitpid` after exit. The monitor receives the saved `debug_frame_t` and returns `DEBUG_RESUME` or `DEBUG_QUIT`. `DEBUG_READ` takes a target word address and output pointer; `DEBUG_WRITE` takes an address and word value. These operations access the stopped target's mappings. The initial transport supports core 0 with preemptive scheduling inactive; see `mdb(1)` for its limits.

@@ -69,14 +69,19 @@ SYSCALL TABLE
     57  SYS_SMP_JOB
     58  SYS_PTY
     77  SYS_NET
+    78  SYS_DEBUG
 
     Numbers 26..28 are retired toolchain calls; cc, as and ld are userspace
     programs. Window management is implemented by the wm.h client library,
     rather than syscall 39.
 
     SYS_GFX, SYS_TTY_CTL, SYS_KSTAT, SYS_DMA, SYS_FPU, SYS_THREAD,
-    SYS_SMP_JOB, SYS_PTY and SYS_NET multiplex operations selected by their
+    SYS_SMP_JOB, SYS_PTY, SYS_NET and SYS_DEBUG multiplex operations selected by their
     first argument. See the public headers for operation codes and structures.
+
+    SYS_DEBUG provides native foreground launch, breakpoint callbacks and
+    stopped-target memory access. Its request and saved CPU frame structures
+    are declared in maynix/debug.h. See mdb(1) for commands and limitations.
 
 FILES
     /include/maynix/syscall.h

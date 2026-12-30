@@ -1,0 +1,44 @@
+BROWSER(1)                     MAYNIX Manual                     BROWSER(1)
+
+NAME
+    browser - small graphical HTTP and local HTML browser
+
+SYNOPSIS
+    browser [URL]
+    browser -d [URL]
+
+DESCRIPTION
+    Opens a resizable Window Manager window. The default page is about:home.
+    Launch from the desktop APPS > Web Browser menu or from a terminal.
+    Bare hostnames imply http://; absolute paths imply file://.
+    Examples: browser http://10.0.2.3/ or browser file:///etc/browser.html
+
+    Click the address bar or press Ctrl+L to replace the URL, then Enter.
+    Escape cancels address editing. The toolbar buttons <, >, R and H
+    navigate back, forward, reload and home. Click blue underlined links,
+    or press Tab to select a link and Enter to follow it.
+
+    Up/Down scroll one line; Page Up/Down or Space scroll a page. Home/End
+    move to the beginning/end. Click the scrollbar to page up/down.
+    Resize the window to reflow text. Close using the window's X button.
+
+    Handles paragraphs, headings, line breaks, lists, preformatted text,
+    common ASCII entities, and relative/absolute links. Scripts, styles,
+    comments and head contents are hidden. Local .htm/.html files are
+    interpreted as HTML; other local files are displayed as plain text.
+
+    -d loads and draws one page, prints status and extracted text, then
+    closes. A failed load returns nonzero. Useful for emulator smoke tests.
+
+LIMITS
+    HTTP/1.x and local files only; no HTTPS, CSS, JavaScript, images, forms,
+    compression, chunked transfer decoding or automatic redirects. HTTP
+    error/redirect bodies are displayed with a status message. Supports
+    8191 source characters, 16 links, and 8 successful history entries.
+    Oversize pages are truncated. Text outside ASCII displays as '?'.
+    URL fragments are removed, navigating to the top of the page.
+    Network loads wait for the existing kernel DNS/TCP read timeouts.
+    Other windows on the same desktop wait while the browser is loading.
+
+SEE ALSO
+    httpget(1), ifconfig(1), mde(1), wm(1), net(2)

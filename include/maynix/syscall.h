@@ -99,6 +99,7 @@
 #define SYS_GETGID     75
 #define SYS_SETGID     76
 #define SYS_NET        77
+#define SYS_DEBUG      78
 
 /* Network opcodes (SYS_NET) */
 #define NET_OP_INFO      0
