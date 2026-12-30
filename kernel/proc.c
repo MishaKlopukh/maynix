@@ -38,6 +38,10 @@
 #define PCB_EXIT       21
 #define PCB_WAKE       22
 #define PCB_STK_TOP    23
+#define PCB_WINB_OFF   24
+#define PCB_EXIT_FP    25
+
+extern int g_exit_fp_cur;
 
 #define PCB_SHRAM_BASE 0x10000
 
@@ -104,8 +108,8 @@ static int proc_stk_sh_off(int pid) {
     return 0x12000 + pid * 0x200;
 }
 
-static int proc_stk_top_vaddr(void) {
-    return USER_WIN_B_BASE + proc_stk_words() - 4;
+static int proc_stk_top_vaddr(int pid) {
+    return SHRAM_BASE + proc_stk_sh_off(pid) + proc_stk_words() - 4;
 }
 
 /* Direct PCB access (caller must have SCRATCH_WIN mapped to PCB_SHRAM_BASE when proc_use_shram()) */
@@ -250,6 +254,8 @@ void proc_init(void) {
         pcb_wr_raw(i, PCB_WAIT, 0);
         pcb_wr_raw(i, PCB_SH_OFF, 0);
         pcb_wr_raw(i, PCB_STK_OFF, 0);
+        pcb_wr_raw(i, PCB_WINB_OFF, 0);
+        pcb_wr_raw(i, PCB_EXIT_FP, 0);
         pcb_wr_raw(i, PCB_NAME0, 0);
     }
     pcb_wr_raw(0, PCB_STATE, 1);
@@ -318,7 +324,7 @@ int proc_spawn_ex(const char *name, int entry_addr, int prio, int sh_off) {
         int sp_top, stk_off = 0;
         if (proc_use_shram()) {
             stk_off = proc_stk_sh_off(pid);
-            sp_top  = proc_stk_top_vaddr();
+            sp_top  = proc_stk_top_vaddr(pid);
         } else {
             sp_top = (int)g_lram_stacks + (pid - 1) * LRAM_STK_WORDS + (LRAM_STK_WORDS - 4);
         }
@@ -338,6 +344,8 @@ int proc_spawn_ex(const char *name, int entry_addr, int prio, int sh_off) {
         pcb_wr_raw(pid, PCB_WAIT,    0);
         pcb_wr_raw(pid, PCB_SH_OFF,  sh_off);
         pcb_wr_raw(pid, PCB_STK_OFF, stk_off);
+        pcb_wr_raw(pid, PCB_WINB_OFF, 0);
+        pcb_wr_raw(pid, PCB_EXIT_FP, 0);
         pcb_wr_raw(pid, PCB_PPID,    g_cur_pid);
         pcb_wr_raw(pid, PCB_EXIT,    0);
         pcb_wr_raw(pid, PCB_WAKE,    0);
@@ -373,6 +381,8 @@ void sched_tick(void) {
     pcb_wr_raw(cur, PCB_RC,   g_isr_rc);
     pcb_wr_raw(cur, PCB_ALUA, g_isr_alua);
     pcb_wr_raw(cur, PCB_ALUB, g_isr_alub);
+    pcb_wr_raw(cur, PCB_WINB_OFF, (g_win_tile[USER_WIN_B] == TILE_SHRAM) ? g_win_off[USER_WIN_B] : 0);
+    pcb_wr_raw(cur, PCB_EXIT_FP, g_exit_fp_cur);
     pcb_wr_raw(cur, PCB_TICKS, pcb_rd_raw(cur, PCB_TICKS) + 1);
     g_sched_irqs++;
     int sl = pcb_rd_raw(cur, PCB_SLICE);
@@ -411,8 +421,8 @@ void sched_tick(void) {
         pcb_wr_raw(next, PCB_WAIT, 0);
     }
 
-    int next_sh  = pcb_rd_raw(next, PCB_SH_OFF);
-    int next_stk = pcb_rd_raw(next, PCB_STK_OFF);
+    int next_sh   = pcb_rd_raw(next, PCB_SH_OFF);
+    int next_winb = pcb_rd_raw(next, PCB_WINB_OFF);
     if (next != cur) {
         g_sched_switches++;
         g_cur_pid = next;
@@ -429,8 +439,9 @@ void sched_tick(void) {
     g_isr_alub = pcb_rd_raw(g_cur_pid, PCB_ALUB);
 
     if (next != cur) {
-        if (next_sh  != 0) vmm_map_win(USER_WIN_A, TILE_SHRAM, next_sh);
-        if (next_stk != 0) vmm_map_win(USER_WIN_B, TILE_SHRAM, next_stk);
+        g_exit_fp_cur = pcb_rd_raw(next, PCB_EXIT_FP);
+        if (next_sh   != 0) vmm_map_win(USER_WIN_A, TILE_SHRAM, next_sh);
+        if (next_winb != 0) vmm_map_win(USER_WIN_B, TILE_SHRAM, next_winb);
     }
     if (proc_use_shram()) { vmm_map_win(SCRATCH_WIN, st, so); poke(0x0008, sm); }
 }

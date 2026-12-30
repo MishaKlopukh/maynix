@@ -77,6 +77,13 @@
 #define SYS_FPU        55
 #define SYS_THREAD     56
 #define SYS_SMP_JOB    57
+#define SYS_PTY        58
+
+/* PTY opcodes */
+#define PTY_OP_OPEN    0
+#define PTY_OP_SET_SZ  1
+#define PTY_OP_GET_SZ  2
+#define PTY_OP_AVAIL   3
 
 /* KSTAT opcodes */
 #define KSTAT_CORE_INFO      0
@@ -108,6 +115,7 @@
 #define SPAWN_FG       0
 #define SPAWN_BG       1
 #define SPAWN_PREEMPT  2
+#define SPAWN_NOWAIT   4
 #define WNOHANG        1
 
 #define SEEK_SET       0

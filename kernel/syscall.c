@@ -13,7 +13,7 @@ static int g_gfx_x;
 static int g_gfx_y;
 static int g_gfx_bg;
 
-#define MAX_FDS    64
+#define MAX_FDS    32
 #define FD_NONE    0
 #define FD_CONSOLE 1
 #define FD_FILE    2
@@ -21,21 +21,34 @@ static int g_gfx_bg;
 #define FD_PIPE_R  4
 #define FD_PIPE_W  5
 #define FD_TTY     6
+#define FD_PTY_M   7
+#define FD_PTY_S   8
+#define FD_FLAG_CLOEXEC 0x1000
 
 /* Clean SHRAM partitioning above PCBs (0x10000..0x17FFF) and below stacks (0x20000+):
  *   0x18000..0x1BFFF : 8 kernel pipe ring buffers (2048w each = 16Kw)
- *   0x1C000..0x1EFFF : 8 spawn/argv staging slots (1536w each = 12Kw)
+ *   0x1C000..0x1DFFF : 8 spawn/argv staging slots (1024w each = 8Kw)
+ *   0x1E000..0x1EFFF : 4 PTY ring buffer pairs (1024w each = 4Kw: 128 in + 896 out)
  *   0x1F000..0x1FFFF : userspace Window Manager shared state (4Kw) */
 #define MAX_PIPES       8
 #define KPIPE_CAP       2048
 #define KPIPE_SH_OFF    0x18000
 #define STAGE_SH_OFF    0x1C000
 #define STAGE_DEPTHS    8
-#define STAGE_WORDS     1536
+#define STAGE_WORDS     1024
 #define STAGE_ARGV_MAX  64
 #define STAGE_POOL_MAX  (STAGE_WORDS - STAGE_ARGV_MAX)
 
+#define MAX_PTYS        4
+#define KPTY_SH_OFF     0x1E000
+#define KPTY_STRIDE     1024
+#define PTY_IN_CAP      128
+#define PTY_OUT_CAP     896
+#define PTY_LRAM_IN     64
+#define PTY_LRAM_OUT    128
+
 #define PREEMPT_MAX_TASKS 8
+#define MAX_FD_TASKS      (PREEMPT_MAX_TASKS + 1)
 #define PTASK_SH_OFF      0x0200
 #define PTASK_WORDS       64
 #define PTASK_ARGV_MAX    4
@@ -46,11 +59,18 @@ static int g_ptask_slot[PREEMPT_MAX_TASKS];
 static int g_ptask_entry[PREEMPT_MAX_TASKS];
 static int g_ptask_argc[PREEMPT_MAX_TASKS];
 
-static int  g_fd_type[MAX_FDS];
-static int  g_fd_ino[MAX_FDS];
-static int  g_fd_pos[MAX_FDS];
-static int  g_fd_flags[MAX_FDS];
-static int  g_fd_pipe[MAX_FDS];
+static int g_stage_used[STAGE_DEPTHS];
+static int g_stage_owner[STAGE_DEPTHS];
+static int g_mex2_owner[MEX2_MAX_SLOTS];
+
+static int g_fd_type[MAX_FD_TASKS * MAX_FDS];
+static int g_fd_ino[MAX_FD_TASKS * MAX_FDS];
+static int g_fd_pos[MAX_FD_TASKS * MAX_FDS];
+static int g_fd_flags[MAX_FD_TASKS * MAX_FDS];
+static int g_fd_pipe[MAX_FD_TASKS * MAX_FDS];
+static int g_task_cwd[MAX_FD_TASKS];
+static int g_task_argc[MAX_FD_TASKS];
+static char **g_task_argv[MAX_FD_TASKS];
 
 /* Pipe ring buffers in SHRAM (0x18000..0x1BFFF when >=1.25Mw, else LRAM fallback) */
 static char g_pipe_lram[2 * 128];
@@ -60,12 +80,65 @@ static int  g_pipe_readers[MAX_PIPES];
 static int  g_pipe_writers[MAX_PIPES];
 static int  g_pipe_next;
 
-/* Reaped foreground / synthetic background exit status table */
+/* PTY ring buffers in SHRAM (0x1E000..0x1EFFF when >=1.25Mw, else LRAM fallback) */
+static char g_pty_lram[PTY_LRAM_IN + PTY_LRAM_OUT];
+static int  g_pty_in_head[MAX_PTYS];
+static int  g_pty_in_tail[MAX_PTYS];
+static int  g_pty_in_cnt[MAX_PTYS];
+static int  g_pty_out_head[MAX_PTYS];
+static int  g_pty_out_tail[MAX_PTYS];
+static int  g_pty_out_cnt[MAX_PTYS];
+static int  g_pty_mrefs[MAX_PTYS];
+static int  g_pty_srefs[MAX_PTYS];
+static int  g_pty_raw[MAX_PTYS];
+static int  g_pty_cols[MAX_PTYS];
+static int  g_pty_rows[MAX_PTYS];
+
+/* Reaped foreground / synthetic background / preemptive exit status table */
 #define REAP_MAX 16
 static int g_reap_pid[REAP_MAX];
 static int g_reap_rc[REAP_MAX];
 static int g_reap_valid[REAP_MAX];
 static int g_next_fg_pid = 100;
+
+static int kirq_save(void) {
+    int en = peek(MMIO_INT_ENABLE);
+    if (en) poke(MMIO_INT_ENABLE, 0);
+    return en;
+}
+
+static void kirq_restore(int en) {
+    if (en && g_preempt_active) poke(MMIO_INT_ENABLE, 1);
+}
+
+static int pid_to_task_slot(int pid) {
+    if (pid <= 0) return 0;
+    int i;
+    for (i = 0; i < PREEMPT_MAX_TASKS; i++) {
+        if (g_ptask_pid[i] == pid) return i + 1;
+    }
+    return 0;
+}
+
+static int cur_task_slot(void) {
+    return pid_to_task_slot(g_cur_pid);
+}
+
+static int fd_idx(int ts, int fd) {
+    return ts * MAX_FDS + fd;
+}
+
+static int cur_cwd(void) {
+    int ts = cur_task_slot();
+    if (ts == 0) return g_cwd;
+    return g_task_cwd[ts];
+}
+
+static void set_cur_cwd(int ino) {
+    int ts = cur_task_slot();
+    g_task_cwd[ts] = ino;
+    if (ts == 0) g_cwd = ino;
+}
 
 static char *pipe_buf_ptr(int pid) {
     if (g_hw.shram_words >= 0x140000) {
@@ -78,78 +151,120 @@ static int pipe_cap(void) {
     return (g_hw.shram_words >= 0x140000) ? KPIPE_CAP : 128;
 }
 
-static void pipe_ref_inc(int fd) {
-    if (g_fd_type[fd] == FD_PIPE_R) g_pipe_readers[g_fd_pipe[fd]]++;
-    else if (g_fd_type[fd] == FD_PIPE_W) g_pipe_writers[g_fd_pipe[fd]]++;
+static char *pty_in_buf(int p) {
+    if (g_hw.shram_words >= 0x140000) {
+        return (char *)(SHRAM_BASE + KPTY_SH_OFF + (p % MAX_PTYS) * KPTY_STRIDE);
+    }
+    return &g_pty_lram[0];
 }
 
-static void pipe_ref_dec(int fd) {
-    if (g_fd_type[fd] == FD_PIPE_R) {
-        int p = g_fd_pipe[fd];
+static char *pty_out_buf(int p) {
+    if (g_hw.shram_words >= 0x140000) {
+        return (char *)(SHRAM_BASE + KPTY_SH_OFF + (p % MAX_PTYS) * KPTY_STRIDE + PTY_IN_CAP);
+    }
+    return &g_pty_lram[PTY_LRAM_IN];
+}
+
+static int pty_in_cap(void) {
+    return (g_hw.shram_words >= 0x140000) ? PTY_IN_CAP : PTY_LRAM_IN;
+}
+
+static int pty_out_cap(void) {
+    return (g_hw.shram_words >= 0x140000) ? PTY_OUT_CAP : PTY_LRAM_OUT;
+}
+
+static void fd_ref_inc(int idx) {
+    int t = g_fd_type[idx];
+    int p = g_fd_pipe[idx];
+    if (t == FD_PIPE_R) g_pipe_readers[p]++;
+    else if (t == FD_PIPE_W) g_pipe_writers[p]++;
+    else if (t == FD_PTY_M) g_pty_mrefs[p]++;
+    else if (t == FD_PTY_S) g_pty_srefs[p]++;
+}
+
+static void fd_ref_dec(int idx) {
+    int t = g_fd_type[idx];
+    int p = g_fd_pipe[idx];
+    if (t == FD_PIPE_R) {
         if (g_pipe_readers[p] > 0) g_pipe_readers[p]--;
-    } else if (g_fd_type[fd] == FD_PIPE_W) {
-        int p = g_fd_pipe[fd];
+    } else if (t == FD_PIPE_W) {
         if (g_pipe_writers[p] > 0) g_pipe_writers[p]--;
+    } else if (t == FD_PTY_M) {
+        if (g_pty_mrefs[p] > 0) g_pty_mrefs[p]--;
+    } else if (t == FD_PTY_S) {
+        if (g_pty_srefs[p] > 0) g_pty_srefs[p]--;
     }
 }
 
-static int    g_cur_argc;
-static char **g_cur_argv;
-
-static int fd_alloc(int min_fd) {
+static int fd_alloc_task(int ts, int min_fd) {
     int fd;
     for (fd = min_fd; fd < MAX_FDS; fd++) {
-        if (g_fd_type[fd] == FD_NONE) return fd;
+        if (g_fd_type[fd_idx(ts, fd)] == FD_NONE) return fd;
     }
     return -1;
 }
 
-static int ksys_close(int fd) {
+static int ksys_close_task(int ts, int fd) {
     if (fd < 0 || fd >= MAX_FDS) return -1;
-    if (g_fd_type[fd] == FD_NONE) return -1;
-    pipe_ref_dec(fd);
-    g_fd_type[fd] = FD_NONE;
-    g_fd_ino[fd] = 0;
-    g_fd_pos[fd] = 0;
-    g_fd_flags[fd] = 0;
-    g_fd_pipe[fd] = 0;
+    int idx = fd_idx(ts, fd);
+    if (g_fd_type[idx] == FD_NONE) return -1;
+    fd_ref_dec(idx);
+    g_fd_type[idx] = FD_NONE;
+    g_fd_ino[idx] = 0;
+    g_fd_pos[idx] = 0;
+    g_fd_flags[idx] = 0;
+    g_fd_pipe[idx] = 0;
     return 0;
 }
 
+static int ksys_close(int fd) {
+    return ksys_close_task(cur_task_slot(), fd);
+}
+
 static int ksys_dup(int oldfd) {
-    if (oldfd < 0 || oldfd >= MAX_FDS || g_fd_type[oldfd] == FD_NONE) return -1;
-    int nfd = fd_alloc(0);
+    int ts = cur_task_slot();
+    if (oldfd < 0 || oldfd >= MAX_FDS) return -1;
+    int oidx = fd_idx(ts, oldfd);
+    if (g_fd_type[oidx] == FD_NONE) return -1;
+    int nfd = fd_alloc_task(ts, 0);
     if (nfd < 0) return -1;
-    g_fd_type[nfd]  = g_fd_type[oldfd];
-    g_fd_ino[nfd]   = g_fd_ino[oldfd];
-    g_fd_pos[nfd]   = g_fd_pos[oldfd];
-    g_fd_flags[nfd] = g_fd_flags[oldfd];
-    g_fd_pipe[nfd]  = g_fd_pipe[oldfd];
-    pipe_ref_inc(nfd);
+    int nidx = fd_idx(ts, nfd);
+    g_fd_type[nidx]  = g_fd_type[oidx];
+    g_fd_ino[nidx]   = g_fd_ino[oidx];
+    g_fd_pos[nidx]   = g_fd_pos[oidx];
+    g_fd_flags[nidx] = g_fd_flags[oidx] & ~FD_FLAG_CLOEXEC;
+    g_fd_pipe[nidx]  = g_fd_pipe[oidx];
+    fd_ref_inc(nidx);
     return nfd;
 }
 
 static int ksys_dup2(int oldfd, int newfd) {
-    if (oldfd < 0 || oldfd >= MAX_FDS || g_fd_type[oldfd] == FD_NONE) return -1;
-    if (newfd < 0 || newfd >= MAX_FDS) return -1;
+    int ts = cur_task_slot();
+    if (oldfd < 0 || oldfd >= MAX_FDS || newfd < 0 || newfd >= MAX_FDS) return -1;
+    int oidx = fd_idx(ts, oldfd);
+    if (g_fd_type[oidx] == FD_NONE) return -1;
     if (oldfd == newfd) return newfd;
-    if (g_fd_type[newfd] != FD_NONE) ksys_close(newfd);
-    g_fd_type[newfd]  = g_fd_type[oldfd];
-    g_fd_ino[newfd]   = g_fd_ino[oldfd];
-    g_fd_pos[newfd]   = g_fd_pos[oldfd];
-    g_fd_flags[newfd] = g_fd_flags[oldfd];
-    g_fd_pipe[newfd]  = g_fd_pipe[oldfd];
-    pipe_ref_inc(newfd);
+    int nidx = fd_idx(ts, newfd);
+    if (g_fd_type[nidx] != FD_NONE) ksys_close_task(ts, newfd);
+    g_fd_type[nidx]  = g_fd_type[oidx];
+    g_fd_ino[nidx]   = g_fd_ino[oidx];
+    g_fd_pos[nidx]   = g_fd_pos[oidx];
+    g_fd_flags[nidx] = g_fd_flags[oidx] & ~FD_FLAG_CLOEXEC;
+    g_fd_pipe[nidx]  = g_fd_pipe[oidx];
+    fd_ref_inc(nidx);
     return newfd;
 }
 
 static int ksys_pipe(int *fds) {
     if (!fds) return -1;
-    int rfd = fd_alloc(3);
+    int ts = cur_task_slot();
+    int rfd = fd_alloc_task(ts, 3);
     if (rfd < 0) return -1;
-    g_fd_type[rfd] = FD_PIPE_R;
-    int wfd = fd_alloc(3);
-    if (wfd < 0) { g_fd_type[rfd] = FD_NONE; return -1; }
+    int ridx = fd_idx(ts, rfd);
+    g_fd_type[ridx] = FD_PIPE_R;
+    int wfd = fd_alloc_task(ts, 3);
+    if (wfd < 0) { g_fd_type[ridx] = FD_NONE; return -1; }
+    int widx = fd_idx(ts, wfd);
     int pid = -1, k;
     for (k = 0; k < MAX_PIPES; k++) {
         int cand = (g_pipe_next + k) % MAX_PIPES;
@@ -164,63 +279,136 @@ static int ksys_pipe(int *fds) {
     g_pipe_tail[pid] = 0;
     g_pipe_readers[pid] = 1;
     g_pipe_writers[pid] = 1;
-    g_fd_type[rfd] = FD_PIPE_R; g_fd_pipe[rfd] = pid; g_fd_ino[rfd] = 0; g_fd_pos[rfd] = 0;
-    g_fd_type[wfd] = FD_PIPE_W; g_fd_pipe[wfd] = pid; g_fd_ino[wfd] = 0; g_fd_pos[wfd] = 0;
+    g_fd_type[ridx] = FD_PIPE_R; g_fd_pipe[ridx] = pid; g_fd_ino[ridx] = 0; g_fd_pos[ridx] = 0; g_fd_flags[ridx] = 0;
+    g_fd_type[widx] = FD_PIPE_W; g_fd_pipe[widx] = pid; g_fd_ino[widx] = 0; g_fd_pos[widx] = 0; g_fd_flags[widx] = 0;
     fds[0] = rfd;
     fds[1] = wfd;
     return 0;
 }
 
+static int ksys_pty(int op, int a1, int a2) {
+    int ts = cur_task_slot();
+    if (op == PTY_OP_OPEN) {
+        int *fds = (int *)a1;
+        if (!fds) return -1;
+        int maxp = (g_hw.shram_words >= 0x140000) ? MAX_PTYS : 1;
+        int p = -1, k;
+        for (k = 0; k < maxp; k++) {
+            if (g_pty_mrefs[k] == 0 && g_pty_srefs[k] == 0) { p = k; break; }
+        }
+        if (p < 0) return -1;
+        int mfd = fd_alloc_task(ts, 3);
+        if (mfd < 0) return -1;
+        int midx = fd_idx(ts, mfd);
+        g_fd_type[midx] = FD_PTY_M;
+        int sfd = fd_alloc_task(ts, 3);
+        if (sfd < 0) { g_fd_type[midx] = FD_NONE; return -1; }
+        int sidx = fd_idx(ts, sfd);
+        g_pty_in_head[p] = 0; g_pty_in_tail[p] = 0; g_pty_in_cnt[p] = 0;
+        g_pty_out_head[p] = 0; g_pty_out_tail[p] = 0; g_pty_out_cnt[p] = 0;
+        g_pty_mrefs[p] = 1; g_pty_srefs[p] = 1;
+        g_pty_raw[p] = 0; g_pty_cols[p] = 80; g_pty_rows[p] = 24;
+        g_fd_type[midx] = FD_PTY_M; g_fd_pipe[midx] = p; g_fd_ino[midx] = 0; g_fd_pos[midx] = 0; g_fd_flags[midx] = FD_FLAG_CLOEXEC;
+        g_fd_type[sidx] = FD_PTY_S; g_fd_pipe[sidx] = p; g_fd_ino[sidx] = 0; g_fd_pos[sidx] = 0; g_fd_flags[sidx] = 0;
+        fds[0] = mfd;
+        fds[1] = sfd;
+        return 0;
+    }
+    int fd = a1;
+    if (fd < 0 || fd >= MAX_FDS) return -1;
+    int idx = fd_idx(ts, fd);
+    int t = g_fd_type[idx];
+    if (t != FD_PTY_M && t != FD_PTY_S) return -1;
+    int p = g_fd_pipe[idx];
+    if (op == PTY_OP_SET_SZ) {
+        int c = a2 & 0xFFFF;
+        int r = (a2 >> 16) & 0xFFFF;
+        if (c < 1) c = 1;
+        if (r < 1) r = 1;
+        g_pty_cols[p] = c;
+        g_pty_rows[p] = r;
+        return 0;
+    }
+    if (op == PTY_OP_GET_SZ) {
+        return ((g_pty_rows[p] & 0xFFFF) << 16) | (g_pty_cols[p] & 0xFFFF);
+    }
+    if (op == PTY_OP_AVAIL) {
+        if (t == FD_PTY_M) {
+            if (g_pty_out_cnt[p] > 0) return g_pty_out_cnt[p];
+            if (g_pty_srefs[p] == 0) return -1;
+            return 0;
+        } else {
+            if (g_pty_in_cnt[p] > 0) return g_pty_in_cnt[p];
+            if (g_pty_mrefs[p] == 0) return -1;
+            return 0;
+        }
+    }
+    return -1;
+}
+
 void ksys_reset_stdio(void) {
-    g_fd_type[STDIN_FILENO]  = FD_CONSOLE; g_fd_ino[STDIN_FILENO]  = 0; g_fd_pos[STDIN_FILENO]  = 0;
-    g_fd_type[STDOUT_FILENO] = FD_CONSOLE; g_fd_ino[STDOUT_FILENO] = 0; g_fd_pos[STDOUT_FILENO] = 0;
-    g_fd_type[STDERR_FILENO] = FD_CONSOLE; g_fd_ino[STDERR_FILENO] = 0; g_fd_pos[STDERR_FILENO] = 0;
+    int i0 = fd_idx(0, STDIN_FILENO);
+    int i1 = fd_idx(0, STDOUT_FILENO);
+    int i2 = fd_idx(0, STDERR_FILENO);
+    g_fd_type[i0] = FD_CONSOLE; g_fd_ino[i0] = 0; g_fd_pos[i0] = 0; g_fd_flags[i0] = 0; g_fd_pipe[i0] = 0;
+    g_fd_type[i1] = FD_CONSOLE; g_fd_ino[i1] = 0; g_fd_pos[i1] = 0; g_fd_flags[i1] = 0; g_fd_pipe[i1] = 0;
+    g_fd_type[i2] = FD_CONSOLE; g_fd_ino[i2] = 0; g_fd_pos[i2] = 0; g_fd_flags[i2] = 0; g_fd_pipe[i2] = 0;
 }
 
 static int ksys_open(const char *path, int flags) {
     if (!path) return -1;
+    int ts = cur_task_slot();
     if (k_strcmp(path, "/dev/stdin") == 0)  return ksys_dup(STDIN_FILENO);
     if (k_strcmp(path, "/dev/stdout") == 0) return ksys_dup(STDOUT_FILENO);
     if (k_strcmp(path, "/dev/stderr") == 0) return ksys_dup(STDERR_FILENO);
     if (k_strcmp(path, "/dev/null") == 0) {
-        int fd = fd_alloc(3);
+        int fd = fd_alloc_task(ts, 3);
         if (fd < 0) return -1;
-        g_fd_type[fd] = FD_NULL; g_fd_ino[fd] = 0; g_fd_pos[fd] = 0; g_fd_flags[fd] = flags;
+        int idx = fd_idx(ts, fd);
+        g_fd_type[idx] = FD_NULL; g_fd_ino[idx] = 0; g_fd_pos[idx] = 0; g_fd_flags[idx] = flags; g_fd_pipe[idx] = 0;
         return fd;
     }
     if (k_strcmp(path, "/dev/console") == 0) {
-        int fd = fd_alloc(3);
+        int fd = fd_alloc_task(ts, 3);
         if (fd < 0) return -1;
-        g_fd_type[fd] = FD_CONSOLE; g_fd_ino[fd] = 0; g_fd_pos[fd] = 0; g_fd_flags[fd] = flags;
+        int idx = fd_idx(ts, fd);
+        g_fd_type[idx] = FD_CONSOLE; g_fd_ino[idx] = 0; g_fd_pos[idx] = 0; g_fd_flags[idx] = flags; g_fd_pipe[idx] = 0;
         return fd;
     }
     if (k_strcmp(path, "/dev/tty") == 0) {
-        int fd = fd_alloc(3);
+        if (g_fd_type[fd_idx(ts, STDIN_FILENO)] == FD_PTY_S) return ksys_dup(STDIN_FILENO);
+        int fd = fd_alloc_task(ts, 3);
         if (fd < 0) return -1;
-        g_fd_type[fd] = FD_TTY; g_fd_ino[fd] = 0; g_fd_pos[fd] = 0; g_fd_flags[fd] = flags;
+        int idx = fd_idx(ts, fd);
+        g_fd_type[idx] = FD_TTY; g_fd_ino[idx] = 0; g_fd_pos[idx] = 0; g_fd_flags[idx] = flags; g_fd_pipe[idx] = 0;
         return fd;
     }
 
-    int ino = mfs_resolve(g_cwd, path);
+    int cwd = cur_cwd();
+    int ino = mfs_resolve(cwd, path);
     if (ino < 0 && (flags & O_CREAT)) {
-        ino = mfs_create(g_cwd, path, FT_FILE);
+        ino = mfs_create(cwd, path, FT_FILE);
     }
     if (ino < 0 || g_inodes[ino].type == FT_DIR) return -1;
     if ((flags & O_TRUNC) && g_inodes[ino].type == FT_FILE) {
         mfs_truncate(ino);
     }
-    int fd = fd_alloc(3);
+    int fd = fd_alloc_task(ts, 3);
     if (fd < 0) return -1;
-    g_fd_type[fd]  = FD_FILE;
-    g_fd_ino[fd]   = ino;
-    g_fd_pos[fd]   = (flags & O_APPEND) ? g_inodes[ino].size : 0;
-    g_fd_flags[fd] = flags;
+    int idx = fd_idx(ts, fd);
+    g_fd_type[idx]  = FD_FILE;
+    g_fd_ino[idx]   = ino;
+    g_fd_pos[idx]   = (flags & O_APPEND) ? g_inodes[ino].size : 0;
+    g_fd_flags[idx] = flags;
+    g_fd_pipe[idx]  = 0;
     return fd;
 }
 
 int ksys_read_fd(int fd, char *buf, int len) {
     if (fd < 0 || fd >= MAX_FDS || len <= 0) return -1;
-    int t = g_fd_type[fd];
+    int ts = cur_task_slot();
+    int idx = fd_idx(ts, fd);
+    int t = g_fd_type[idx];
     if (t == FD_NONE) return -1;
     if (t == FD_NULL || t == FD_TTY) return 0;
     if (t == FD_CONSOLE) {
@@ -232,8 +420,46 @@ int ksys_read_fd(int fd, char *buf, int len) {
         }
         return i;
     }
+    if (t == FD_PTY_M) {
+        int irq = kirq_save();
+        int p = g_fd_pipe[idx];
+        char *ob = pty_out_buf(p);
+        int cap = pty_out_cap();
+        int got = 0;
+        while (got < len && g_pty_out_cnt[p] > 0) {
+            buf[got++] = ob[g_pty_out_head[p]];
+            g_pty_out_head[p] = (g_pty_out_head[p] + 1) % cap;
+            g_pty_out_cnt[p]--;
+        }
+        kirq_restore(irq);
+        return got;
+    }
+    if (t == FD_PTY_S) {
+        int p = g_fd_pipe[idx];
+        for (;;) {
+            int irq = kirq_save();
+            if (g_pty_in_cnt[p] > 0) {
+                char *ib = pty_in_buf(p);
+                int cap = pty_in_cap();
+                int got = 0;
+                while (got < len && g_pty_in_cnt[p] > 0) {
+                    buf[got++] = ib[g_pty_in_head[p]];
+                    g_pty_in_head[p] = (g_pty_in_head[p] + 1) % cap;
+                    g_pty_in_cnt[p]--;
+                }
+                kirq_restore(irq);
+                return got;
+            }
+            if (g_pty_mrefs[p] <= 0 || !g_preempt_active) {
+                kirq_restore(irq);
+                return 0;
+            }
+            kirq_restore(irq);
+        }
+    }
     if (t == FD_PIPE_R) {
-        int pid = g_fd_pipe[fd];
+        int irq = kirq_save();
+        int pid = g_fd_pipe[idx];
         char *pbuf = pipe_buf_ptr(pid);
         int got = 0;
         while (got < len && g_pipe_head[pid] < g_pipe_tail[pid]) {
@@ -243,13 +469,16 @@ int ksys_read_fd(int fd, char *buf, int len) {
             g_pipe_head[pid] = 0;
             g_pipe_tail[pid] = 0;
         }
+        kirq_restore(irq);
         return got;
     }
     if (t == FD_FILE) {
-        int ino = g_fd_ino[fd];
-        if (g_inodes[ino].type == FT_DEV) return 0;
-        int got = mfs_read_bytes(ino, g_fd_pos[fd], buf, len);
-        if (got > 0) g_fd_pos[fd] += got;
+        int irq = kirq_save();
+        int ino = g_fd_ino[idx];
+        if (g_inodes[ino].type == FT_DEV) { kirq_restore(irq); return 0; }
+        int got = mfs_read_bytes(ino, g_fd_pos[idx], buf, len);
+        if (got > 0) g_fd_pos[idx] += got;
+        kirq_restore(irq);
         return got;
     }
     return -1;
@@ -257,21 +486,62 @@ int ksys_read_fd(int fd, char *buf, int len) {
 
 int ksys_write_fd(int fd, const char *buf, int len) {
     if (fd < 0 || fd >= MAX_FDS || len <= 0) return -1;
-    int t = g_fd_type[fd];
+    int ts = cur_task_slot();
+    int idx = fd_idx(ts, fd);
+    int t = g_fd_type[idx];
     if (t == FD_NONE) return -1;
     if (t == FD_NULL) return len;
-    if (t == FD_CONSOLE) {
+    if (t == FD_CONSOLE || t == FD_TTY) {
         int i;
         for (i = 0; i < len; i++) putc(buf[i]);
         return len;
     }
-    if (t == FD_TTY) {
-        int i;
-        for (i = 0; i < len; i++) putc(buf[i]);
-        return len;
+    if (t == FD_PTY_M) {
+        int irq = kirq_save();
+        int p = g_fd_pipe[idx];
+        if (g_pty_srefs[p] <= 0) { kirq_restore(irq); return -1; }
+        char *ib = pty_in_buf(p);
+        int cap = pty_in_cap();
+        int put = 0;
+        while (put < len && g_pty_in_cnt[p] < cap) {
+            ib[g_pty_in_tail[p]] = buf[put++];
+            g_pty_in_tail[p] = (g_pty_in_tail[p] + 1) % cap;
+            g_pty_in_cnt[p]++;
+        }
+        kirq_restore(irq);
+        return put;
+    }
+    if (t == FD_PTY_S) {
+        int p = g_fd_pipe[idx];
+        int cap = pty_out_cap();
+        int put = 0;
+        while (put < len) {
+            int irq = kirq_save();
+            if (g_pty_mrefs[p] <= 0) {
+                kirq_restore(irq);
+                return (put > 0) ? put : -1;
+            }
+            if (g_pty_out_cnt[p] < cap) {
+                char *ob = pty_out_buf(p);
+                while (put < len && g_pty_out_cnt[p] < cap) {
+                    ob[g_pty_out_tail[p]] = buf[put++];
+                    g_pty_out_tail[p] = (g_pty_out_tail[p] + 1) % cap;
+                    g_pty_out_cnt[p]++;
+                }
+                kirq_restore(irq);
+                continue;
+            }
+            if (!g_preempt_active) {
+                kirq_restore(irq);
+                break;
+            }
+            kirq_restore(irq);
+        }
+        return put;
     }
     if (t == FD_PIPE_W) {
-        int pid = g_fd_pipe[fd];
+        int irq = kirq_save();
+        int pid = g_fd_pipe[idx];
         char *pbuf = pipe_buf_ptr(pid);
         int cap = pipe_cap();
         if (g_pipe_head[pid] >= g_pipe_tail[pid]) {
@@ -282,24 +552,27 @@ int ksys_write_fd(int fd, const char *buf, int len) {
         while (put < len && g_pipe_tail[pid] < cap - 1) {
             pbuf[g_pipe_tail[pid]++] = buf[put++];
         }
+        kirq_restore(irq);
         return put;
     }
     if (t == FD_FILE) {
-        int ino = g_fd_ino[fd];
-        if (g_inodes[ino].type == FT_DEV) return len;
-        if (g_fd_pos[fd] == 0 && len >= 1 &&
+        int irq = kirq_save();
+        int ino = g_fd_ino[idx];
+        if (g_inodes[ino].type == FT_DEV) { kirq_restore(irq); return len; }
+        if (g_fd_pos[idx] == 0 && len >= 1 &&
             (buf[0] == MEXE_MAGIC || buf[0] == MEXE_MAGIC_SH || buf[0] == MEXE_MAGIC_RES)) {
             g_inodes[ino].type = FT_BIN;
         }
-        int put = mfs_write_bytes(ino, g_fd_pos[fd], buf, len);
-        if (put > 0) g_fd_pos[fd] += put;
+        int put = mfs_write_bytes(ino, g_fd_pos[idx], buf, len);
+        if (put > 0) g_fd_pos[idx] += put;
+        kirq_restore(irq);
         return put;
     }
     return -1;
 }
 
 static int ksys_stat(const char *path, mstat_t *st) {
-    int ino = mfs_resolve(g_cwd, path);
+    int ino = mfs_resolve(cur_cwd(), path);
     if (ino < 0 || !st) return -1;
     st->type = g_inodes[ino].type;
     st->size = g_inodes[ino].size;
@@ -308,7 +581,8 @@ static int ksys_stat(const char *path, mstat_t *st) {
 }
 
 static int ksys_readdir(const char *dir_path, int idx, char *name_out) {
-    int dir = (dir_path && dir_path[0]) ? mfs_resolve(g_cwd, dir_path) : g_cwd;
+    int cwd = cur_cwd();
+    int dir = (dir_path && dir_path[0]) ? mfs_resolve(cwd, dir_path) : cwd;
     if (dir < 0 || g_inodes[dir].type != FT_DIR) return -1;
     int seen = 0, i;
     for (i = 1; i < MFS_MAX_INODES; i++) {
@@ -347,13 +621,29 @@ static void ksys_do_exit(int code) {
     (void)code;
 }
 
-/* Stage path/argv into pinned SHRAM Bank 0 arena (0x1C000..0x1FFFF) so
+/* Stage path/argv into pinned SHRAM Bank 0 arena (0x1C000..0x1DFFF) so
  * child processes in remapped USER_WIN_A always see valid argv pointers. */
-static int stage_depth_idx(void) {
-    int d = g_mex2_depth;
-    if (d < 0) d = 0;
-    if (d >= STAGE_DEPTHS) d = STAGE_DEPTHS - 1;
-    return d;
+static int stage_alloc(void) {
+    int irq = kirq_save();
+    int i;
+    for (i = 0; i < STAGE_DEPTHS; i++) {
+        if (!g_stage_used[i]) {
+            g_stage_used[i] = 1;
+            g_stage_owner[i] = g_cur_pid;
+            kirq_restore(irq);
+            return i;
+        }
+    }
+    kirq_restore(irq);
+    return -1;
+}
+
+static void stage_free(int d) {
+    if (d < 0 || d >= STAGE_DEPTHS) return;
+    int irq = kirq_save();
+    g_stage_used[d] = 0;
+    g_stage_owner[d] = 0;
+    kirq_restore(irq);
 }
 
 static char **stage_ptrs(int d) {
@@ -366,7 +656,7 @@ static char *stage_pool(int d) {
 
 static int ksys_resolve_bin(const char *path) {
     if (!path || !path[0]) return -1;
-    int ino = mfs_resolve(g_cwd, path);
+    int ino = mfs_resolve(cur_cwd(), path);
     if (ino > 0 && g_inodes[ino].type == FT_BIN) return ino;
     if (k_strchr(path, '/') >= 0) return ino;
     const char *path_env = kenv_get("PATH");
@@ -388,6 +678,7 @@ static int ksys_resolve_bin(const char *path) {
 }
 
 static void reap_record(int pid, int rc) {
+    int irq = kirq_save();
     int i, slot = -1;
     for (i = 0; i < REAP_MAX; i++) {
         if (!g_reap_valid[i]) { slot = i; break; }
@@ -396,20 +687,50 @@ static void reap_record(int pid, int rc) {
     g_reap_pid[slot] = pid;
     g_reap_rc[slot] = rc;
     g_reap_valid[slot] = 1;
+    kirq_restore(irq);
+}
+
+static void maybe_stop_preempt(void) {
+    if (g_cur_pid == 0 && g_preempt_active && proc_count_active() == 0) {
+        proc_preempt_stop();
+        proc_set_sh_off(0, 0);
+    }
 }
 
 void ksys_on_preempt_exit(int pid) {
-    int i, slot = -1;
+    int i, ts = -1, slot = -1;
     for (i = 0; i < PREEMPT_MAX_TASKS; i++) {
         if (g_ptask_pid[i] == pid) {
+            ts = i;
             slot = g_ptask_slot[i];
-            g_ptask_pid[i] = 0;
-            g_ptask_slot[i] = 0;
             break;
         }
     }
+    if (ts >= 0) {
+        int fd;
+        for (fd = 0; fd < MAX_FDS; fd++) {
+            ksys_close_task(ts + 1, fd);
+        }
+        g_task_cwd[ts + 1] = 0;
+        g_task_argc[ts + 1] = 0;
+        g_task_argv[ts + 1] = (char **)0;
+        g_ptask_pid[ts] = 0;
+        g_ptask_slot[ts] = 0;
+    }
     proc_set_sh_off(pid, 0);
     if (slot >= 0) mexe_free_slot(slot);
+    for (i = 0; i < MEX2_MAX_SLOTS; i++) {
+        if (g_mex2_owner[i] == pid) mexe_free_slot(i);
+    }
+    for (i = 0; i < STAGE_DEPTHS; i++) {
+        if (g_stage_owner[i] == pid) {
+            g_stage_used[i] = 0;
+            g_stage_owner[i] = 0;
+        }
+    }
+    for (i = VMM_USER_FIRST; i < VMM_NUM_BANKS; i++) {
+        if (g_bank_owner[i] == pid + 1) vmm_bank_free(i);
+    }
 }
 
 static void preempt_mexe_trampoline(void) {
@@ -418,17 +739,19 @@ static void preempt_mexe_trampoline(void) {
     for (i = 0; i < PREEMPT_MAX_TASKS; i++) {
         if (g_ptask_pid[i] == pid) { ts = i; break; }
     }
+    int rc = 0;
     if (ts >= 0) {
         char **av = (char **)(SHRAM_BASE + PTASK_SH_OFF + ts * PTASK_WORDS);
         ksys_set_argv(g_ptask_argc[ts], av);
-        call_addr(g_ptask_entry[ts]);
+        rc = call_mexe_unwindable(g_ptask_entry[ts]);
     }
     proc_irq_mask();
+    reap_record(pid, rc);
     ksys_on_preempt_exit(pid);
     proc_irq_unmask();
 }
 
-static int ksys_spawn_preempt(int ino, int argc, char **ptrs) {
+static int ksys_spawn_preempt(int ino, int argc, char **ptrs, int flags) {
     proc_irq_mask();
     int ts = -1, i;
     for (i = 0; i < PREEMPT_MAX_TASKS; i++) {
@@ -473,12 +796,38 @@ static int ksys_spawn_preempt(int ino, int argc, char **ptrs) {
         return -11;
     }
 
+    /* Clone parent FD table (skipping FD_FLAG_CLOEXEC) and CWD into child task slot */
+    int parent_ts = cur_task_slot();
+    int child_ts = ts + 1;
+    int fd;
+    for (fd = 0; fd < MAX_FDS; fd++) {
+        int cidx = fd_idx(child_ts, fd);
+        int pidx = fd_idx(parent_ts, fd);
+        g_fd_type[cidx] = FD_NONE;
+        g_fd_ino[cidx] = 0;
+        g_fd_pos[cidx] = 0;
+        g_fd_flags[cidx] = 0;
+        g_fd_pipe[cidx] = 0;
+        if (g_fd_type[pidx] != FD_NONE && !(g_fd_flags[pidx] & FD_FLAG_CLOEXEC)) {
+            g_fd_type[cidx]  = g_fd_type[pidx];
+            g_fd_ino[cidx]   = g_fd_ino[pidx];
+            g_fd_pos[cidx]   = g_fd_pos[pidx];
+            g_fd_flags[cidx] = g_fd_flags[pidx];
+            g_fd_pipe[cidx]  = g_fd_pipe[pidx];
+            fd_ref_inc(cidx);
+        }
+    }
+    g_task_cwd[child_ts] = cur_cwd();
+    g_task_argc[child_ts] = 0;
+    g_task_argv[child_ts] = (char **)0;
+
     int caller_sh_off = g_win_off[USER_WIN_A];
-    proc_set_sh_off(0, caller_sh_off);
+    if (g_cur_pid == 0) proc_set_sh_off(0, caller_sh_off);
     g_ptask_pid[ts] = pid;
     g_ptask_slot[ts] = slot;
     g_ptask_entry[ts] = entry;
     g_ptask_argc[ts] = nac;
+    g_mex2_owner[slot] = pid;
 
     int caller_is_root = (g_cur_pid == 0 && !g_preempt_active);
     if (!g_preempt_active) {
@@ -487,7 +836,7 @@ static int ksys_spawn_preempt(int ino, int argc, char **ptrs) {
         proc_irq_unmask();
     }
 
-    if (caller_is_root) {
+    if (caller_is_root && !(flags & SPAWN_NOWAIT)) {
         while (proc_count_active() > 0) {}
         proc_preempt_stop();
         proc_set_sh_off(0, 0);
@@ -498,7 +847,8 @@ static int ksys_spawn_preempt(int ino, int argc, char **ptrs) {
 
 static int ksys_spawn(const char *path, char **argv, int flags) {
     if (!path || !path[0]) return -2;
-    int d = stage_depth_idx();
+    int d = stage_alloc();
+    if (d < 0) return -11;
     char **ptrs = stage_ptrs(d);
     char *pool = stage_pool(d);
     int ppos = 0;
@@ -525,12 +875,18 @@ static int ksys_spawn(const char *path, char **argv, int flags) {
     }
     ptrs[argc] = (char *)0;
 
+    int irq = kirq_save();
     int ino = ksys_resolve_bin(sp);
-    if (ino < 0) return -2; /* -ENOENT */
-    if (g_inodes[ino].type != FT_BIN) return -8; /* -ENOEXEC */
+    int itype = (ino >= 0) ? g_inodes[ino].type : -1;
+    int isize = (ino >= 0) ? g_inodes[ino].size : 0;
+    kirq_restore(irq);
+    if (ino < 0) { stage_free(d); return -2; } /* -ENOENT */
+    if (itype != FT_BIN) { stage_free(d); return -8; } /* -ENOEXEC */
 
     if (flags & SPAWN_PREEMPT) {
-        return ksys_spawn_preempt(ino, argc, ptrs);
+        int r = ksys_spawn_preempt(ino, argc, ptrs, flags);
+        stage_free(d);
+        return r;
     }
 
     /* Extract basename for job name */
@@ -538,20 +894,25 @@ static int ksys_spawn(const char *path, char **argv, int flags) {
     const char *base = (slash >= 0) ? (sp + slash + 1) : sp;
 
     if (flags & SPAWN_BG) {
-        if (g_inodes[ino].size <= 512) {
-            int slot = smp_spawn_mexe(ino, g_inodes[ino].size, base);
+        if (isize <= 512) {
+            irq = kirq_save();
+            int slot = smp_spawn_mexe(ino, isize, base);
+            kirq_restore(irq);
+            stage_free(d);
             if (slot < 0) return -11; /* -EAGAIN */
             return peek(SMP_RQ_BASE + slot * 16 + 1);
         }
         int rc = 0;
-        if (mexe_exec_argv(ino, argc, ptrs, &rc) < 0) return -8;
+        if (mexe_exec_argv(ino, argc, ptrs, &rc) < 0) { stage_free(d); return -8; }
+        stage_free(d);
         int pid = g_next_fg_pid++;
         reap_record(pid, rc);
         return pid;
     }
 
     int rc = 0;
-    if (mexe_exec_argv(ino, argc, ptrs, &rc) < 0) return -8;
+    if (mexe_exec_argv(ino, argc, ptrs, &rc) < 0) { stage_free(d); return -8; }
+    stage_free(d);
     int pid = g_next_fg_pid++;
     reap_record(pid, rc);
     return pid;
@@ -559,21 +920,41 @@ static int ksys_spawn(const char *path, char **argv, int flags) {
 
 static int ksys_waitpid(int pid, int *status, int options) {
     int i;
-    /* 1. Check reaped foreground/synthetic exit table */
-    for (i = 0; i < REAP_MAX; i++) {
-        if (!g_reap_valid[i]) continue;
-        if (pid <= 0 || g_reap_pid[i] == pid) {
-            int rpid = g_reap_pid[i];
-            int rc = g_reap_rc[i];
-            g_reap_valid[i] = 0;
-            if (status) *status = (rc & 0xFF) << 8;
-            return rpid;
-        }
-    }
-
-    /* 2. Check SMP run queue */
     for (;;) {
+        /* 1. Check reaped exit table */
         int found_active = 0;
+        int irq = kirq_save();
+        int pmax = proc_max();
+        for (i = 0; i < REAP_MAX; i++) {
+            if (!g_reap_valid[i]) continue;
+            if (pid <= 0 || g_reap_pid[i] == pid) {
+                int rpid = g_reap_pid[i];
+                if (rpid > 0 && rpid < pmax && proc_get_state(rpid) != 0) {
+                    found_active = 1;
+                    continue;
+                }
+                int rc = g_reap_rc[i];
+                g_reap_valid[i] = 0;
+                kirq_restore(irq);
+                maybe_stop_preempt();
+                if (status) *status = (rc & 0xFF) << 8;
+                return rpid;
+            }
+        }
+        kirq_restore(irq);
+
+        /* 2. Check active preemptive tasks */
+        irq = kirq_save();
+        if (pid > 0) {
+            if (pid < pmax && proc_get_state(pid) != 0) found_active = 1;
+        } else {
+            for (i = 0; i < PREEMPT_MAX_TASKS; i++) {
+                if (g_ptask_pid[i] > 0) { found_active = 1; break; }
+            }
+        }
+        kirq_restore(irq);
+
+        /* 3. Check SMP run queue */
         for (i = 0; i < SMP_RQ_SLOTS; i++) {
             int base = SMP_RQ_BASE + i * 16;
             int st = peek(base + 0);
@@ -583,6 +964,7 @@ static int ksys_waitpid(int pid, int *status, int options) {
             if (st == SMP_TASK_DONE) {
                 int rc = peek(base + 6);
                 poke(base + 0, SMP_TASK_FREE);
+                maybe_stop_preempt();
                 if (status) *status = (rc & 0xFF) << 8;
                 return spid;
             }
@@ -590,7 +972,7 @@ static int ksys_waitpid(int pid, int *status, int options) {
                 found_active = 1;
             }
         }
-        if (!found_active) return -10; /* -ECHILD */
+        if (!found_active) { maybe_stop_preempt(); return -10; } /* -ECHILD */
         if (options & WNOHANG) return 0;
     }
 }
@@ -600,11 +982,18 @@ static int ksys_kill(int pid, int sig) {
     int i;
     /* Check preemptive PCBs */
     int maxp = proc_max();
-    if (pid < maxp && proc_get_state(pid) != 0) {
-        if (sig == 0) return 0;
-        proc_set_state(pid, 0);
-        ksys_on_preempt_exit(pid);
-        return 0;
+    if (pid < maxp) {
+        int irq = kirq_save();
+        if (proc_get_state(pid) != 0) {
+            if (sig == 0) { kirq_restore(irq); return 0; }
+            reap_record(pid, 128 + sig);
+            proc_set_state(pid, 0);
+            ksys_on_preempt_exit(pid);
+            kirq_restore(irq);
+            maybe_stop_preempt();
+            return 0;
+        }
+        kirq_restore(irq);
     }
     /* Check SMP run queue */
     for (i = 0; i < SMP_RQ_SLOTS; i++) {
@@ -704,7 +1093,8 @@ static int ksys_proc_info(int idx, procinfo_t *out) {
 
 int ksys_sh_exec(const char *cmd) {
     if (!cmd) return 0;
-    int d = stage_depth_idx();
+    int d = stage_alloc();
+    if (d < 0) return 127;
     char **ptrs = stage_ptrs(d);
     char *pool = stage_pool(d);
     int ppos = 0;
@@ -720,10 +1110,15 @@ int ksys_sh_exec(const char *cmd) {
     while (cmd[k] && ppos < STAGE_POOL_MAX - 2) pool[ppos++] = cmd[k++];
     pool[ppos++] = 0;
     ptrs[0] = c0; ptrs[1] = c1; ptrs[2] = c2; ptrs[3] = (char *)0;
+    int irq = kirq_save();
     int ino = mfs_resolve(0, "/bin/sh");
-    if (ino <= 0 || g_inodes[ino].type != FT_BIN) return 127;
+    int ok = (ino > 0 && g_inodes[ino].type == FT_BIN);
+    kirq_restore(irq);
+    if (!ok) { stage_free(d); return 127; }
     int rc = 0;
-    if (mexe_exec_argv(ino, 3, ptrs, &rc) < 0) return 127;
+    int er = mexe_exec_argv(ino, 3, ptrs, &rc);
+    stage_free(d);
+    if (er < 0) return 127;
     return rc;
 }
 
@@ -733,51 +1128,63 @@ int ksys_dispatch(int num, int a0, int a1, int a2) {
     if (num == SYS_PUTINT)     { k_putint(a0); return 0; }
     if (num == SYS_PUTS)       { k_puts((char *)a0); return 0; }
     if (num == SYS_GETC)       { return k_getc_in(); }
-    if (num == SYS_OPEN)       { return ksys_open((const char *)a0, a1); }
-    if (num == SYS_CLOSE)      { return ksys_close(a0); }
-    if (num == SYS_DUP)        { return ksys_dup(a0); }
-    if (num == SYS_DUP2)       { return ksys_dup2(a0, a1); }
-    if (num == SYS_PIPE)       { return ksys_pipe((int *)a0); }
+    if (num == SYS_OPEN)       { int q = kirq_save(); int r = ksys_open((const char *)a0, a1); kirq_restore(q); return r; }
+    if (num == SYS_CLOSE)      { int q = kirq_save(); int r = ksys_close(a0); kirq_restore(q); return r; }
+    if (num == SYS_DUP)        { int q = kirq_save(); int r = ksys_dup(a0); kirq_restore(q); return r; }
+    if (num == SYS_DUP2)       { int q = kirq_save(); int r = ksys_dup2(a0, a1); kirq_restore(q); return r; }
+    if (num == SYS_PIPE)       { int q = kirq_save(); int r = ksys_pipe((int *)a0); kirq_restore(q); return r; }
+    if (num == SYS_PTY)        { int q = kirq_save(); int r = ksys_pty(a0, a1, a2); kirq_restore(q); return r; }
     if (num == SYS_READ)       { return ksys_read_fd(a0, (char *)a1, a2); }
     if (num == SYS_WRITE)      { return ksys_write_fd(a0, (const char *)a1, a2); }
-    if (num == SYS_UNLINK)     { return mfs_unlink(g_cwd, (const char *)a0); }
-    if (num == SYS_MKDIR)      { return mfs_mkdir(g_cwd, (const char *)a0); }
+    if (num == SYS_UNLINK)     { int q = kirq_save(); int r = mfs_unlink(cur_cwd(), (const char *)a0); kirq_restore(q); return r; }
+    if (num == SYS_MKDIR)      { int q = kirq_save(); int r = mfs_mkdir(cur_cwd(), (const char *)a0); kirq_restore(q); return r; }
     if (num == SYS_CHDIR)      {
-        int ino = mfs_resolve(g_cwd, (const char *)a0);
-        if (ino < 0 || g_inodes[ino].type != FT_DIR) return -1;
-        g_cwd = ino;
+        int q = kirq_save();
+        int ino = mfs_resolve(cur_cwd(), (const char *)a0);
+        if (ino < 0 || g_inodes[ino].type != FT_DIR) { kirq_restore(q); return -1; }
+        set_cur_cwd(ino);
+        kirq_restore(q);
         return 0;
     }
-    if (num == SYS_RENAME)     { return mfs_rename(g_cwd, (const char *)a0, (const char *)a1); }
-    if (num == SYS_STAT)       { return ksys_stat((const char *)a0, (mstat_t *)a1); }
-    if (num == SYS_READDIR)    { return ksys_readdir((const char *)a0, a1, (char *)a2); }
-    if (num == SYS_GETCWD)     { mfs_pwd_str(g_cwd, (char *)a0); return 0; }
-    if (num == SYS_ARGC)       { return g_cur_argc; }
-    if (num == SYS_ARGV)       { return (a0 >= 0 && a0 < g_cur_argc) ? (int)g_cur_argv[a0] : 0; }
+    if (num == SYS_RENAME)     { int q = kirq_save(); int r = mfs_rename(cur_cwd(), (const char *)a0, (const char *)a1); kirq_restore(q); return r; }
+    if (num == SYS_STAT)       { int q = kirq_save(); int r = ksys_stat((const char *)a0, (mstat_t *)a1); kirq_restore(q); return r; }
+    if (num == SYS_READDIR)    { int q = kirq_save(); int r = ksys_readdir((const char *)a0, a1, (char *)a2); kirq_restore(q); return r; }
+    if (num == SYS_GETCWD)     { int q = kirq_save(); mfs_pwd_str(cur_cwd(), (char *)a0); kirq_restore(q); return 0; }
+    if (num == SYS_ARGC)       { return g_task_argc[cur_task_slot()]; }
+    if (num == SYS_ARGV)       {
+        int ts = cur_task_slot();
+        int ac = g_task_argc[ts];
+        char **av = g_task_argv[ts];
+        return (av && a0 >= 0 && a0 < ac) ? (int)av[a0] : 0;
+    }
     if (num == SYS_GETPID)     { return g_cur_pid; }
     if (num == SYS_TICKS)      { return hw_cycles(); }
-    if (num == SYS_SYNC)       { return mfs_sync(); }
-    if (num == SYS_BANK_ALLOC) { return vmm_bank_alloc(g_cur_pid + 1); }
-    if (num == SYS_BANK_FREE)  { return vmm_bank_free(a0); }
-    if (num == SYS_BANK_MAP)   { return vmm_map_user_bank(a0, a1); }
+    if (num == SYS_SYNC)       { int q = kirq_save(); int r = mfs_sync(); kirq_restore(q); return r; }
+    if (num == SYS_BANK_ALLOC) { int q = kirq_save(); int r = vmm_bank_alloc(g_cur_pid + 1); kirq_restore(q); return r; }
+    if (num == SYS_BANK_FREE)  { int q = kirq_save(); int r = vmm_bank_free(a0); kirq_restore(q); return r; }
+    if (num == SYS_BANK_MAP)   { int q = kirq_save(); int r = vmm_map_user_bank(a0, a1); kirq_restore(q); return r; }
     if (num == SYS_SDIV)       { return drv_sdiv(a0, a1); }
     if (num == SYS_SMOD)       { return drv_smod(a0, a1); }
     if (num == SYS_GFX) {
-        if (a0 == 0)  { drv_fb_clear(a1); return 0; }
-        if (a0 == 1)  { drv_fb_present(); return 0; }
-        if (a0 == 2)  { return drv_fb_width(); }
-        if (a0 == 3)  { return drv_fb_height(); }
-        if (a0 == 4)  { drv_fb_set_mode(a1, a2); return 0; }
-        if (a0 == 5)  { g_gfx_x = a1; g_gfx_y = a2; return 0; }
-        if (a0 == 6)  { drv_fb_rect(g_gfx_x, g_gfx_y, (a1 >> 16) & 0xFFFF, a1 & 0xFFFF, a2); return 0; }
-        if (a0 == 7)  { drv_fb_box(g_gfx_x, g_gfx_y, (a1 >> 16) & 0xFFFF, a1 & 0xFFFF, a2); return 0; }
-        if (a0 == 8)  { drv_fb_text(g_gfx_x, g_gfx_y, (const char *)a1, a2, g_gfx_bg); return 0; }
-        if (a0 == 9)  { g_gfx_bg = a1; return 0; }
-        if (a0 == 10) { drv_fb_char(g_gfx_x, g_gfx_y, a1, a2, g_gfx_bg); return 0; }
-        if (a0 == 11) { return drv_ps2_count(); }
-        if (a0 == 12) { return drv_ps2_pop(); }
-        if (a0 == 13) { return drv_ps2_wait(); }
-        return -1;
+        if (a0 == 13) return drv_ps2_wait();
+        int q = kirq_save();
+        int r = 0;
+        if (a0 == 0)  drv_fb_clear(a1);
+        else if (a0 == 1)  drv_fb_present();
+        else if (a0 == 2)  r = drv_fb_width();
+        else if (a0 == 3)  r = drv_fb_height();
+        else if (a0 == 4)  drv_fb_set_mode(a1, a2);
+        else if (a0 == 5)  { g_gfx_x = a1; g_gfx_y = a2; }
+        else if (a0 == 6)  drv_fb_rect(g_gfx_x, g_gfx_y, (a1 >> 16) & 0xFFFF, a1 & 0xFFFF, a2);
+        else if (a0 == 7)  drv_fb_box(g_gfx_x, g_gfx_y, (a1 >> 16) & 0xFFFF, a1 & 0xFFFF, a2);
+        else if (a0 == 8)  drv_fb_text(g_gfx_x, g_gfx_y, (const char *)a1, a2, g_gfx_bg);
+        else if (a0 == 9)  g_gfx_bg = a1;
+        else if (a0 == 10) drv_fb_char(g_gfx_x, g_gfx_y, a1, a2, g_gfx_bg);
+        else if (a0 == 11) r = drv_ps2_count();
+        else if (a0 == 12) r = drv_ps2_pop();
+        else r = -1;
+        kirq_restore(q);
+        return r;
     }
     if (num == SYS_SYSINFO) {
         hwinfo_t *dst = (hwinfo_t *)a0;
@@ -806,37 +1213,56 @@ int ksys_dispatch(int num, int a0, int a1, int a2) {
         return 0;
     }
     if (num == SYS_LSEEK) {
+        int q = kirq_save();
+        int ts = cur_task_slot();
         int fd = a0, off = a1, whence = a2;
-        if (fd < 0 || fd >= MAX_FDS || g_fd_type[fd] != FD_FILE) return -1;
-        int ino = g_fd_ino[fd];
-        int npos = g_fd_pos[fd];
+        if (fd < 0 || fd >= MAX_FDS) { kirq_restore(q); return -1; }
+        int idx = fd_idx(ts, fd);
+        if (g_fd_type[idx] != FD_FILE) { kirq_restore(q); return -1; }
+        int ino = g_fd_ino[idx];
+        int npos = g_fd_pos[idx];
         if (whence == SEEK_SET) npos = off;
         else if (whence == SEEK_CUR) npos += off;
         else if (whence == SEEK_END) npos = g_inodes[ino].size + off;
         if (npos < 0) npos = 0;
-        g_fd_pos[fd] = npos;
+        g_fd_pos[idx] = npos;
+        kirq_restore(q);
         return npos;
     }
-    if (num == SYS_RES_REQ) { return res_acquire_unit(a0, g_cur_pid + 1); }
-    if (num == SYS_RES_REL) { res_release_unit(a0, a1, g_cur_pid + 1); return 0; }
-    if (num == SYS_SH_EXEC) { proc_irq_mask(); int rc = ksys_sh_exec((const char *)a0); proc_irq_unmask(); return rc; }
-    if (num == SYS_GETENV)  { return (int)kenv_get((const char *)a0); }
-    if (num == SYS_SETENV)  { return kenv_set((const char *)a0, (const char *)a1, a2); }
-    if (num == SYS_UNSETENV){ return kenv_unset((const char *)a0); }
-    if (num == SYS_ENV_AT)  { return kenv_at(a0, (char *)a1, a2); }
+    if (num == SYS_RES_REQ) { int q = kirq_save(); int r = res_acquire_unit(a0, g_cur_pid + 1); kirq_restore(q); return r; }
+    if (num == SYS_RES_REL) { int q = kirq_save(); res_release_unit(a0, a1, g_cur_pid + 1); kirq_restore(q); return 0; }
+    if (num == SYS_SH_EXEC) { return ksys_sh_exec((const char *)a0); }
+    if (num == SYS_GETENV)  { int q = kirq_save(); int r = (int)kenv_get((const char *)a0); kirq_restore(q); return r; }
+    if (num == SYS_SETENV)  { int q = kirq_save(); int r = kenv_set((const char *)a0, (const char *)a1, a2); kirq_restore(q); return r; }
+    if (num == SYS_UNSETENV){ int q = kirq_save(); int r = kenv_unset((const char *)a0); kirq_restore(q); return r; }
+    if (num == SYS_ENV_AT)  { int q = kirq_save(); int r = kenv_at(a0, (char *)a1, a2); kirq_restore(q); return r; }
     if (num == SYS_SPAWN)   { return ksys_spawn((const char *)a0, (char **)a1, a2); }
     if (num == SYS_WAITPID) { return ksys_waitpid(a0, (int *)a1, a2); }
     if (num == SYS_KILL)    { return ksys_kill(a0, a1); }
-    if (num == SYS_PROC_INFO){ return ksys_proc_info(a0, (procinfo_t *)a1); }
+    if (num == SYS_PROC_INFO){ int q = kirq_save(); int r = ksys_proc_info(a0, (procinfo_t *)a1); kirq_restore(q); return r; }
     if (num == SYS_HALT)    { smp_shutdown_all(); k_puts("MAYNIX halted.\n"); halt(); return 0; }
-    if (num == SYS_MOUNT)   { return mfs_mount(); }
+    if (num == SYS_MOUNT)   { int q = kirq_save(); int r = mfs_mount(); kirq_restore(q); return r; }
     if (num == SYS_ISATTY)  {
         if (a0 < 0 || a0 >= MAX_FDS) return 0;
-        return (g_fd_type[a0] == FD_CONSOLE || g_fd_type[a0] == FD_TTY) ? 1 : 0;
+        int t = g_fd_type[fd_idx(cur_task_slot(), a0)];
+        return (t == FD_CONSOLE || t == FD_TTY || t == FD_PTY_S) ? 1 : 0;
     }
     if (num == SYS_TTY_CTL) {
+        int q = kirq_save();
+        int idx = fd_idx(cur_task_slot(), STDIN_FILENO);
+        if (g_fd_type[idx] == FD_PTY_S) {
+            int p = g_fd_pipe[idx];
+            int r = -1;
+            if (a0 == 0) r = (g_pty_in_cnt[p] > 0 ? 1 : 0) | 2;
+            else if (a0 == 1) { g_pty_raw[p] = (a1 != 0) ? 1 : 0; r = 0; }
+            else if (a0 == 2) r = ((g_pty_rows[p] & 0xFFFF) << 16) | (g_pty_cols[p] & 0xFFFF);
+            kirq_restore(q);
+            return r;
+        }
+        kirq_restore(q);
         if (a0 == 0) return peek(0x32);
         if (a0 == 1) { poke(0x33, a1); return 0; }
+        if (a0 == 2) return peek(0x34);
         return -1;
     }
     if (num == SYS_KSTAT) {
@@ -1019,10 +1445,28 @@ static int g_next_mex2_pid = 10;
 
 void ksys_init(void) {
     int i;
-    for (i = 0; i < MAX_FDS; i++) g_fd_type[i] = FD_NONE;
+    for (i = 0; i < MAX_FD_TASKS * MAX_FDS; i++) {
+        g_fd_type[i] = FD_NONE;
+        g_fd_ino[i] = 0;
+        g_fd_pos[i] = 0;
+        g_fd_flags[i] = 0;
+        g_fd_pipe[i] = 0;
+    }
+    for (i = 0; i < MAX_FD_TASKS; i++) {
+        g_task_cwd[i] = 0;
+        g_task_argc[i] = 0;
+        g_task_argv[i] = (char **)0;
+    }
     for (i = 0; i < MAX_PIPES; i++) { g_pipe_head[i] = 0; g_pipe_tail[i] = 0; g_pipe_readers[i] = 0; g_pipe_writers[i] = 0; }
+    for (i = 0; i < MAX_PTYS; i++) {
+        g_pty_in_head[i] = 0; g_pty_in_tail[i] = 0; g_pty_in_cnt[i] = 0;
+        g_pty_out_head[i] = 0; g_pty_out_tail[i] = 0; g_pty_out_cnt[i] = 0;
+        g_pty_mrefs[i] = 0; g_pty_srefs[i] = 0;
+        g_pty_raw[i] = 0; g_pty_cols[i] = 80; g_pty_rows[i] = 24;
+    }
+    for (i = 0; i < STAGE_DEPTHS; i++) { g_stage_used[i] = 0; g_stage_owner[i] = 0; }
     for (i = 0; i < REAP_MAX; i++) g_reap_valid[i] = 0;
-    for (i = 0; i < MEX2_MAX_SLOTS; i++) { g_mex2_pid[i] = 0; g_mex2_name[i * 16] = 0; }
+    for (i = 0; i < MEX2_MAX_SLOTS; i++) { g_mex2_pid[i] = 0; g_mex2_owner[i] = 0; g_mex2_name[i * 16] = 0; }
     for (i = 0; i < PREEMPT_MAX_TASKS; i++) { g_ptask_pid[i] = 0; g_ptask_slot[i] = 0; }
     g_mex2_depth = 0;
     ksys_reset_stdio();
@@ -1040,11 +1484,16 @@ static int mexe_slot_words(void);
 static int mexe_max_slots(void);
 
 int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
-    if (ino <= 0 || !g_inodes[ino].used || g_inodes[ino].type != FT_BIN) return -1;
-    int prev_argc = g_cur_argc;
-    char **prev_argv = g_cur_argv;
-    g_cur_argc = argc;
-    g_cur_argv = argv;
+    int irq = kirq_save();
+    if (ino <= 0 || !g_inodes[ino].used || g_inodes[ino].type != FT_BIN) {
+        kirq_restore(irq);
+        return -1;
+    }
+    int ts = cur_task_slot();
+    int prev_argc = g_task_argc[ts];
+    char **prev_argv = g_task_argv[ts];
+    g_task_argc[ts] = argc;
+    g_task_argv[ts] = argv;
 
     int rc = 0;
     int hdr[MEXE_RES_HDR_WORDS];
@@ -1054,8 +1503,9 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
     if (g_inodes[ino].size < MEXE_HDR_WORDS || mfs_read_at(ino, 0, hdr, MEXE_HDR_WORDS) != MEXE_HDR_WORDS ||
         (hdr[0] != MEXE_MAGIC && hdr[0] != MEXE_MAGIC_SH && hdr[0] != MEXE_MAGIC_RES)) {
         k_puts("exec: bad MEXE magic\n");
-        g_cur_argc = prev_argc;
-        g_cur_argv = prev_argv;
+        g_task_argc[ts] = prev_argc;
+        g_task_argv[ts] = prev_argv;
+        kirq_restore(irq);
         return -1;
     }
     if (hdr[0] == MEXE_MAGIC_RES) {
@@ -1063,7 +1513,9 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
             mfs_read_at(ino, MEXE_HDR_WORDS, hdr + MEXE_HDR_WORDS,
                         MEXE_RES_HDR_WORDS - MEXE_HDR_WORDS) != MEXE_RES_HDR_WORDS - MEXE_HDR_WORDS) {
             k_puts("exec: truncated resource header\n");
-            g_cur_argc = prev_argc; g_cur_argv = prev_argv; return -1;
+            g_task_argc[ts] = prev_argc; g_task_argv[ts] = prev_argv;
+            kirq_restore(irq);
+            return -1;
         }
         payload_off = hdr[4]; nreq = hdr[5]; res_flags = hdr[7];
         if (nreq < 0 || nreq > MEXE_RES_MAX_REQS || hdr[6] != MEXE_RES_REQ_WORDS ||
@@ -1072,14 +1524,17 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
             (nreq && mfs_read_at(ino, MEXE_RES_HDR_WORDS, (int *)req,
                                  nreq * MEXE_RES_REQ_WORDS) != nreq * MEXE_RES_REQ_WORDS)) {
             k_puts("exec: bad resource manifest\n");
-            g_cur_argc = prev_argc; g_cur_argv = prev_argv; return -1;
+            g_task_argc[ts] = prev_argc; g_task_argv[ts] = prev_argv;
+            kirq_restore(irq);
+            return -1;
         }
     }
     int want_arch = hw_is_64bit() ? 64 : 32;
     if (hdr[1] != want_arch) {
         k_puts("exec: wrong architecture\n");
-        g_cur_argc = prev_argc;
-        g_cur_argv = prev_argv;
+        g_task_argc[ts] = prev_argc;
+        g_task_argv[ts] = prev_argv;
+        kirq_restore(irq);
         return -1;
     }
     int entry_off = hdr[2];
@@ -1091,38 +1546,41 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
     if (hdr[0] == MEXE_MAGIC_SH || (hdr[0] == MEXE_MAGIC_RES && (res_flags & MEXE_RES_F_SHRAM))) {
         if (nwords <= 0 || nwords > MEXE_SHRAM_MAX) {
             k_puts("exec: bad MEX2 size\n");
-            g_cur_argc = prev_argc;
-            g_cur_argv = prev_argv;
+            g_task_argc[ts] = prev_argc;
+            g_task_argv[ts] = prev_argv;
+            kirq_restore(irq);
             return -1;
         }
-        if (g_mex2_depth >= MEX2_MAX_SLOTS) {
-            k_puts("exec: max nested MEX2 processes reached\n");
-            g_cur_argc = prev_argc;
-            g_cur_argv = prev_argv;
-            return -1;
-        }
+        int max_s = mexe_max_slots();
         int prev_tile   = g_win_tile[USER_WIN_A];
         int prev_off    = g_win_off[USER_WIN_A];
         int prev_tile_b = g_win_tile[USER_WIN_B];
         int prev_off_b  = g_win_off[USER_WIN_B];
+        int prev_pcb_sh = g_preempt_active ? proc_get_sh_off(g_cur_pid) : 0;
         int slot = g_mex2_depth;
         if (g_preempt_active) {
             int fs = (g_hw.shram_words >= 0x1000000) ? 4 : 2;
             int si;
             slot = -1;
-            for (si = fs; si < MEX2_MAX_SLOTS; si++) {
+            for (si = fs; si < max_s; si++) {
                 if (g_mex2_pid[si] == 0) { slot = si; break; }
             }
             if (slot < 0) {
                 k_puts("exec: no free MEX2 slot\n");
-                g_cur_argc = prev_argc;
-                g_cur_argv = prev_argv;
+                g_task_argc[ts] = prev_argc;
+                g_task_argv[ts] = prev_argv;
+                kirq_restore(irq);
                 return -1;
             }
+        } else if (g_mex2_depth >= MEX2_MAX_SLOTS) {
+            k_puts("exec: max nested MEX2 processes reached\n");
+            g_task_argc[ts] = prev_argc;
+            g_task_argv[ts] = prev_argv;
+            kirq_restore(irq);
+            return -1;
         }
         int sh_off   = mexe_slot_sh_off(slot);
         int slot_cap = mexe_slot_words();
-        int max_s    = mexe_max_slots();
         int map_2win = 0;
         int map_3win = 0;
         char exec_name[16];
@@ -1144,21 +1602,31 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
         }
         if (slot >= max_s || nwords > slot_cap) {
             k_puts("exec: MEX2 exceeds SHRAM slot\n");
-            g_cur_argc = prev_argc;
-            g_cur_argv = prev_argv;
+            g_task_argc[ts] = prev_argc;
+            g_task_argv[ts] = prev_argv;
+            kirq_restore(irq);
             return -1;
         }
         int saved_tile[3], saved_off[3], w;
-        int res_owner = 1000 + hw_core_id() * 16 + g_mex2_depth;
+        int res_owner = 1000 + hw_core_id() * 16 + slot;
         for (w = USER_WIN_A; w <= GFX_WIN; w++) {
             saved_tile[w - USER_WIN_A] = g_win_tile[w];
             saved_off[w - USER_WIN_A] = g_win_off[w];
         }
         if (nreq && res_bind_manifest(res_owner, req, nreq, USER_WIN_B, GFX_WIN) != 0) {
             k_puts("exec: required hardware unavailable\n");
-            g_cur_argc = prev_argc; g_cur_argv = prev_argv; return -1;
+            g_task_argc[ts] = prev_argc; g_task_argv[ts] = prev_argv;
+            kirq_restore(irq);
+            return -1;
         }
-        g_mex2_depth++;
+        if (g_preempt_active) {
+            if (slot + 1 > g_mex2_depth) g_mex2_depth = slot + 1;
+            g_mex2_owner[slot] = g_cur_pid;
+            proc_set_sh_off(g_cur_pid, sh_off);
+        } else {
+            g_mex2_depth++;
+            g_mex2_owner[slot] = 0;
+        }
         g_mex2_pid[slot] = g_next_mex2_pid++;
         mfs_ino_get_name(ino, &g_mex2_name[slot * 16]);
         vmm_map_win(USER_WIN_A, TILE_SHRAM, sh_off);
@@ -1169,9 +1637,8 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
             int chunk = (nwords - off < 64) ? (nwords - off) : 64;
             if (mfs_read_at(ino, payload_off + off, g_mexe_io_tmp, chunk) != chunk) {
                 k_puts("exec: read error\n");
-                g_mex2_pid[slot] = 0;
-                g_mex2_name[slot * 16] = 0;
-                g_mex2_depth--;
+                mexe_free_slot(slot);
+                if (g_preempt_active) proc_set_sh_off(g_cur_pid, prev_pcb_sh);
                 vmm_map_win(USER_WIN_A, prev_tile, prev_off);
                 vmm_map_win(USER_WIN_B, prev_tile_b, prev_off_b);
                 if (map_3win) vmm_map_win(GFX_WIN, saved_tile[GFX_WIN - USER_WIN_A], saved_off[GFX_WIN - USER_WIN_A]);
@@ -1182,8 +1649,9 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
                     for (w = USER_WIN_B; w <= GFX_WIN; w++)
                         vmm_map_win(w, saved_tile[w - USER_WIN_A], saved_off[w - USER_WIN_A]);
                 }
-                g_cur_argc = prev_argc;
-                g_cur_argv = prev_argv;
+                g_task_argc[ts] = prev_argc;
+                g_task_argv[ts] = prev_argv;
+                kirq_restore(irq);
                 return -1;
             }
             int k;
@@ -1199,10 +1667,11 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
                 poke(MEXE_SHRAM_BASE + 0x3F, hend);
             }
         }
+        kirq_restore(irq);
         rc = call_mexe_unwindable(MEXE_SHRAM_BASE + entry_off);
-        g_mex2_pid[slot] = 0;
-        g_mex2_name[slot * 16] = 0;
-        g_mex2_depth--;
+        irq = kirq_save();
+        mexe_free_slot(slot);
+        if (g_preempt_active) proc_set_sh_off(g_cur_pid, prev_pcb_sh);
         vmm_map_win(USER_WIN_A, prev_tile, prev_off);
         vmm_map_win(USER_WIN_B, prev_tile_b, prev_off_b);
         if (map_3win) vmm_map_win(GFX_WIN, saved_tile[GFX_WIN - USER_WIN_A], saved_off[GFX_WIN - USER_WIN_A]);
@@ -1213,15 +1682,17 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
             for (w = USER_WIN_B; w <= GFX_WIN; w++)
                 vmm_map_win(w, saved_tile[w - USER_WIN_A], saved_off[w - USER_WIN_A]);
         }
-        g_cur_argc = prev_argc;
-        g_cur_argv = prev_argv;
+        g_task_argc[ts] = prev_argc;
+        g_task_argv[ts] = prev_argv;
+        kirq_restore(irq);
         if (out_rc) *out_rc = rc;
         return 0;
     } else {
         if (nwords <= 0 || nwords > MEXE_MAX_WORDS) {
             k_puts("exec: bad MEXE size\n");
-            g_cur_argc = prev_argc;
-            g_cur_argv = prev_argv;
+            g_task_argc[ts] = prev_argc;
+            g_task_argv[ts] = prev_argv;
+            kirq_restore(irq);
             return -1;
         }
         int saved_tile[3], saved_off[3], w;
@@ -1232,7 +1703,9 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
         }
         if (nreq && res_bind_manifest(res_owner, req, nreq, USER_WIN_A, GFX_WIN) != 0) {
             k_puts("exec: required hardware unavailable\n");
-            g_cur_argc = prev_argc; g_cur_argv = prev_argv; return -1;
+            g_task_argc[ts] = prev_argc; g_task_argv[ts] = prev_argv;
+            kirq_restore(irq);
+            return -1;
         }
         if (mfs_read_at(ino, payload_off, g_exec_buf, nwords) != nwords) {
             k_puts("exec: read error\n");
@@ -1243,12 +1716,15 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
                 for (w = USER_WIN_A; w <= GFX_WIN; w++)
                     vmm_map_win(w, saved_tile[w - USER_WIN_A], saved_off[w - USER_WIN_A]);
             }
-            g_cur_argc = prev_argc;
-            g_cur_argv = prev_argv;
+            g_task_argc[ts] = prev_argc;
+            g_task_argv[ts] = prev_argv;
+            kirq_restore(irq);
             return -1;
         }
         entry_addr = (int)(g_exec_buf + entry_off);
+        kirq_restore(irq);
         rc = call_mexe_unwindable(entry_addr);
+        irq = kirq_save();
         if (nreq) {
             res_release_pid(res_owner);
             for (portal_i = 0; portal_i < PORTAL_COUNT; portal_i++)
@@ -1256,11 +1732,13 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
             for (w = USER_WIN_A; w <= GFX_WIN; w++)
                 vmm_map_win(w, saved_tile[w - USER_WIN_A], saved_off[w - USER_WIN_A]);
         }
-        g_cur_argc = prev_argc;
-        g_cur_argv = prev_argv;
+        g_task_argc[ts] = prev_argc;
+        g_task_argv[ts] = prev_argv;
+        kirq_restore(irq);
         if (out_rc) *out_rc = rc;
         return 0;
     }
+    kirq_restore(irq);
     return -1;
 }
 
@@ -1290,7 +1768,7 @@ int mexe_slot_sh_off(int slot) {
 
 static int mexe_max_slots(void) {
     if (g_hw.shram_words >= 0x1000000) {
-        return (9 < MEX2_MAX_SLOTS) ? 9 : MEX2_MAX_SLOTS;
+        return (10 < MEX2_MAX_SLOTS) ? 10 : MEX2_MAX_SLOTS;
     }
     if (g_hw.shram_words >= 0x800000) {
         int m = (g_hw.shram_words - 0x420000 - 0x40000) >> 17;
@@ -1310,8 +1788,9 @@ static int mexe_max_slots(void) {
 }
 
 void ksys_set_argv(int argc, char **argv) {
-    g_cur_argc = argc;
-    g_cur_argv = argv;
+    int ts = cur_task_slot();
+    g_task_argc[ts] = argc;
+    g_task_argv[ts] = argv;
 }
 
 int mexe_load_slot(int ino, int slot, int *out_entry) {
@@ -1363,6 +1842,7 @@ int mexe_load_slot(int ino, int slot, int *out_entry) {
 void mexe_free_slot(int slot) {
     if (slot < 0 || slot >= MEX2_MAX_SLOTS) return;
     g_mex2_pid[slot] = 0;
+    g_mex2_owner[slot] = 0;
     g_mex2_name[slot * 16] = 0;
     while (g_mex2_depth > 0 && g_mex2_pid[g_mex2_depth - 1] == 0) g_mex2_depth--;
 }

@@ -77,6 +77,12 @@ static int _mexe_sys(int num, int a0, int a1, int a2) {
 #define fpu_sys(op, a, b)   _mexe_sys(55, (int)(op), (int)(a), (int)(b))
 #define thread_sys(op, a, b)  _mexe_sys(56, (int)(op), (int)(a), (int)(b))
 #define smp_job_sys(op, a, b) _mexe_sys(57, (int)(op), (int)(a), (int)(b))
+#define isatty(fd)            _mexe_sys(51, (int)(fd), 0, 0)
+#define tty_ctl(op, arg)      _mexe_sys(52, (int)(op), (int)(arg), 0)
+#define openpty(fds)          _mexe_sys(58, 0, (int)(fds), 0)
+#define pty_set_size(fd,c,r)  _mexe_sys(58, 1, (int)(fd), (((r) & 0xFFFF) << 16) | ((c) & 0xFFFF))
+#define pty_get_size(fd)      _mexe_sys(58, 2, (int)(fd), 0)
+#define pty_avail(fd)         _mexe_sys(58, 3, (int)(fd), 0)
 
 #endif /* __MCC__ */
 #endif /* MAYNIX_MEXE_SYS_H */

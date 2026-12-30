@@ -65,6 +65,12 @@ int sys_halt(void)                              { return syscall(SYS_HALT, 0, 0,
 int mount_fs(void)                              { return syscall(SYS_MOUNT, 0, 0, 0); }
 int isatty(int fd)                              { return syscall(SYS_ISATTY, fd, 0, 0); }
 int tty_ctl(int op, int arg)                    { return syscall(SYS_TTY_CTL, op, arg, 0); }
+int openpty(int *fds)                           { return syscall(SYS_PTY, PTY_OP_OPEN, (int)fds, 0); }
+int pty_set_size(int fd, int cols, int rows) {
+    return syscall(SYS_PTY, PTY_OP_SET_SZ, fd, ((rows & 0xFFFF) << 16) | (cols & 0xFFFF));
+}
+int pty_get_size(int fd)                        { return syscall(SYS_PTY, PTY_OP_GET_SZ, fd, 0); }
+int pty_avail(int fd)                           { return syscall(SYS_PTY, PTY_OP_AVAIL, fd, 0); }
 void exit(int code)                             { syscall(SYS_EXIT, code, 0, 0); }
 int hwinfo(hwinfo_t *info)                      { return syscall(SYS_SYSINFO, (int)info, 0, 0); }
 int bank_alloc(void)                            { return syscall(SYS_BANK_ALLOC, 0, 0, 0); }

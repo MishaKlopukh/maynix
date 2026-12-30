@@ -16,11 +16,16 @@
  *       7 = EV_MOUSE_RCLICK (right click; mx = ev & 4095, my = (ev >> 12) & 4095)
  * ============================================================================ */
 
-#define KEY_UP    0x100
-#define KEY_DOWN  0x101
-#define KEY_LEFT  0x102
-#define KEY_RIGHT 0x103
-#define KEY_ESC   27
+#define KEY_UP     0x100
+#define KEY_DOWN   0x101
+#define KEY_LEFT   0x102
+#define KEY_RIGHT  0x103
+#define KEY_HOME   0x104
+#define KEY_END    0x105
+#define KEY_DELETE 0x106
+#define KEY_PGUP   0x107
+#define KEY_PGDN   0x108
+#define KEY_ESC    27
 
 #define EV_KEY_DOWN     1
 #define EV_KEY_UP       2

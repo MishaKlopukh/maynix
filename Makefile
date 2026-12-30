@@ -190,11 +190,11 @@ $(BUILD)/game_ld32.mexe: tools/maynix_ld.c include/libc/selfhost.h $(CC_LEGACY) 
 	$(AS_MAYN) -32 -c -O2 -o $(OBJ)/apps/ld.32.mo $(OBJ)/apps/ld.32.masm
 	$(LD_MAYN) -32 -f mexe --org 0x600000 --entry _mexe_entry -o $@ $(OBJ)/apps/ld.32.mo
 
-$(BUILD)/game_%64.mexe: apps/%.c include/libc/gfx.h include/libc/wm.h $(CC_MAYN) $(LD_MAYN) | $(OBJ)
+$(BUILD)/game_%64.mexe: apps/%.c $(HDRS) $(CC_MAYN) $(LD_MAYN) | $(OBJ)
 	$(CC_MAYN) -m64 -O2 -c --mexe -Iinclude/libc -Iinclude/maynix -o $(OBJ)/apps/$*.64.mo $<
 	$(LD_MAYN) -64 -f mexe --org 0x6000000000000 --entry _mexe_entry -o $@ $(OBJ)/apps/$*.64.mo
 
-$(BUILD)/game_%32.mexe: apps/%.c include/libc/gfx.h include/libc/wm.h $(CC_MAYN) $(LD_MAYN) | $(OBJ)
+$(BUILD)/game_%32.mexe: apps/%.c $(HDRS) $(CC_MAYN) $(LD_MAYN) | $(OBJ)
 	$(CC_MAYN) -m32 -O2 -c --mexe -Iinclude/libc -Iinclude/maynix -o $(OBJ)/apps/$*.32.mo $<
 	$(LD_MAYN) -32 -f mexe --org 0x600000 --entry _mexe_entry -o $@ $(OBJ)/apps/$*.32.mo
 

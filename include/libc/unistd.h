@@ -32,6 +32,10 @@ int   sys_halt(void);
 int   mount_fs(void);
 int   isatty(int fd);
 int   tty_ctl(int op, int arg);
+int   openpty(int *fds);
+int   pty_set_size(int fd, int cols, int rows);
+int   pty_get_size(int fd);
+int   pty_avail(int fd);
 void  exit(int code);
 
 /* MAYN hardware provisioning & query extensions */

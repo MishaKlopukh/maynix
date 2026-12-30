@@ -545,6 +545,14 @@ static void wm_refresh_geom(int wid) {
     g_wmc_h = wm->win_h[wid] - WM_TITLE_H - 2;
 }
 
+static void wm_set_title(int wid, const char *title) {
+    wm_state_t *wm = wm_ensure_init();
+    if (wid < 0 || wid >= WM_MAX_WINS || !wm->win_used[wid]) return;
+    kstat(KSTAT_IRQ_MASK, 0, 0);
+    wm_strncpy(&wm->win_title[wid * 20], title ? title : "App", 20);
+    kstat(KSTAT_IRQ_UNMASK, 0, 0);
+}
+
 static int wm_width(void)  { return g_wmc_w; }
 static int wm_height(void) { return g_wmc_h; }
 
