@@ -1,8 +1,8 @@
 /*
  * crypto.c — Hardware-Aware Cryptographic Library for MAYNIX
  *
- * Uses only 32-bit masked arithmetic so it runs identically on MAYN32,
- * MAYN64, and host C99 without 64-bit/128-bit compiler types.
+ * Uses 32-bit masked arithmetic, with a wider X25519 multiplication path
+ * on MAYN64 and host C99. MAYN32 does not require wide compiler types.
  *
  * When running under MAYNIX, crypto_hw_acquire() requests an exclusive
  * TILE_BITOP (0xD00..0xD07) unit from the kernel via SYS_RES_REQ(R_KIND_BITOP),
@@ -772,12 +772,43 @@ static void cfe_sub(cfe_t o, const cfe_t a, const cfe_t b) {
 }
 
 static void cfe_mul(cfe_t o, const cfe_t a, const cfe_t b) {
+#if (defined(__MAYN64__) || !defined(__MAYN__)) && !defined(CRYPTO_X25519_SMALL_WORDS)
+    /* Pack pairs of byte limbs on machines with a 64-bit word. The largest
+     * folded coefficient is below 16 * 65535^2 * 39 < 2^42. Keep the byte
+     * representation at the boundary so the ladder and encoding are shared. */
+    unsigned long long t[32], packed_b[16], c = 0;
+    int i, j;
+    for (i = 0; i < 32; i++) t[i] = 0;
+    for (i = 0; i < 16; i++)
+        packed_b[i] = (b[2 * i] & 0xFFu) | ((b[2 * i + 1] & 0xFFu) << 8);
+    for (i = 0; i < 16; i++) {
+        unsigned long long ai = (a[2 * i] & 0xFFu) | ((a[2 * i + 1] & 0xFFu) << 8);
+        for (j = 0; j < 16; j++) t[i + j] += ai * packed_b[j];
+    }
+    for (i = 0; i < 16; i++) {
+        c += t[i] + 38u * t[i + 16];
+        o[2 * i] = (unsigned int)(c & 0xFFu);
+        o[2 * i + 1] = (unsigned int)((c >> 8) & 0xFFu);
+        c >>= 16;
+    }
+    c *= 38u;
+    for (i = 0; i < 32; i++) { c += o[i]; o[i] = (unsigned int)(c & 0xFFu); c >>= 8; }
+#else
     unsigned int t[64], c = 0;
     int i, j;
     for (i = 0; i < 64; i++) t[i] = 0;
     for (i = 0; i < 32; i++) {
         unsigned int ai = a[i] & 0xFFu;
-        for (j = 0; j < 32; j++) t[i + j] += ai * (b[j] & 0xFFu);
+        unsigned int *dst = t + i;
+        const unsigned int *src = b;
+        for (j = 0; j < 32; j += 4) {
+            dst[0] += ai * (src[0] & 0xFFu);
+            dst[1] += ai * (src[1] & 0xFFu);
+            dst[2] += ai * (src[2] & 0xFFu);
+            dst[3] += ai * (src[3] & 0xFFu);
+            dst += 4;
+            src += 4;
+        }
     }
     for (i = 0; i < 31; i++) {
         c += t[i] + 38u * t[i + 32];
@@ -788,6 +819,7 @@ static void cfe_mul(cfe_t o, const cfe_t a, const cfe_t b) {
     o[31] = c & 0xFFu;
     c = (c >> 8) * 38u;
     for (i = 0; i < 32; i++) { c += o[i]; o[i] = c & 0xFFu; c >>= 8; }
+#endif
     cfe_reduce(o);
 }
 

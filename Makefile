@@ -45,7 +45,7 @@ C_MODS := \
 OBJS64 := $(OBJ)/crt0.64.mo $(patsubst %.c,$(OBJ)/%.64.mo,$(C_MODS))
 OBJS32 := $(OBJ)/crt0.32.mo $(patsubst %.c,$(OBJ)/%.32.mo,$(C_MODS))
 
-.PHONY: all clean run run32 run-gui run-gui32 run-wm test test-apps test-emu test-sh test-net test-rtl test-mdb test-browser
+.PHONY: all clean run run32 run-gui run-gui32 run-wm test test-apps test-emu test-sh test-net test-tls test-rtl test-mdb test-browser
 
 all: $(LD_MAYN) \
      $(BUILD)/maynix64.img $(BUILD)/maynix32.img \
@@ -358,7 +358,13 @@ test-sh: all
 	@grep -q "sub32:4" $(BUILD)/sh32-test.log
 	@grep -q "MAYNIX halted" $(BUILD)/sh32-test.log
 
-test-net: all
+test-tls: | $(BUILD)
+	$(HOST_CC) -o $(BUILD)/test_tls tests/test_tls.c libc/tls.c
+	$(BUILD)/test_tls
+	$(HOST_CC) -DCRYPTO_X25519_SMALL_WORDS -o $(BUILD)/test_tls_small tests/test_tls.c libc/tls.c
+	$(BUILD)/test_tls_small
+
+test-net: all test-tls
 	$(HOST_CC) -o $(BUILD)/test_curl tests/test_curl.c
 	$(BUILD)/test_curl
 	@cp $(BUILD)/maynix64.img $(BUILD)/test_net64.img

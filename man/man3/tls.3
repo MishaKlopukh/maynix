@@ -40,6 +40,11 @@ DESCRIPTION
     close_notify. tls_close() sends a close_notify alert and releases any
     leased hardware unit.
 
+    Connection state contains the receive and record scratch buffers.
+    Allocate tls_conn_t statically or on the heap on MAYNIX; placing it
+    on the small boot stack can overwrite the kernel. Handshake and
+    outgoing record processing reuse these buffers to limit stack use.
+
     Existing tls_* crypto names (tls_sha256, tls_hmac_sha256, tls_hkdf_*,
     tls_chacha20_*, tls_poly1305_mac, tls_aead_*, tls_x25519*) are kept as
     compatibility aliases to crypto(3).

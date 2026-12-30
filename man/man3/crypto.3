@@ -78,8 +78,10 @@ SYNOPSIS
 
 DESCRIPTION
     Provides portable cryptographic primitives written with 32-bit masked
-    arithmetic so they behave identically on MAYN32, MAYN64, and host C99
-    without requiring 64-bit or 128-bit compiler types.
+    arithmetic so they behave identically on MAYN32, MAYN64, and host C99.
+    X25519 multiplication packs byte limbs into 16-bit limbs on MAYN64
+    and host builds, using wide accumulators. MAYN32 uses an unrolled
+    byte-limb loop and does not require wide compiler types.
 
     crypto_hw_acquire() is refcounted. On MAYNIX it requests an exclusive
     BITOP/crypto tile (0xD00..0xD07, class 0x000D) from the kernel via

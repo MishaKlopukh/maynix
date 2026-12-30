@@ -13,7 +13,7 @@
  *   - Poly1305 & AEAD_CHACHA20_POLY1305 (RFC 8439)
  *   - AES-128 block encrypt (FIPS 197) — HW-accelerated AES_SBOX / AES_MIXCOL
  *   - GF(2) carry-less multiply (crypto_clmul32) — HW-accelerated CLMUL
- *   - X25519 (RFC 7748) — overflow-free 32-byte limbs
+ *   - X25519 (RFC 7748) — byte limbs, packed multiplication on 64-bit targets
  */
 #ifndef MAYNIX_LIBC_CRYPTO_H
 #define MAYNIX_LIBC_CRYPTO_H

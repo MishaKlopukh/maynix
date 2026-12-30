@@ -88,7 +88,7 @@ typedef struct {
 static void mock_srv_send_enc(mock_srv_t *s, const unsigned char key[32], const unsigned char iv[12],
                               unsigned int *seq, unsigned char inner_type,
                               const unsigned char *data, int len) {
-    unsigned char hdr[5], nonce[12], pt[4096], ct[4096];
+    unsigned char hdr[5], nonce[12], pt[TLS_MAX_RECORD + 1], ct[TLS_MAX_RECORD + 1 + TLS_TAG_LEN];
     int pt_len = len + 1, ct_len = pt_len + 16;
     memcpy(pt, data, (size_t)len);
     pt[len] = inner_type;
@@ -266,6 +266,11 @@ int main(void) {
               "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742", 32);
     assert(memcmp(s1, s2, 32) == 0);
 
+    /* Exercise every byte position in both word-size multiplication paths. */
+    tls_x25519_base(out32, cc_key);
+    check_hex("X25519 sequential scalar", out32,
+              "8f40c5adb68f25624ae5b214ea767a6ec94d829d3d7b5e1ad1ba6f3e2138285f", 32);
+
     /* 7. AES-128 (FIPS 197 Appendix B) & CLMUL */
     unsigned char aes_k[16], aes_pt[16], aes_ct[16];
     from_hex("2b7e151628aed2a6abf7158809cf4f3c", aes_k, 16);
@@ -301,6 +306,29 @@ int main(void) {
 
     const char *http_req = "GET / HTTP/1.0\r\n\r\n";
     assert(tls_write(&cli, (const unsigned char *)http_req, (int)strlen(http_req)) == (int)strlen(http_req));
+
+    /* Sending through shared record scratch must preserve a partially read
+     * response, including when the outgoing record is the maximum size. */
+    unsigned char payload[TLS_MAX_RECORD], decoded[TLS_MAX_RECORD + 1], nonce[12];
+    for (int i = 0; i < TLS_MAX_RECORD; i++) payload[i] = (unsigned char)i;
+    mock_srv_send_enc(&srv, srv.s_ap_key, srv.s_ap_iv, &srv.s_ap_seq, 23,
+                      payload, sizeof(payload));
+    assert(tls_read(&cli, rbuf, 7) == 7);
+    assert(memcmp(rbuf, payload, 7) == 0);
+    int tx_start = srv.c2s.tail;
+    assert(tls_write(&cli, payload, sizeof(payload)) == sizeof(payload));
+    unsigned char *record = srv.c2s.buf + tx_start;
+    assert(srv.c2s.tail - tx_start == TLS_HEADER_LEN + TLS_MAX_RECORD + 1 + TLS_TAG_LEN);
+    make_srv_nonce(srv.c_ap_iv, 1, nonce); /* second application write */
+    assert(tls_aead_decrypt(srv.c_ap_key, nonce, record, TLS_HEADER_LEN,
+                           record + TLS_HEADER_LEN, TLS_MAX_RECORD + 1,
+                           record + TLS_HEADER_LEN + TLS_MAX_RECORD + 1, decoded) == CRYPTO_OK);
+    assert(memcmp(decoded, payload, sizeof(payload)) == 0);
+    assert(decoded[TLS_MAX_RECORD] == 23);
+    assert(tls_read(&cli, decoded, sizeof(decoded)) == TLS_MAX_RECORD - 7);
+    assert(memcmp(decoded, payload + 7, TLS_MAX_RECORD - 7) == 0);
+    printf("PASS TLS maximum record write preserves buffered read\n");
+
     assert(tls_close(&cli) == TLS_OK);
     printf("PASS TLS 1.3 encrypted application write + close_notify\n");
 

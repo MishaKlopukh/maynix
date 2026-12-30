@@ -117,14 +117,15 @@ static int send_plain_record(tls_conn_t *c, unsigned char rtype,
 static int send_enc_record(tls_conn_t *c, unsigned char inner_type,
                            const unsigned char *data, int len) {
     unsigned char hdr[5], nonce[12];
-    unsigned char pt[TLS_MAX_RECORD + 1];
-    unsigned char ct[TLS_MAX_RECORD + 1 + TLS_TAG_LEN];
+    /* Reuse record scratch: MAYN userspace may share the small boot stack.
+     * rx_buf must remain intact when writing with unread application data. */
+    unsigned char *ct = c->rec_buf;
     int pt_len = len + 1;
     int ct_len = pt_len + TLS_TAG_LEN;
 
     if (len > TLS_MAX_RECORD) return TLS_ERR_OVERFLOW;
-    t_memcpy(pt, data, len);
-    pt[len] = inner_type;
+    t_memcpy(ct, data, len);
+    ct[len] = inner_type;
 
     hdr[0] = 23;
     hdr[1] = 0x03; hdr[2] = 0x03;
@@ -133,7 +134,7 @@ static int send_enc_record(tls_conn_t *c, unsigned char inner_type,
     make_nonce(c->c_iv, c->c_seq_lo, c->c_seq_hi, nonce);
     inc_seq(&c->c_seq_lo, &c->c_seq_hi);
 
-    crypto_aead_encrypt(c->c_key, nonce, hdr, 5, pt, pt_len, ct, ct + pt_len);
+    crypto_aead_encrypt(c->c_key, nonce, hdr, 5, ct, pt_len, ct, ct + pt_len);
     if (send_all(c, hdr, 5) != TLS_OK) return TLS_ERR_IO;
     return send_all(c, ct, ct_len);
 }
@@ -274,8 +275,10 @@ int tls_connect_with_random(tls_conn_t *c, const char *hostname,
                             const unsigned char eph_priv[32]) {
     unsigned char eph_pub[32], server_pub[32], shared[32];
     unsigned char zeros[32], early[32], derived[32], master[32];
-    unsigned char ch_buf[512], hdr[5], rtype = 0;
-    unsigned char dec[TLS_MAX_RECORD + 256];
+    /* Hello construction and decrypted handshake records do not overlap. */
+    unsigned char *ch_buf = c->rx_buf;
+    unsigned char *dec = c->rx_buf;
+    unsigned char hdr[5], rtype = 0;
     unsigned char fin_key[32], fin_verify[32], fin_msg[36];
     int ch_len, rlen = 0, dec_len = 0, got_fin = 0, rc;
 
