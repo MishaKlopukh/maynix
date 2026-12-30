@@ -18,6 +18,8 @@ AS_MAYN  := $(BUILD)/maynix_as
 LD_MAYN  := $(BUILD)/maynix_ld
 EMU64    := $(MAYN_BUILD)/mayn_soc_emu
 EMU32    := $(MAYN_BUILD)/mayn32_soc_emu
+EMU64_CFG ?= emu64.conf
+EMU32_CFG ?= emu32.conf
 RTL32    := $(MAYN_BUILD)/mayn32_mp_rtl
 RTL64    := $(MAYN_BUILD)/mayn64_mp_rtl
 
@@ -222,16 +224,16 @@ $(BUILD)/maynix32.img: $(BUILD)/mkdisk $(BUILD)/stage2_32.bin $(BUILD)/maynix32.
 		$(MKDISK_SRCS) -o $@
 
 run: all
-	$(EMU64) -n 4 -s 16777216 -B $(BUILD)/maynix64.img -c 0:$(BUILD)/stage1_64.bin
+	$(EMU64) --cfg $(EMU64_CFG) -B $(BUILD)/maynix64.img -c 0:$(BUILD)/stage1_64.bin
 
 run32: all
-	$(EMU32) -n 4 -s 2097152 -B $(BUILD)/maynix32.img -c 0:$(BUILD)/stage1_32.bin
+	$(EMU32) --cfg $(EMU32_CFG) -B $(BUILD)/maynix32.img -c 0:$(BUILD)/stage1_32.bin
 
 run-gui: all
-	printf 'wm -i\nhalt\n' | $(EMU64) -n 4 -s 16777216 -G -B $(BUILD)/maynix64.img -c 0:$(BUILD)/stage1_64.bin
+	printf 'wm -i\nhalt\n' | $(EMU64) --cfg $(EMU64_CFG) -G -B $(BUILD)/maynix64.img -c 0:$(BUILD)/stage1_64.bin
 
 run-gui32: all
-	printf 'wm -i\nhalt\n' | $(EMU32) -n 4 -s 2097152 -G -B $(BUILD)/maynix32.img -c 0:$(BUILD)/stage1_32.bin
+	printf 'wm -i\nhalt\n' | $(EMU32) --cfg $(EMU32_CFG) -G -B $(BUILD)/maynix32.img -c 0:$(BUILD)/stage1_32.bin
 
 run-wm: run-gui
 
@@ -248,20 +250,20 @@ test-emu: all
 	@cp $(BUILD)/maynix64.img $(BUILD)/test64.img
 	@cp $(BUILD)/maynix32.img $(BUILD)/test32.img
 	@echo "=== MAYNIX 1.0 (64b, 22 linked .mo + Self-Hosted CC/AS/LD + /bin Tools + vi + 640x480 WM) ==="
-	@printf 'uname\ndmesg\ndf\nfsck\nkfstest\ncores\nls /bin\nstat /etc/wm.conf\ntouch /tmp/pfile\nchmod 0751 /tmp/pfile\nln -s /tmp/pfile /tmp/plink\nls -l /tmp\nstat /tmp/plink\nhexdump /etc/hostname\nvi /tmp/note.txt\niMAYNIX vi works!\033:wq\ncat /tmp/note.txt\ncd /src\ncc hello.c -o /bin/hello\ncc fib.c -o /bin/fib\ncc -O0 opt.c -o /bin/opt0\ncc -O2 opt.c -o /bin/opt2\ncc bank.c -o /bin/bank\ncc full_c.c -o /bin/full_c\ncc bigfs.c -o /bin/bigfs\ncc -c hello.c -o /tmp/h.mo\nld /tmp/h.mo -o /bin/hld\nas add.s -o /bin/add\ndis /bin/add\nhello | wc\nfib &\nopt2 &\nwait\nopt0\nbank\nfull_c\nbigfs\nstat /tmp/big.dat\nhld\nadd\necho $$?\nsmpbench\ncores\nhwbench\nwm\npreempt\nps\ndf\nfsck\nsync\nhalt\n' | $(EMU64) -n 4 --max-cycles 500000000 -s 16777216 -B $(BUILD)/test64.img --fb-out $(BUILD)/maynix_wm64.ppm -c 0:$(BUILD)/stage1_64.bin | tee $(BUILD)/emu64-test.log
+	@printf 'uname\ndmesg\ndf\nfsck\nkfstest\ncores\nls /bin\nstat /etc/wm.conf\ntouch /tmp/pfile\nchmod 0751 /tmp/pfile\nln -s /tmp/pfile /tmp/plink\nls -l /tmp\nstat /tmp/plink\nhexdump /etc/hostname\nvi /tmp/note.txt\niMAYNIX vi works!\033:wq\ncat /tmp/note.txt\ncd /src\ncc hello.c -o /bin/hello\ncc fib.c -o /bin/fib\ncc -O0 opt.c -o /bin/opt0\ncc -O2 opt.c -o /bin/opt2\ncc bank.c -o /bin/bank\ncc full_c.c -o /bin/full_c\ncc bigfs.c -o /bin/bigfs\ncc -c hello.c -o /tmp/h.mo\nld /tmp/h.mo -o /bin/hld\nas add.s -o /bin/add\ndis /bin/add\nhello | wc\nfib &\nopt2 &\nwait\nopt0\nbank\nfull_c\nbigfs\nstat /tmp/big.dat\nhld\nadd\necho $$?\nsmpbench\ncores\nhwbench\nwm\npreempt\nps\ndf\nfsck\nsync\nhalt\n' | $(EMU64) --cfg $(EMU64_CFG) --max-cycles 500000000 -B $(BUILD)/test64.img --fb-out $(BUILD)/maynix_wm64.ppm -c 0:$(BUILD)/stage1_64.bin | tee $(BUILD)/emu64-test.log
 	@grep -q 'kfstest: ALL PASS' $(BUILD)/emu64-test.log
 	@grep -q 'fsck: clean' $(BUILD)/emu64-test.log
 	@grep -q 'MAYNIX halted' $(BUILD)/emu64-test.log
 	@! grep -E 'exec:|command not found|\[fault\]|FAIL' $(BUILD)/emu64-test.log
 	@echo "=== MAYNIX 1.0 (64b) 2-Stage Reboot Persistence (Auto-Mounted MFS3!) ==="
-	@printf 'lshw\nfsck\nstat /tmp/pfile\nstat /tmp/plink\nschedtest\nenv\necho $$PATH\necho $$INCLUDE_DIRS\nexport FOO=maynix_env\necho $$FOO\nunset FOO\nexport PATH=/bin:/tmp\nwm &\nwait\nps\ndf\nman -l\nman ls\nman mde\nman 5 mde.conf\nman 3 stdlib\nman 3 wm\nman -k undo\nls /include/libc\nls /src/kernel\nstat /src/toolchain/maynix_cc.c\nhead /src/apps/spider.c\ncat /tmp/note.txt\nstat /tmp/big.dat\nhello\nfib\nopt2\nbank\nfull_c\nbigfs\nflappy -d\nsnake -d\nmines -d\nsolitaire -d\nspider -d\nterm -d\ncalc -d\nedit -d\nfiles -d\nsysmon -d\nmde -d\nhalt\n' | $(EMU64) -n 4 --max-cycles 500000000 -s 16777216 -B $(BUILD)/test64.img --fb-out $(BUILD)/maynix_mde64.ppm -c 0:$(BUILD)/stage1_64.bin | tee $(BUILD)/emu64-test.log
+	@printf 'lshw\nfsck\nstat /tmp/pfile\nstat /tmp/plink\nschedtest\nenv\necho $$PATH\necho $$INCLUDE_DIRS\nexport FOO=maynix_env\necho $$FOO\nunset FOO\nexport PATH=/bin:/tmp\nwm &\nwait\nps\ndf\nman -l\nman ls\nman mde\nman 5 mde.conf\nman 3 stdlib\nman 3 wm\nman -k undo\nls /include/libc\nls /src/kernel\nstat /src/toolchain/maynix_cc.c\nhead /src/apps/spider.c\ncat /tmp/note.txt\nstat /tmp/big.dat\nhello\nfib\nopt2\nbank\nfull_c\nbigfs\nflappy -d\nsnake -d\nmines -d\nsolitaire -d\nspider -d\nterm -d\ncalc -d\nedit -d\nfiles -d\nsysmon -d\nmde -d\nhalt\n' | $(EMU64) --cfg $(EMU64_CFG) --max-cycles 500000000 -B $(BUILD)/test64.img --fb-out $(BUILD)/maynix_mde64.ppm -c 0:$(BUILD)/stage1_64.bin | tee $(BUILD)/emu64-test.log
 	@grep -q 'fsck: clean' $(BUILD)/emu64-test.log
 	@grep -q 'mode=0751' $(BUILD)/emu64-test.log
 	@grep -q 'type=symlink' $(BUILD)/emu64-test.log
 	@grep -q 'MAYNIX halted' $(BUILD)/emu64-test.log
 	@! grep -E 'exec:|command not found|\[fault\]|FAIL' $(BUILD)/emu64-test.log
 	@echo "=== MAYNIX 1.0 (32b, pure kernel + standalone /bin/* + WM) 2-Stage Boot ==="
-	@printf 'uname\ndmesg\nfsck\nkfstest\ncc /src/fib.c -o /bin/fib\ncc -O0 /src/opt.c -o /bin/opt0\ncc -O2 /src/opt.c -o /bin/opt2\ncc /src/bank.c -o /bin/bank\ncc /src/full_c.c -o /bin/full_c\nas /src/add.s -o /bin/add\nfib\nopt2\nbank\nfull_c\nadd\necho $$?\nsmpbench\nhwbench\npreempt\nwm\nterm -d\ncalc -d\nedit -d\nfiles -d\nsysmon -d\nmde -d\nhalt\n' | $(EMU32) -n 4 --max-cycles 500000000 -s 2097152 -B $(BUILD)/test32.img -c 0:$(BUILD)/stage1_32.bin | tee $(BUILD)/emu32-test.log
+	@printf 'uname\ndmesg\nfsck\nkfstest\ncc /src/fib.c -o /bin/fib\ncc -O0 /src/opt.c -o /bin/opt0\ncc -O2 /src/opt.c -o /bin/opt2\ncc /src/bank.c -o /bin/bank\ncc /src/full_c.c -o /bin/full_c\nas /src/add.s -o /bin/add\nfib\nopt2\nbank\nfull_c\nadd\necho $$?\nsmpbench\nhwbench\npreempt\nwm\nterm -d\ncalc -d\nedit -d\nfiles -d\nsysmon -d\nmde -d\nhalt\n' | $(EMU32) --cfg $(EMU32_CFG) --max-cycles 500000000 -B $(BUILD)/test32.img -c 0:$(BUILD)/stage1_32.bin | tee $(BUILD)/emu32-test.log
 	@grep -q 'kfstest: ALL PASS' $(BUILD)/emu32-test.log
 	@grep -q 'fsck: clean' $(BUILD)/emu32-test.log
 
@@ -312,7 +314,7 @@ test-sh: all
 		'true && echo "and:ok"' \
 		'! false && echo "not:ok"' \
 		'halt' \
-		| $(EMU64) -n 4 --max-cycles 500000000 -s 16777216 -B $(BUILD)/test_sh64.img -c 0:$(BUILD)/stage1_64.bin | tee $(BUILD)/sh64-test.log
+		| $(EMU64) --cfg $(EMU64_CFG) --max-cycles 500000000 -B $(BUILD)/test_sh64.img -c 0:$(BUILD)/stage1_64.bin | tee $(BUILD)/sh64-test.log
 	@grep -q "q1:'hi' 37" $(BUILD)/sh64-test.log
 	@grep -q "arith:15:15" $(BUILD)/sh64-test.log
 	@grep -q "param:def:ok:yes:2" $(BUILD)/sh64-test.log
@@ -347,7 +349,7 @@ test-sh: all
 		'add() { local s=$$(( $$1 + $$2 )); echo $$s; return 5; }; r=$$(add 20 22); echo "func32:$$r:$$?"' \
 		'( z=9; exit 4 ); echo "sub32:$$?"' \
 		'halt' \
-		| $(EMU32) -n 4 --max-cycles 500000000 -s 2097152 -B $(BUILD)/test_sh32.img -c 0:$(BUILD)/stage1_32.bin | tee $(BUILD)/sh32-test.log
+		| $(EMU32) --cfg $(EMU32_CFG) --max-cycles 500000000 -B $(BUILD)/test_sh32.img -c 0:$(BUILD)/stage1_32.bin | tee $(BUILD)/sh32-test.log
 	@grep -q "arith32:37" $(BUILD)/sh32-test.log
 	@grep -q "for32:x" $(BUILD)/sh32-test.log
 	@grep -q "func32:42:5" $(BUILD)/sh32-test.log
@@ -358,12 +360,12 @@ test-net: all
 	@cp $(BUILD)/maynix64.img $(BUILD)/test_net64.img
 	@cp $(BUILD)/maynix32.img $(BUILD)/test_net32.img
 	@echo "=== MAYNIX Ethernet + IPv4/ARP/ICMP/UDP/TCP Suite (64b) ==="
-	@printf 'ifconfig\nnettest\narp\nping -c 2 10.0.2.2\nhttpget 10.0.2.3 80 /\nhalt\n' | $(EMU64) -n 4 --max-cycles 500000000 -s 16777216 -B $(BUILD)/test_net64.img -c 0:$(BUILD)/stage1_64.bin | tee $(BUILD)/net64-test.log
+	@printf 'ifconfig\nnettest\narp\nping -c 2 10.0.2.2\nhttpget 10.0.2.3 80 /\nhalt\n' | $(EMU64) --cfg $(EMU64_CFG) --max-cycles 500000000 -B $(BUILD)/test_net64.img -c 0:$(BUILD)/stage1_64.bin | tee $(BUILD)/net64-test.log
 	@grep -q 'nettest: ALL PASS' $(BUILD)/net64-test.log
 	@grep -q 'Hello from MAYN Virtual Network!' $(BUILD)/net64-test.log
 	@grep -q 'MAYNIX halted' $(BUILD)/net64-test.log
 	@echo "=== MAYNIX Ethernet + IPv4/ARP/ICMP/UDP/TCP Suite (32b) ==="
-	@printf 'ifconfig\nnettest\narp\nping -c 2 10.0.2.2\nhttpget 10.0.2.3 80 /\nhalt\n' | $(EMU32) -n 4 --max-cycles 500000000 -s 2097152 -B $(BUILD)/test_net32.img -c 0:$(BUILD)/stage1_32.bin | tee $(BUILD)/net32-test.log
+	@printf 'ifconfig\nnettest\narp\nping -c 2 10.0.2.2\nhttpget 10.0.2.3 80 /\nhalt\n' | $(EMU32) --cfg $(EMU32_CFG) --max-cycles 500000000 -B $(BUILD)/test_net32.img -c 0:$(BUILD)/stage1_32.bin | tee $(BUILD)/net32-test.log
 	@grep -q 'nettest: ALL PASS' $(BUILD)/net32-test.log
 	@grep -q 'Hello from MAYN Virtual Network!' $(BUILD)/net32-test.log
 	@grep -q 'MAYNIX halted' $(BUILD)/net32-test.log

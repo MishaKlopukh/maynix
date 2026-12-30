@@ -722,8 +722,9 @@ int main(void) {
     } else {
         u_printf("  Shared RAM : %dKw (%d words)\n", hw.shram_words >> 10, hw.shram_words);
     }
-    u_printf("  Compute    : %d DIV (%d busy)  %d FPU (%d busy)  %d XALU (%d busy)\n",
-             hw.n_divs, hw.busy_divs, hw.n_fpus, hw.busy_fpus, hw.n_xalus, hw.busy_xalus);
+    u_printf("  Compute    : %d DIV (%d busy)  %d FPU (%d busy)  %d XALU (%d busy)  %d BITOP (%d busy)\n",
+             hw.n_divs, hw.busy_divs, hw.n_fpus, hw.busy_fpus, hw.n_xalus, hw.busy_xalus,
+             hw.n_bitops, hw.busy_bitops);
     u_printf("  I/O & Sync : %d Mailboxes  %d UARTs  %d Block Disks  %d DMA (%d busy)\n",
              hw.n_mailboxes, hw.n_uarts, hw.n_blks, hw.has_dma, hw.busy_dmas);
     u_printf("  Graphics   : Display=%s (%dx%d)  PS/2=%s\n",

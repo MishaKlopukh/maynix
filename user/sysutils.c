@@ -77,6 +77,7 @@ int main(void) {
     if (t & 32)  u_puts("FB ");
     if (t & 64)  u_puts("PS2 ");
     if (hw.has_eth) u_puts("ETH ");
+    if (hw.n_bitops > 0) u_puts("BITOP ");
     if (t & 128) u_puts("CCTRL");
     u_putc('\n');
     return 0;
