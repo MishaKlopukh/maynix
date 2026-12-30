@@ -20,7 +20,7 @@
 #define MFS3_MAGIC     0x4D465333ULL
 #define STAGE2_ORG     0xF800
 #define MFS_LBA_START  256
-#define MFS_DEF_BLKS   7936
+#define MFS_DEF_BLKS   12032
 #define MFS_MAX_BLKS   16384
 #define MFS_MAX_INODES 512
 #define MFS_BMP_SECS   2
@@ -28,7 +28,7 @@
 #define MFS_INO_SECS   32
 #define MFS_DATA_START 35
 #define MFS_DIRECT     5
-#define TOTAL_SECTORS  8192
+#define TOTAL_SECTORS  12288
 
 #define MFS_META_VALID (1 << 28)
 #define MFS_PACK_META(mode, uid, gid) (MFS_META_VALID | (((gid) & 255) << 20) | (((uid) & 255) << 12) | ((mode) & 0xFFF))
@@ -41,8 +41,8 @@
 #define FT_SYMLINK 5
 #define FT_FIFO    6
 
-#define MAX_PACK_BINS  64
-#define MAX_PACK_FILES 256
+#define MAX_PACK_BINS  128
+#define MAX_PACK_FILES 384
 
 typedef struct {
     int used;
@@ -357,12 +357,20 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "-32") == 0) is64 = 0;
         else if (strcmp(argv[i], "-s2") == 0 && i + 1 < argc) s2_path = argv[++i];
         else if (strcmp(argv[i], "-k") == 0 && i + 1 < argc)  k_path  = argv[++i];
-        else if (strcmp(argv[i], "-b") == 0 && i + 1 < argc && n_bins < MAX_PACK_BINS) {
+        else if (strcmp(argv[i], "-b") == 0 && i + 1 < argc) {
+            if (n_bins >= MAX_PACK_BINS) {
+                fprintf(stderr, "mkdisk: too many -b binaries (max %d)\n", MAX_PACK_BINS);
+                return 1;
+            }
             char *spec = argv[++i];
             char *eq = strchr(spec, '=');
             if (eq) { *eq = 0; bin_names[n_bins] = spec; bin_paths[n_bins] = eq + 1; n_bins++; }
         }
-        else if (strcmp(argv[i], "-f") == 0 && i + 1 < argc && n_files < MAX_PACK_FILES) {
+        else if (strcmp(argv[i], "-f") == 0 && i + 1 < argc) {
+            if (n_files >= MAX_PACK_FILES) {
+                fprintf(stderr, "mkdisk: too many -f files (max %d)\n", MAX_PACK_FILES);
+                return 1;
+            }
             char *spec = argv[++i];
             char *eq = strchr(spec, '=');
             if (eq) { *eq = 0; file_dsts[n_files] = spec; file_srcs[n_files] = eq + 1; n_files++; }

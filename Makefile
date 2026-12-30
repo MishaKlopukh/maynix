@@ -117,7 +117,7 @@ GAMES32 := $(patsubst %,$(BUILD)/game_%32.mexe,$(GAMES))
 BINS_TOOLS := ls cat wc grep head tail cp mv rm mkdir touch stat chmod ln mkfifo fsck hexdump diff sort uniq echo man lshw
 SYS_TOOLS  := uname dmesg free df lsmem lstiles ps cores preempt hwbench smpbench schedtest kfstest
 NET_TOOLS  := ifconfig arp ping nc httpget nettest
-ALL_USER_BINS := $(BINS_TOOLS) $(SYS_TOOLS) $(NET_TOOLS) vi dis make mdb
+ALL_USER_BINS := $(BINS_TOOLS) $(SYS_TOOLS) $(NET_TOOLS) curl vi dis make mdb
 BINS64 := $(patsubst %,$(BUILD)/bin_%64.mexe,$(ALL_USER_BINS))
 BINS32 := $(patsubst %,$(BUILD)/bin_%32.mexe,$(ALL_USER_BINS))
 
@@ -139,6 +139,7 @@ endef
 $(foreach t,$(BINS_TOOLS),$(eval $(call BIN_RULE,$(t),user/bins.c,-DCMD_$(shell echo $(t) | tr a-z A-Z)=1)))
 $(foreach t,$(SYS_TOOLS),$(eval $(call BIN_RULE,$(t),user/sysutils.c,-DCMD_$(shell echo $(t) | tr a-z A-Z)=1)))
 $(foreach t,$(NET_TOOLS),$(eval $(call BIN_RULE,$(t),user/netutils.c,-DCMD_$(shell echo $(t) | tr a-z A-Z)=1)))
+$(eval $(call BIN_RULE,curl,user/curl.c,))
 $(eval $(call BIN_RULE,vi,user/vi.c,))
 $(eval $(call BIN_RULE,dis,toolchain/dis.c,))
 $(eval $(call BIN_RULE,make,user/make.c,))
@@ -207,6 +208,7 @@ $(BUILD)/game_%32.mexe: apps/%.c $(HDRS) $(CC_MAYN) $(LD_MAYN) | $(OBJ)
 	$(LD_MAYN) -32 -f mexe --org 0x600000 --entry _mexe_entry -o $@ $(OBJ)/apps/$*.32.mo
 
 $(BUILD)/game_browser64.mexe $(BUILD)/game_browser32.mexe: apps/browser_page.h include/libc/crypto.h libc/crypto.c include/libc/tls.h libc/tls.c
+$(BUILD)/bin_curl64.mexe $(BUILD)/bin_curl32.mexe: user/curl_http.h include/libc/crypto.h libc/crypto.c include/libc/tls.h libc/tls.c
 
 # Bootable 2-Stage Disk Images (Stage-2 + Pure SMP Kernel + MFS3 + /bin Tools/Apps + All Sources/Headers)
 $(BUILD)/maynix64.img: $(BUILD)/mkdisk $(BUILD)/stage2_64.bin $(BUILD)/maynix64.bin $(GAMES64) $(BINS64) $(SRC_FILES) $(INC_FILES) $(MAN_FILES)
@@ -357,17 +359,29 @@ test-sh: all
 	@grep -q "MAYNIX halted" $(BUILD)/sh32-test.log
 
 test-net: all
+	$(HOST_CC) -o $(BUILD)/test_curl tests/test_curl.c
+	$(BUILD)/test_curl
 	@cp $(BUILD)/maynix64.img $(BUILD)/test_net64.img
 	@cp $(BUILD)/maynix32.img $(BUILD)/test_net32.img
 	@echo "=== MAYNIX Ethernet + IPv4/ARP/ICMP/UDP/TCP Suite (64b) ==="
-	@printf 'ifconfig\nnettest\narp\nping -c 2 10.0.2.2\nhttpget 10.0.2.3 80 /\nhalt\n' | $(EMU64) --cfg $(EMU64_CFG) --max-cycles 500000000 -B $(BUILD)/test_net64.img -c 0:$(BUILD)/stage1_64.bin | tee $(BUILD)/net64-test.log
+	@printf 'ifconfig\nnettest\narp\nping -c 2 10.0.2.2\nhttpget 10.0.2.3 80 /\ncurl --version\ncurl -s http://10.0.2.3/\ncurl -i -s http://10.0.2.3/\ncurl -s -o /tmp/curl_out.txt -w "code=%%{http_code} bytes=%%{size_download}\\n" http://10.0.2.3/\ncat /tmp/curl_out.txt\necho "file=$$(curl -s file:///etc/hostname)"\ncurl -v -I http://10.0.2.3/\nman curl | head -n 4\nhalt\n' | $(EMU64) --cfg $(EMU64_CFG) --max-cycles 500000000 -B $(BUILD)/test_net64.img -c 0:$(BUILD)/stage1_64.bin | tee $(BUILD)/net64-test.log
 	@grep -q 'nettest: ALL PASS' $(BUILD)/net64-test.log
 	@grep -q 'Hello from MAYN Virtual Network!' $(BUILD)/net64-test.log
+	@grep -q 'curl 1.0 (MAYNIX' $(BUILD)/net64-test.log
+	@grep -q 'HTTP/1.0 200 OK' $(BUILD)/net64-test.log
+	@grep -q 'code=200 bytes=33' $(BUILD)/net64-test.log
+	@grep -q 'file=maynix' $(BUILD)/net64-test.log
+	@grep -q '> HEAD / HTTP/1.1' $(BUILD)/net64-test.log
 	@grep -q 'MAYNIX halted' $(BUILD)/net64-test.log
 	@echo "=== MAYNIX Ethernet + IPv4/ARP/ICMP/UDP/TCP Suite (32b) ==="
-	@printf 'ifconfig\nnettest\narp\nping -c 2 10.0.2.2\nhttpget 10.0.2.3 80 /\nhalt\n' | $(EMU32) --cfg $(EMU32_CFG) --max-cycles 500000000 -B $(BUILD)/test_net32.img -c 0:$(BUILD)/stage1_32.bin | tee $(BUILD)/net32-test.log
+	@printf 'ifconfig\nnettest\narp\nping -c 2 10.0.2.2\nhttpget 10.0.2.3 80 /\ncurl --version\ncurl -s http://10.0.2.3/\ncurl -i -s http://10.0.2.3/\ncurl -s -o /tmp/curl_out.txt -w "code=%%{http_code} bytes=%%{size_download}\\n" http://10.0.2.3/\ncat /tmp/curl_out.txt\necho "file=$$(curl -s file:///etc/hostname)"\ncurl -v -I http://10.0.2.3/\nhalt\n' | $(EMU32) --cfg $(EMU32_CFG) --max-cycles 500000000 -B $(BUILD)/test_net32.img -c 0:$(BUILD)/stage1_32.bin | tee $(BUILD)/net32-test.log
 	@grep -q 'nettest: ALL PASS' $(BUILD)/net32-test.log
 	@grep -q 'Hello from MAYN Virtual Network!' $(BUILD)/net32-test.log
+	@grep -q 'curl 1.0 (MAYNIX' $(BUILD)/net32-test.log
+	@grep -q 'HTTP/1.0 200 OK' $(BUILD)/net32-test.log
+	@grep -q 'code=200 bytes=33' $(BUILD)/net32-test.log
+	@grep -q 'file=maynix' $(BUILD)/net32-test.log
+	@grep -q '> HEAD / HTTP/1.1' $(BUILD)/net32-test.log
 	@grep -q 'MAYNIX halted' $(BUILD)/net32-test.log
 
 test-rtl: all
