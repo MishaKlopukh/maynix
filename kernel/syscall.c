@@ -204,7 +204,8 @@ static int pid_to_task_slot(int pid) {
     for (i = 0; i < PREEMPT_MAX_TASKS; i++) {
         if (g_ptask_pid[i] == pid) return i + 1;
     }
-    return 0;
+    int shared = proc_thread_slot(pid);
+    return shared >= 0 ? shared : 0;
 }
 
 static int cur_task_slot(void) {
@@ -651,8 +652,8 @@ static int ksys_open(const char *path, int flags) {
         while (g_preempt_active && g_cur_pid > 0 && proc_count_sharing(g_cur_pid) > 1) {
             if (is_wr ? (pipe_m_get(p, 3) > 0) : (pipe_m_get(p, 4) > 0)) break;
             if (proc_get_sig_pend(g_cur_pid) & ~proc_get_sig_mask(g_cur_pid)) break;
-            poke(MMIO_INT_ENABLE, 1);
             proc_block_on(is_wr ? WCHAN_PIPE_W(p) : WCHAN_PIPE_R(p));
+            poke(MMIO_INT_ENABLE, 1);
             poke(MMIO_INT_ENABLE, 0);
         }
         return fd;
@@ -819,8 +820,8 @@ int ksys_read_fd(int fd, char *buf, int len) {
                 kirq_restore(irq);
                 return -4; /* -EINTR */
             }
-            kirq_restore(irq);
             proc_block_on(WCHAN_PIPE_R(pid));
+            kirq_restore(irq);
         }
     }
     if (t == FD_FILE) {
@@ -981,8 +982,8 @@ int ksys_write_fd(int fd, const char *buf, int len) {
                 kirq_restore(irq);
                 return (put > 0) ? put : -4;
             }
-            kirq_restore(irq);
             proc_block_on(WCHAN_PIPE_W(pid));
+            kirq_restore(irq);
         }
         return put;
     }
@@ -2699,18 +2700,17 @@ int ksys_dispatch(int num, int a0, int a1, int a2) {
     }
     if (num == SYS_THREAD) {
         if (a0 == THREAD_OP_SPAWN) {
-            return proc_spawn_ex((const char *)a1, a2, PRIO_NORMAL, g_win_off[USER_WIN_A]);
+            return proc_spawn_thread((const char *)a1, a2, cur_task_slot());
         }
         if (a0 == THREAD_OP_RUN) {
             int ta = g_win_tile[USER_WIN_A], oa = g_win_off[USER_WIN_A];
             int tb = g_win_tile[USER_WIN_B], ob = g_win_off[USER_WIN_B];
-            proc_set_sh_off(0, oa);
+            int switches = g_sched_switches, irqs = g_sched_irqs;
             proc_run_preempt(a1);
-            proc_set_sh_off(0, 0);
             vmm_map_win(USER_WIN_A, ta, oa);
             vmm_map_win(USER_WIN_B, tb, ob);
             int *st = (int *)a2;
-            if (st) { st[0] = g_sched_switches; st[1] = g_sched_irqs; }
+            if (st) { st[0] = g_sched_switches - switches; st[1] = g_sched_irqs - irqs; }
             return 0;
         }
         return -1;

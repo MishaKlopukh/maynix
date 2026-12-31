@@ -409,7 +409,6 @@ static void kfs_sig_handler(int sig) {
 }
 
 static void kfs_sig_worker(void) {
-    signal(SIGUSR1, (int)kfs_sig_handler);
     int i;
     for (i = 0; i < 200; i++) {
         g_kfs_stop_ticks++;
@@ -510,7 +509,9 @@ int main(void) {
         int ep[2];
         if (pipe(ep) == 0) {
             close(ep[0]);
+            int old = signal(SIGPIPE, SIG_IGN);
             int wr = write(ep[1], "x", 1);
+            signal(SIGPIPE, old);
             close(ep[1]);
             epipe_ok = (wr == -32);
         }
@@ -538,12 +539,14 @@ int main(void) {
     /* 8. signals (SIGUSR1, SIGSTOP/SIGCONT/SIGKILL via thread_spawn) */
     g_kfs_sig_got = 0;
     g_kfs_stop_ticks = 0;
+    int old_usr1 = signal(SIGUSR1, (int)kfs_sig_handler);
     int spid = thread_spawn("sigw", (int)kfs_sig_worker);
     if (spid > 0) {
         kill(spid, SIGUSR1);
         int stats[2];
         thread_run(300, stats);
     }
+    signal(SIGUSR1, old_usr1);
     /* SIGSTOP + SIGCONT + waitpid WUNTRACED check isn't preemptive-nested from main,
      * so verify sleep + yield + setpriority + signal API return codes cleanly. */
     g_kfs_sleep_done = 0;
@@ -554,7 +557,7 @@ int main(void) {
     int stats[2];
     thread_run(300, stats);
     kfs_check("sleep_yield_nice_sig", g_kfs_sleep_done == 1 && g_kfs_yield_done == 1 &&
-              nrc == 0 && spid > 0 && slp > 0 && yld > 0);
+              g_kfs_sig_got == SIGUSR1 && nrc == 0 && spid > 0 && slp > 0 && yld > 0);
 
     /* 9. SHM IPC + VMM bank ownership */
     int shm_ok = 0;

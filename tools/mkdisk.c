@@ -580,6 +580,17 @@ int main(int argc, char **argv) {
 
     /* Populate from rootfs directory */
     h_populate_rootfs(rootfs_path, is64);
+    /* The self-hosted compiler searches /include/{libc,maynix}. Keep a
+     * single copy of the installed headers under /usr/include. */
+    int usr = h_find_child(0, "usr");
+    if (usr >= 0 && h_find_child(usr, "include") >= 0 && h_find_child(0, "include") < 0) {
+        const char target[] = "/usr/include";
+        int link = h_create_path("/include", FT_SYMLINK);
+        int blk = h_get_blk(link, 0);
+        g_ino[link].size = sizeof(target) - 1;
+        for (int i = 0; i < g_ino[link].size; i++)
+            g_mfs_disk[blk * SECTOR_WORDS + i] = target[i];
+    }
     for (int i = 0; i < g_file_meta_count; i++) {
         if (!g_file_meta[i].seen) {
             fprintf(stderr, "mkdisk: metadata path '%s' was not imported from rootfs\n",

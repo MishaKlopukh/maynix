@@ -7,10 +7,11 @@
 #define SMP_MAX_CORES    16
 #define SMP_CORE_TABLE   (SHRAM_BASE + 0x0020) /* 16 cores * 8 words = 0x80 */
 #define SMP_SHUTDOWN     (SHRAM_BASE + 0x00E0)
-#define SMP_PARENTS     (SHRAM_BASE + 0x00E2) /* 16 run-queue parent PIDs */
 #define SMP_NEXT_PID     (SHRAM_BASE + 0x00E1)
 #define SMP_RQ_BASE      (SHRAM_BASE + 0x0100) /* 16 slots * 16 words */
 #define SMP_RQ_SLOTS     16
+/* Keep all parent PIDs above the locks and wake mask at 0xE4..0xEC. */
+#define SMP_PARENTS      (SMP_RQ_BASE - SMP_RQ_SLOTS)
 
 /* Shared per-SMP-task context arena (0x1D800..0x1DBFF, 8 * 128w) */
 #define SMP_CTX_SH_OFF    0x1D800

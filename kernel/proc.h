@@ -21,6 +21,7 @@
 #define PROC_ZOMBIE   3
 #define PROC_STOPPED  4
 #define PROC_BLOCKED  5
+#define PROC_QUEUED   6  /* thread_spawn, awaiting thread_run */
 
 extern int  g_cur_pid;
 extern int  g_proc_high_pid;
@@ -64,6 +65,8 @@ void smp_wake_signal(int bit);
 int  proc_spawn(const char *name, int entry_addr);
 int  proc_spawn_prio(const char *name, int entry_addr, int prio);
 int  proc_spawn_ex(const char *name, int entry_addr, int prio, int sh_off);
+int  proc_spawn_thread(const char *name, int entry_addr, int task_slot);
+int  proc_thread_slot(int pid);
 void proc_run_preempt(int period);
 void proc_preempt_start(int period);
 void proc_preempt_stop(void);

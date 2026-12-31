@@ -10,12 +10,20 @@ hw_resource_t g_hw_resources[RES_MAX_DESCRIPTORS];
 int g_hw_resource_count;
 static int g_dma_caps[RES_MAX_UNITS];
 
+/* Per-core LRAM. The timer ISR also takes this non-recursive lock when
+ * consuming AP wakeups, so it must never interrupt a local lock holder. */
+static int res_saved_irq;
+
 void res_lock(void) {
+    int en = peek(MMIO_INT_ENABLE);
+    if (en) poke(MMIO_INT_ENABLE, 0);
+    res_saved_irq = en;
     while (peek(SHRAM_LOCK) != 0) {}
 }
 
 void res_unlock(void) {
     poke(SHRAM_LOCK, 0);
+    if (res_saved_irq) poke(MMIO_INT_ENABLE, res_saved_irq);
 }
 
 void klock_acquire(int addr) {

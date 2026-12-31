@@ -35,7 +35,7 @@
 #define PCB_STK_OFF    15
 #define PCB_NAME0      16 /* 4 words = 16 chars */
 #define PCB_PPID       20
-#define PCB_EXIT       21
+#define PCB_THREAD_TS  21 /* shared task slot + 1, zero for a process */
 #define PCB_WAKE       22
 #define PCB_STK_TOP    23
 #define PCB_WINB_OFF   24
@@ -232,7 +232,9 @@ int proc_count_sharing(int pid) {
     int cnt = 0, i;
     for (i = 1; i <= g_proc_high_pid; i++) {
         int s = pcb_rd_raw(i, PCB_STATE);
-        if (s != PROC_FREE && s != PROC_ZOMBIE && pcb_rd_raw(i, PCB_SH_OFF) == my_sh) cnt++;
+        /* The caller waiting in thread_run cannot service a pipe. */
+        if (s != PROC_FREE && s != PROC_ZOMBIE && pcb_rd_raw(i, PCB_THREAD_TS) &&
+            pcb_rd_raw(i, PCB_SH_OFF) == my_sh) cnt++;
     }
     if (proc_use_shram()) { vmm_map_win(SCRATCH_WIN, st, so); poke(0x0008, sm); }
     if (en) poke(MMIO_INT_ENABLE, 1);
@@ -418,7 +420,7 @@ void proc_wake_chan(int wchan) {
     if (en) poke(MMIO_INT_ENABLE, 1);
 }
 
-int proc_spawn_ex(const char *name, int entry_addr, int prio, int sh_off) {
+static int spawn_task(const char *name, int entry_addr, int prio, int sh_off, int thread_ts) {
     int maxp = proc_max();
     int en = peek(MMIO_INT_ENABLE);
     if (en) poke(MMIO_INT_ENABLE, 0);
@@ -462,16 +464,48 @@ int proc_spawn_ex(const char *name, int entry_addr, int prio, int sh_off) {
         pcb_wr_raw(pid, PCB_WCHAN, 0);
         pcb_wr_raw(pid, PCB_EXIT_SIG, 0);
         pcb_wr_raw(pid, PCB_PPID,    g_cur_pid);
-        pcb_wr_raw(pid, PCB_EXIT,    0);
+        pcb_wr_raw(pid, PCB_THREAD_TS, thread_ts);
         pcb_wr_raw(pid, PCB_WAKE,    0);
         pcb_wr_raw(pid, PCB_STK_TOP, sp_top);
-        pcb_wr_raw(pid, PCB_STATE,   PROC_RUNNABLE);
+        pcb_wr_raw(pid, PCB_STATE, thread_ts ? PROC_QUEUED : PROC_RUNNABLE);
         if (pid > g_proc_high_pid) g_proc_high_pid = pid;
     }
 
     if (proc_use_shram()) { vmm_map_win(SCRATCH_WIN, st, so); poke(0x0008, sm); }
     if (en) poke(MMIO_INT_ENABLE, 1);
     return pid;
+}
+
+int proc_spawn_ex(const char *name, int entry_addr, int prio, int sh_off) {
+    return spawn_task(name, entry_addr, prio, sh_off, 0);
+}
+
+int proc_spawn_thread(const char *name, int entry_addr, int task_slot) {
+    return spawn_task(name, entry_addr, PRIO_NORMAL, g_win_off[USER_WIN_A], task_slot + 1);
+}
+
+int proc_thread_slot(int pid) {
+    return pcb_rd(pid, PCB_THREAD_TS) - 1;
+}
+
+/* The console shell is already a scheduled process. Only start and join
+ * worker threads belonging to this caller, leaving init and peers intact. */
+static int thread_group(int start) {
+    int en = peek(MMIO_INT_ENABLE);
+    if (en) poke(MMIO_INT_ENABLE, 0);
+    int sm = peek(0x0008), st = g_win_tile[SCRATCH_WIN], so = g_win_off[SCRATCH_WIN];
+    if (proc_use_shram()) vmm_map_win(SCRATCH_WIN, TILE_SHRAM, PCB_SHRAM_BASE);
+    int count = 0, i;
+    for (i = 1; i <= g_proc_high_pid; i++) {
+        int state = pcb_rd_raw(i, PCB_STATE);
+        if (state == PROC_FREE || state == PROC_ZOMBIE ||
+            !pcb_rd_raw(i, PCB_THREAD_TS) || pcb_rd_raw(i, PCB_PPID) != g_cur_pid) continue;
+        if (start && state == PROC_QUEUED) pcb_wr_raw(i, PCB_STATE, PROC_RUNNABLE);
+        count++;
+    }
+    if (proc_use_shram()) { vmm_map_win(SCRATCH_WIN, st, so); poke(0x0008, sm); }
+    if (en) poke(MMIO_INT_ENABLE, 1);
+    return count;
 }
 
 int proc_spawn_prio(const char *name, int entry_addr, int prio) {
@@ -606,22 +640,22 @@ void proc_run_preempt(int period) {
     asm("    #_g_g_isr_ip ~> 0x3E");
     asm("_mx_isr_end:");
 
-    g_sched_irqs = 0;
-    g_sched_switches = 0;
-    g_cur_pid = 0;
-    pcb_wr(0, PCB_STATE, 1);
-    g_preempt_active = 1;
-    asm("    _mx_preempt_isr ~> 0x38");
-    poke(MMIO_INT_PEND, 1);
-    poke(MMIO_INT_PERIOD, period);
-    poke(MMIO_INT_ENABLE, 1);
-
-    while (proc_count_active() > 0) {}
-
-    poke(MMIO_INT_ENABLE, 0);
-    poke(MMIO_INT_PERIOD, 0);
-    poke(MMIO_INT_PEND, 1);
-    g_preempt_active = 0;
+    int active = g_preempt_active;
+    int old_period = peek(MMIO_INT_PERIOD);
+    if (!thread_group(1)) return;
+    if (active) {
+        if (period > 0) poke(MMIO_INT_PERIOD, period);
+    } else {
+        proc_set_sh_off(0, g_win_off[USER_WIN_A]);
+        proc_preempt_start(period > 0 ? period : 4000);
+    }
+    do { proc_yield(); } while (thread_group(0));
+    if (active) {
+        poke(MMIO_INT_PERIOD, old_period);
+    } else {
+        proc_preempt_stop();
+        proc_set_sh_off(0, 0);
+    }
 }
 
 void proc_preempt_start(int period) {
