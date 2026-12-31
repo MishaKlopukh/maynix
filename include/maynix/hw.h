@@ -43,6 +43,17 @@
 #define TILE_RNG      0xD40
 #define PORTAL_BITOP      7
 
+/* DMA tile registers, in words. */
+#define DMA_SRC       0
+#define DMA_DST       1
+#define DMA_LEN       2
+#define DMA_CMD       3
+#define DMA_BUSY      4
+#define DMA_SRC_TILE  6
+#define DMA_DST_TILE  7
+#define DMA_COPY      1
+#define DMA_FILL      2
+
 /* BITOP/Crypto tile register offsets (0xD00..0xD07) */
 #define BITOP_A           0x00
 #define BITOP_B           0x01

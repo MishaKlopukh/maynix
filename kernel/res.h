@@ -16,11 +16,12 @@
  *   +0..+7   : DIV[0..7]  owner PID (0=free)
  *   +8..+15  : FPU[0..7]  owner PID (0=free)
  *   +16..+23 : XALU[0..7] owner PID (0=free)
- *   +24      : DMA        owner PID (0=free)
+ *   +24..+31 : DMA[0..7]  owner PID (0=free)
  *   +32..+95 : Manifest descriptor leases (RES_MAX_DESCRIPTORS=64)
  *   +128..+135: BITOP[0..7] owner PID (0=free)
  */
 #define RES_POOL_BASE  (SHRAM_BASE + 0x0A00)
+#define RES_POOL_DMA   (RES_POOL_BASE + 24)
 #define RES_POOL_BITOP (RES_POOL_BASE + 128)
 #define RES_POOL_WORDS 136
 
@@ -53,6 +54,7 @@ void res_init(void);
 void res_core_attach(void);
 
 /* Atomic multi-resource provisioning for SMP tasks & userspace */
+int  res_acquire_dma(int caps, int owner);
 int  res_acquire_unit(int kind, int pid);
 void res_release_unit(int kind, int unit_idx, int pid);
 int  res_acquire_mask(int mask, int pid, int *out_div, int *out_fpu, int *out_xalu);

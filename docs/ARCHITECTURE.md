@@ -4,8 +4,8 @@
 ```
 Block Disk (maynix64.img / maynix32.img)
   LBA 0        : MXBT Boot Superblock (stage2 LBA/size/entry, kernel LBA/size/entry, MFS LBA=256)
-  LBA 1..3     : Stage-2 Bootloader (linked at 0xF800, stack 0xFFE0)
-  LBA 4..255   : MAYNIX 1.0 Kernel (linked at 0x0040, stack 0xFF00)
+  LBA 1..N     : Stage-2 Bootloader (linked at 0xF800, stack 0xFFE0)
+  LBA N+1..255 : Kernel area (actual start and size in MXBT)
   LBA 256..    : MFS3 Persistent Hierarchical Filesystem Partition
 ```
 1. **Stage-1 ROM (`boot/stage1_64.masm`, `boot/stage1_32.masm`)** loads at `0x0040`, verifies `MXBT` (`0x4D584254`), copies Stage-2 into `0xF800`, and jumps to `0xF800`.
@@ -15,6 +15,28 @@ MAYNIX uses compact portal 3 (`0xE60..0xE7F`) for System Control discovery
 and per-core boot blocks. Resource-aware `MXR2` programs may set requirement
 flag `2` to attach small hardware resources to portals `0..7` instead of
 consuming large mux windows; mappings are restored after execution.
+
+## DMA transfers
+
+Stage 2 checks the MSYS descriptors for copy and local RAM support before
+copying the disk buffer into core 0. It skips the MMIO words, the portal
+page, and the loader. Each sector must finish before the single block
+buffer can be reused.
+
+The four-core emulator and Verilator profiles use three controllers. The
+kernel launches one local RAM copy per secondary core in batches and releases
+each core from reset after its copy completes. Hardware with fewer controllers
+uses smaller batches. MFS3 uses DMA for sector transfers and executable
+payload chunks of at least 64 words in mapped shared RAM slots.
+
+Kernel transfers, resource manifests, and explicit leases share a pool of
+up to eight controllers. The driver saves and restores portal 4. Boot and
+filesystem copies fall back to CPU moves when no suitable unit is available.
+Explicit bank DMA calls return an error in that case.
+
+Run `make test-dma` with the updated Mayn2 emulator to check boot, leasing,
+disk I/O under contention, and bank transfers with 0, 1, 2, 3, and 8
+controllers on both word sizes.
 
 ## Muxer Window & Memory Bank Map (`include/maynix/hw.h`, `kernel/vmm.h`)
 Window size `WIN_SIZE` is architecture-scaled:
@@ -32,11 +54,21 @@ Window size `WIN_SIZE` is architecture-scaled:
 | Win 6 | `0x7000000000000` | `0x700000` | `0x100` (SHRAM) | NO | User stack |
 | Win 7 | `0x8000000000000` | `0x800000` | `0x800`/`0x900` | NO | Graphics / input |
 
-Shared RAM control regions below `0x20000`:
-- `0x18000..0x1BFFF`: 8 kernel pipe ring buffers (`2048w` each)
-- `0x1C000..0x1EFFF`: 8 spawn/argv staging slots (`1536w` each)
-- `0x1F000..0x1FFFF`: Userspace Window Manager shared state (`wm_state_t`, cleared in `ksys_init()`)
-- `0x00200..0x003FF`: Preemptive `SPAWN_PREEMPT` per-task argv staging (8 × `64w`)
+Shared RAM control regions below `0x20000` include the following.
+
+| Word offsets | Contents |
+| --- | --- |
+| `0x00200..0x003FF` | MFS3 index on machines with at least `0x140000` shared words. Smaller machines store preemptive task arguments here and keep the index in local RAM. |
+| `0x0FF00..0x0FFEA` | 235 process exit statuses, between the last cache slot and the lock |
+| `0x18000..0x1BFFF` | Eight kernel pipe buffers |
+| `0x1C000..0x1CFFF` | Eight spawn argument buffers |
+| `0x1D000..0x1DBFF` | Large preemptive task arguments and SMP task contexts |
+| `0x1DC00..0x1DE7F` | 235 PID and parent pairs, followed by the next synthetic PID |
+| `0x1DE80..0x1DFFF` | Executable slots, staging and bank ownership, core 0 request mailbox |
+| `0x1E000..0x1EFFF` | Four PTY buffers |
+| `0x1F000..0x1FFFF` | Window manager state |
+
+MFS3 uses 64 hash buckets to find cached blocks. A circular doubly linked list keeps the least recently used slot at its head. Replacement writes back a dirty victim before reusing its slot. The on-disk format is unchanged. Run `make test-mfs` to measure single-core boot and command ticks and check eviction, remount, and block reuse on private images for both architectures.
 
 On compact systems with less than 256K shared words, the cache uses 80 slots (`0x3000..0x7FFF`) and up to seven 4K-word user banks occupy `0x8000..0xEFFF`; MEX2 execution is disabled there. Larger systems use 207 cache slots (`0x3000..0xFEFF`). The 512-inode MFS3+ table occupies `0x1000..0x2FFF` (`32` disk sectors, `data_start=35`) with packed `mode`/`uid`/`gid` metadata, symlinks, named FIFOs, sparse reads, `ftruncate`, and superblock clean flag + checksum (`fsck`). The lock remains at `0xFFFF`. From 256K to 1.25M words, the top `0x8000` words hold worker images and the preceding `0x10000` words hold 4K-word banks. From 1.25M to 16M words, the top `0x20000` words hold worker images and the preceding `0x20000` words hold architecture-sized banks. Executable slots end before the bank pool.
 

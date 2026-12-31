@@ -86,87 +86,64 @@ void mfs_ino_set_name(int ino, const char *name) {
     }
 }
 
-/* Write-Back LRU Block Cache in SHRAM (MFS_WIN_BASE -> SHRAM MFS_CACHE_SH_OFF) */
-static int g_cache_blk_lram[MFS_CACHE_SLOTS];
-static int g_cache_dirty_lram[MFS_CACHE_SLOTS];
-static int g_cache_age_lram[MFS_CACHE_SLOTS];
-static int *g_cache_blk;
-static int *g_cache_dirty;
-static int *g_cache_age;
-static int g_cache_tick;
+/* The compact PTASK argv area is free on machines with large PTASKs.
+ * The index fits in 0x0200..0x03ff (2 * 207 + 64 + 4 = 482 words).
+ * Tag bits 0..15 hold the block, bit 16 is dirty, and bits 17..24 hold
+ * the next slot in the hash bucket. An unused tag is -1. The LRU links
+ * form a circular list, with previous and next in the low and high byte. */
+#define MFS_CACHE_META_SH (SHRAM_BASE + 0x0200)
+#define CACHE_BUCKETS 64
+#define CACHE_NONE 255
+#define CACHE_BLOCK 0xFFFF
+#define CACHE_DIRTY (1 << 16)
+#define CACHE_CHAIN 17
 
-#define MFS_SH_TICK_ADDR (MFS_CACHE_META_SH + 621)
-#define MFS_SH_USED_ADDR (MFS_CACHE_META_SH + 622)
-#define MFS_SH_DIRTY_ADDR (MFS_CACHE_META_SH + 623)
-#define MFS_SH_HINT_ADDR (MFS_CACHE_META_SH + 624)
+typedef struct {
+    int tag[MFS_CACHE_SLOTS];
+    int links[MFS_CACHE_SLOTS];
+    int bucket[CACHE_BUCKETS];
+    int oldest;
+    int used;
+    int dirty;
+    int hint;
+} mfs_cache_t;
+
+static mfs_cache_t g_cache_lram;
+static mfs_cache_t *g_cache;
 
 static void mfs_bind_meta(void) {
-    if (g_hw.shram_words >= 0x140000) {
-        g_cache_blk   = (int *)(MFS_CACHE_META_SH + 0);
-        g_cache_dirty = (int *)(MFS_CACHE_META_SH + 207);
-        g_cache_age   = (int *)(MFS_CACHE_META_SH + 414);
-    } else {
-        g_cache_blk   = g_cache_blk_lram;
-        g_cache_dirty = g_cache_dirty_lram;
-        g_cache_age   = g_cache_age_lram;
-    }
-}
-
-static int mfs_tick_inc(void) {
-    if (g_hw.shram_words >= 0x140000) {
-        int t = peek(MFS_SH_TICK_ADDR) + 1;
-        poke(MFS_SH_TICK_ADDR, t);
-        g_cache_tick = t;
-        return t;
-    }
-    return ++g_cache_tick;
-}
-
-static void mfs_tick_set(int v) {
-    g_cache_tick = v;
-    if (g_hw.shram_words >= 0x140000) poke(MFS_SH_TICK_ADDR, v);
+    if (g_hw.shram_words >= 0x140000) g_cache = (mfs_cache_t *)MFS_CACHE_META_SH;
+    else g_cache = &g_cache_lram;
 }
 
 static void mfs_used_set(int v) {
     g_mfs_used_blks = v;
-    if (g_hw.shram_words >= 0x140000) poke(MFS_SH_USED_ADDR, v);
+    g_cache->used = v;
 }
 
 static void mfs_used_add(int d) {
-    if (g_hw.shram_words >= 0x140000) {
-        int v = peek(MFS_SH_USED_ADDR) + d;
-        poke(MFS_SH_USED_ADDR, v);
-        g_mfs_used_blks = v;
-    } else {
-        g_mfs_used_blks += d;
-    }
+    mfs_used_set(g_cache->used + d);
 }
 
 int mfs_used_blks_get(void) {
-    if (g_hw.shram_words >= 0x140000) return peek(MFS_SH_USED_ADDR);
-    return g_mfs_used_blks;
+    return g_cache->used;
 }
 
 static void mfs_dirty_set(int v) {
     g_mfs_dirty = v;
-    if (g_hw.shram_words >= 0x140000) poke(MFS_SH_DIRTY_ADDR, v);
+    g_cache->dirty = v;
 }
 
 int mfs_is_dirty(void) {
-    if (g_hw.shram_words >= 0x140000) return peek(MFS_SH_DIRTY_ADDR);
-    return g_mfs_dirty;
+    return g_cache->dirty;
 }
 
-static int g_blk_hint;
-
 static int mfs_hint_get(void) {
-    if (g_hw.shram_words >= 0x140000) return peek(MFS_SH_HINT_ADDR);
-    return g_blk_hint;
+    return g_cache->hint;
 }
 
 static void mfs_hint_set(int v) {
-    g_blk_hint = v;
-    if (g_hw.shram_words >= 0x140000) poke(MFS_SH_HINT_ADDR, v);
+    g_cache->hint = v;
 }
 
 void mfs_ap_attach(void) {
@@ -189,8 +166,8 @@ static void disk_read_sector(int lba, int *dst) {
     poke(BLK_CMD, 1);
     int d = (int)dst;
     if (d >= MFS_WIN_BASE && d < MFS_WIN_BASE + MFS_CACHE_SLOTS * MFS_BLK_WORDS) {
-        drv_dma_tile_copy(TILE_BLK, 0x100, TILE_SHRAM, MFS_CACHE_SH_OFF + (d - MFS_WIN_BASE), MFS_BLK_WORDS);
-        return;
+        int off = MFS_CACHE_SH_OFF + (d - MFS_WIN_BASE);
+        if (drv_dma_tile_copy(TILE_BLK, 0x100, TILE_SHRAM, off, MFS_BLK_WORDS) == 0) return;
     }
     int i;
     for (i = 0; i < MFS_BLK_WORDS; i++) dst[i] = peek(BLK_BUF + i);
@@ -199,9 +176,12 @@ static void disk_read_sector(int lba, int *dst) {
 static void disk_write_sector(int lba, const int *src) {
     vmm_map_win(BLK_WIN, TILE_BLK, 0);
     int s = (int)src;
+    int copied = 0;
     if (s >= MFS_WIN_BASE && s < MFS_WIN_BASE + MFS_CACHE_SLOTS * MFS_BLK_WORDS) {
-        drv_dma_tile_copy(TILE_SHRAM, MFS_CACHE_SH_OFF + (s - MFS_WIN_BASE), TILE_BLK, 0x100, MFS_BLK_WORDS);
-    } else {
+        int off = MFS_CACHE_SH_OFF + (s - MFS_WIN_BASE);
+        copied = drv_dma_tile_copy(TILE_SHRAM, off, TILE_BLK, 0x100, MFS_BLK_WORDS) == 0;
+    }
+    if (!copied) {
         int i;
         for (i = 0; i < MFS_BLK_WORDS; i++) poke(BLK_BUF + i, src[i]);
     }
@@ -211,54 +191,83 @@ static void disk_write_sector(int lba, const int *src) {
 
 static void cache_init(void) {
     mfs_bind_meta();
-    int i;
-    for (i = 0; i < MFS_CACHE_SLOTS; i++) {
-        g_cache_blk[i] = -1;
-        g_cache_dirty[i] = 0;
-        g_cache_age[i] = 0;
+    int i, n = ACTIVE_CACHE_SLOTS;
+    for (i = 0; i < CACHE_BUCKETS; i++) g_cache->bucket[i] = CACHE_NONE;
+    for (i = 0; i < n; i++) {
+        int prev = i ? i - 1 : n - 1;
+        int next = i + 1 == n ? 0 : i + 1;
+        g_cache->tag[i] = -1;
+        g_cache->links[i] = prev | (next << 8);
     }
-    mfs_tick_set(1);
+    g_cache->oldest = 0;
+}
+
+/* Rotate the head on replacement. A hit in the middle must be spliced
+ * out and placed just before the head (the most recently used end). */
+static void cache_touch(int slot) {
+    int *links = g_cache->links;
+    int head = g_cache->oldest;
+    int next = links[slot] >> 8;
+    if (slot == head) {
+        g_cache->oldest = next;
+    } else if (next != head) {
+        int prev = links[slot] & 255;
+        int tail = links[head] & 255;
+        links[prev] = (links[prev] & 255) | (next << 8);
+        links[next] = (links[next] & ~255) | prev;
+        links[tail] = (links[tail] & 255) | (slot << 8);
+        links[head] = (links[head] & ~255) | slot;
+        links[slot] = tail | (head << 8);
+    }
+}
+
+static void cache_remove(int slot, int tag) {
+    int bucket = tag & (CACHE_BUCKETS - 1);
+    int i = g_cache->bucket[bucket];
+    if (i == slot) {
+        g_cache->bucket[bucket] = tag >> CACHE_CHAIN;
+    } else {
+        while ((g_cache->tag[i] >> CACHE_CHAIN) != slot) {
+            i = g_cache->tag[i] >> CACHE_CHAIN;
+        }
+        g_cache->tag[i] = (g_cache->tag[i] & (CACHE_BLOCK | CACHE_DIRTY)) |
+                          (tag & ~(CACHE_BLOCK | CACHE_DIRTY));
+    }
 }
 
 static int *cache_get(int rel_blk, int mark_dirty, int zero_new) {
     if (rel_blk < 0 || rel_blk >= g_mfs_total_blks) return (int *)0;
     if (!g_mfs_disk_mode) {
-        /* RAM-disk mode: direct 1:1 mapping into 96 SHRAM slots */
         if (rel_blk >= ACTIVE_CACHE_SLOTS) return (int *)0;
         int *p = cache_slot_ptr(rel_blk);
-        if (zero_new) { int i; for (i = 0; i < MFS_BLK_WORDS; i++) p[i] = 0; }
+        if (zero_new) k_memset(p, 0, MFS_BLK_WORDS);
         return p;
     }
 
-    int i, hit = -1, empty = -1, victim = 0, oldest = 0x3FFFFFFF;
-    for (i = 0; i < ACTIVE_CACHE_SLOTS; i++) {
-        if (g_cache_blk[i] == rel_blk) { hit = i; break; }
-        if (g_cache_blk[i] < 0 && empty < 0) empty = i;
-        if (g_cache_age[i] < oldest) { oldest = g_cache_age[i]; victim = i; }
+    int bucket = rel_blk & (CACHE_BUCKETS - 1);
+    int slot = g_cache->bucket[bucket];
+    while (slot != CACHE_NONE) {
+        int tag = g_cache->tag[slot];
+        if ((tag & CACHE_BLOCK) == rel_blk) break;
+        slot = tag >> CACHE_CHAIN;
     }
-    if (hit >= 0) {
-        g_cache_age[hit] = mfs_tick_inc();
-        if (mark_dirty) g_cache_dirty[hit] = 1;
-        int *p = cache_slot_ptr(hit);
-        if (zero_new) { for (i = 0; i < MFS_BLK_WORDS; i++) p[i] = 0; }
-        return p;
-    }
-    int slot = (empty >= 0) ? empty : victim;
-    if (g_cache_blk[slot] >= 0 && g_cache_dirty[slot]) {
-        int *oldp = cache_slot_ptr(slot);
-        disk_write_sector(g_boot_mfs_lba + g_cache_blk[slot], oldp);
-        g_cache_dirty[slot] = 0;
-    }
+
+    int miss = slot == CACHE_NONE;
+    if (miss) slot = g_cache->oldest;
     int *p = cache_slot_ptr(slot);
-    if (zero_new) {
-        for (i = 0; i < MFS_BLK_WORDS; i++) p[i] = 0;
-        g_cache_dirty[slot] = 1;
-    } else {
-        disk_read_sector(g_boot_mfs_lba + rel_blk, p);
-        g_cache_dirty[slot] = mark_dirty ? 1 : 0;
+    if (miss) {
+        int old = g_cache->tag[slot];
+        if (old >= 0) {
+            if (old & CACHE_DIRTY) disk_write_sector(g_boot_mfs_lba + (old & CACHE_BLOCK), p);
+            cache_remove(slot, old);
+        }
+        if (!zero_new) disk_read_sector(g_boot_mfs_lba + rel_blk, p);
+        g_cache->tag[slot] = rel_blk | (g_cache->bucket[bucket] << CACHE_CHAIN);
+        g_cache->bucket[bucket] = slot;
     }
-    g_cache_blk[slot] = rel_blk;
-    g_cache_age[slot] = mfs_tick_inc();
+    cache_touch(slot);
+    if (zero_new) k_memset(p, 0, MFS_BLK_WORDS);
+    if (mark_dirty || zero_new) g_cache->tag[slot] |= CACHE_DIRTY;
     return p;
 }
 
@@ -510,7 +519,9 @@ int mfs_truncate_len(int ino, int new_size) {
     return 0;
 }
 
-int mfs_read_at(int ino, int off, int *out, int len) {
+/* DMA uses physical SHRAM offsets. Only the executable loader supplies
+ * a known slot mapping. Ordinary reads retain their virtual pointers. */
+static int mfs_read_words(int ino, int off, int *out, int len, int dst_sh) {
     if (ino <= 0 || ino >= MFS_MAX_INODES || !g_inodes[ino].used) return -1;
     int sz = g_inodes[ino].size;
     if (off >= sz || len <= 0) return 0;
@@ -531,11 +542,25 @@ int mfs_read_at(int ino, int off, int *out, int len) {
         }
         int *p = cache_get(phys, 0, 0);
         if (!p) break;
-        int k;
-        for (k = 0; k < chunk; k++) out[done + k] = p[boff + k];
+        int src_sh = MFS_CACHE_SH_OFF + ((int)p - MFS_WIN_BASE) + boff;
+        if (dst_sh < 0 || chunk < 64 || drv_dma_copy(src_sh, dst_sh + done, chunk) < 0) {
+            int k;
+            for (k = 0; k < chunk; k++) out[done + k] = p[boff + k];
+        }
         done += chunk;
     }
     return done;
+}
+
+int mfs_read_at(int ino, int off, int *out, int len) {
+    return mfs_read_words(ino, off, out, len, -1);
+}
+
+int mfs_read_slot(int ino, int off, int slot_pos, int len) {
+    int dst = g_win_off[USER_WIN_A] + slot_pos;
+    if (g_win_tile[USER_WIN_A] != TILE_SHRAM || slot_pos < 0 || len < 0 ||
+        dst < 0 || dst > g_hw.shram_words - len) return -1;
+    return mfs_read_words(ino, off, (int *)(USER_WIN_A_BASE + slot_pos), len, dst);
 }
 
 int mfs_write_at(int ino, int off, const int *in, int len) {
@@ -652,13 +677,27 @@ static int mfs_alloc_inode(void) {
     return -1;
 }
 
+/* Per-core hints need no invalidation. Always recheck the live inode,
+ * including its parent and full name, after rename, unlink or reuse. */
+static int g_child_hint[64];
+
 static int mfs_find_child(int dir_ino, const char *name) {
-    int i;
+    int key = dir_ino, i;
+    for (i = 0; name[i]; i++) key = (key * 33 + name[i]) & 63;
+    int hint = g_child_hint[key];
     char nm[MFS_NAME_MAX];
+    if (hint > 0 && g_inodes[hint].used && g_inodes[hint].parent == dir_ino) {
+        mfs_ino_get_name(hint, nm);
+        if (k_strcmp(nm, name) == 0) return hint;
+    }
     for (i = 1; i < MFS_MAX_INODES; i++) {
-        if (g_inodes[i].used && g_inodes[i].parent == dir_ino) {
+        if (g_inodes[i].used && g_inodes[i].parent == dir_ino &&
+            ((g_inodes[i].name_w[0] >> 24) & 255) == name[0]) {
             mfs_ino_get_name(i, nm);
-            if (k_strcmp(nm, name) == 0) return i;
+            if (k_strcmp(nm, name) == 0) {
+                g_child_hint[key] = i;
+                return i;
+            }
         }
     }
     return -1;
@@ -994,6 +1033,10 @@ int mfs_fsck(int repair, fsck_info_t *out) {
 
     int lim = g_mfs_disk_mode ? g_mfs_total_blks : ACTIVE_CACHE_SLOTS;
     for (i = 0; i < lim; i++) {
+        if ((i & 31) == 0 && g_fsck_bmp[i >> 5] == g_bmp[i >> 5]) {
+            i += 31;
+            continue;
+        }
         int want = (g_fsck_bmp[i >> 5] >> (i & 31)) & 1;
         int have = bmp_is_set(i);
         if (want != have) {
@@ -1022,11 +1065,12 @@ int mfs_sync(void) {
     int i, k;
 
     /* 1. Flush all dirty cached data blocks */
-    for (i = 0; i < MFS_CACHE_SLOTS; i++) {
-        if (g_cache_blk[i] >= 0 && g_cache_dirty[i]) {
+    for (i = 0; i < ACTIVE_CACHE_SLOTS; i++) {
+        int tag = g_cache->tag[i];
+        if (tag >= 0 && (tag & CACHE_DIRTY)) {
             int *p = cache_slot_ptr(i);
-            disk_write_sector(base + g_cache_blk[i], p);
-            g_cache_dirty[i] = 0;
+            disk_write_sector(base + (tag & CACHE_BLOCK), p);
+            g_cache->tag[i] = tag & ~CACHE_DIRTY;
         }
     }
 
@@ -1120,7 +1164,14 @@ int mfs_mount(void) {
         for (i = 0; i < MFS_BLK_WORDS; i++) g_bmp[bsec * MFS_BLK_WORDS + i] = sb[i];
     }
     int ub = 0;
-    for (i = 0; i < g_mfs_total_blks; i++) if (bmp_is_set(i)) ub++;
+    /* Count full bitmap words in one step, including on MAYN64 where
+     * only the low 32 bits of a bitmap word are significant. */
+    for (i = 0; i + 32 <= g_mfs_total_blks; i += 32) {
+        unsigned int bits = g_bmp[i >> 5] & 0xFFFFFFFF;
+        if (bits == 0xFFFFFFFF) ub += 32;
+        else while (bits) { bits &= bits - 1; ub++; }
+    }
+    for (; i < g_mfs_total_blks; i++) if (bmp_is_set(i)) ub++;
     mfs_used_set(ub);
     mfs_hint_set(g_mfs_data_start);
 
@@ -1144,7 +1195,6 @@ int mfs_mount(void) {
                 mfs_ino_set_name(0, "/");
                 continue;
             }
-            inode_clear(ino);
             g_inodes[ino].used      = 1;
             g_inodes[ino].type      = sb[off + 1];
             g_inodes[ino].parent    = sb[off + 2];
@@ -1176,14 +1226,15 @@ void mfs_init_root(void) {
     g_mfs_unclean    = 0;
     g_mfs_sync_gen   = 0;
     int i;
-    for (i = 0; i < MFS_MAX_INODES; i++) inode_clear(i);
-    for (i = 0; i < MFS_BMP_WORDS; i++) g_bmp[i] = 0;
-    cache_init();
+    inode_clear(0);
 
     /* Auto-mount pre-formatted or persisted MFS3 volume from Block Disk! */
     if (mfs_mount() >= 0) return;
 
-    /* Fallback: initialize fresh MFS3 in RAM-disk mode (for diskless Verilator RTL) */
+    /* Only fresh volumes need a blank bitmap and empty inode table here. */
+    for (i = 1; i < MFS_MAX_INODES; i++) inode_clear(i);
+    for (i = 0; i < MFS_BMP_WORDS; i++) g_bmp[i] = 0;
+    cache_init();
     g_mfs_disk_mode  = (g_boot_mfs_lba > 0 && (g_boot_tiles & 2)) ? 1 : 0;
     g_mfs_total_blks = g_mfs_disk_mode ? MFS_DISK_BLKS : ACTIVE_CACHE_SLOTS;
     mfs_used_set(0);

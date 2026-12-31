@@ -13,6 +13,7 @@
  * ============================================================================ */
 
 #include "../include/maynix/hw.h"
+#include "../include/maynix/hwinfo.h"
 
 #define BLK_LBA    (BLK_BASE + 0)
 #define BLK_CMD    (BLK_BASE + 1)
@@ -37,7 +38,7 @@ static void s2_putint(int n) {
 }
 
 /* Probe which hardware tiles respond on the SoC */
-static int s2_probe_tiles(void) {
+static int s2_probe_tiles(int *dma_tile) {
     int mask = 0;
     /* Bit 0: SHRAM (0x100) */
     mux_map(SHRAM_WIN, TILE_SHRAM, 0);
@@ -50,10 +51,24 @@ static int s2_probe_tiles(void) {
     poke(BLK_CMD, 1);
     if (peek(BLK_STATUS) == 0 && peek(BLK_BUF + 0) == MXBT_MAGIC) mask |= 2;
 
-    /* Bit 2: DMA (0x500) */
-    mux_map(SCRATCH_WIN, TILE_DMA, 0);
-    poke(SCRATCH_BASE + 0, 0x100);
-    if (peek(SCRATCH_BASE + 0) == 0x100) mask |= 4;
+    /* Only issue a local RAM transfer when the fabric advertises the
+     * route. A controller on a shared-RAM-only fabric cannot reach tile 0. */
+    *dma_tile = 0;
+    mux_map(SCRATCH_WIN, TILE_SYSCTRL, 0);
+    if (peek(SCRATCH_BASE + SYS_MAGIC) == MSYS_MAGIC) {
+        int n = peek(SCRATCH_BASE + SYS_RESOURCE_COUNT);
+        int i;
+        for (i = 0; i < n; i++) {
+            int d = SCRATCH_BASE + SYS_RESOURCE_BASE + i * SYS_RESOURCE_STRIDE;
+            if (peek(d) != MAYN_RES_DMA) continue;
+            mask |= 4;
+            int caps = peek(d + 3);
+            if ((caps & (DMA_CAP_COPY | DMA_CAP_LRAM)) == (DMA_CAP_COPY | DMA_CAP_LRAM)) {
+                *dma_tile = peek(d + 2);
+                break;
+            }
+        }
+    }
 
     /* Bit 3: DIV (0x600) */
     mux_map(SCRATCH_WIN, TILE_DIV, 0);
@@ -77,7 +92,8 @@ int main(void) {
     int t0 = hw_cycles();
     int is64 = hw_is_64bit();
     int ncores = hw_core_count();
-    int tmask = s2_probe_tiles();
+    int dma_tile;
+    int tmask = s2_probe_tiles(&dma_tile);
 
     /* Read Sector 0 (MXBT Boot Superblock) */
     mux_map(BLK_WIN, TILE_BLK, 0);
@@ -93,20 +109,37 @@ int main(void) {
     int kern_entry = peek(BLK_BUF + 8);
     int mfs_lba    = peek(BLK_BUF + 9);
 
-    /* Load kernel sectors into LRAM 0x0000.. (skipping MMIO 0x0000..0x003F) */
+    /* Skip MMIO, the compact portal page and the running loader. The
+     * block device has one buffer, so complete each copy before refilling. */
+    if (dma_tile) {
+        mux_map(SCRATCH_WIN, dma_tile, 0);
+        if (peek(SCRATCH_BASE + DMA_BUSY)) dma_tile = 0;
+    }
+    if (dma_tile) {
+        poke(SCRATCH_BASE + DMA_SRC_TILE, TILE_BLK);
+        poke(SCRATCH_BASE + DMA_DST_TILE, 0);
+    }
     int sec;
-    int dst = 0;
-    for (sec = 0; sec < kern_secs; sec++) {
+    for (sec = 0; sec < kern_secs && sec < 0xF8; sec++) {
+        if (sec == 0x0E) continue;
         poke(BLK_LBA, kern_lba + sec);
         poke(BLK_CMD, 1);
-        int w;
-        for (w = 0; w < 256; w++) {
-            int val = peek(BLK_BUF + w);
-            if (dst >= 0x40 && (dst < 0x0E00 || dst >= 0x0F00) && dst < 0xF800) {
-                poke(dst, val);
-            }
-            dst++;
+        int start = sec == 0 ? 0x40 : 0;
+        int dst = sec << 8;
+        if (dma_tile) {
+            poke(SCRATCH_BASE + DMA_SRC, 0x100 + start);
+            poke(SCRATCH_BASE + DMA_DST, dst + start);
+            poke(SCRATCH_BASE + DMA_LEN, 256 - start);
+            poke(SCRATCH_BASE + DMA_CMD, DMA_COPY);
+            while (peek(SCRATCH_BASE + DMA_BUSY)) {}
+        } else {
+            int w;
+            for (w = start; w < 256; w++) poke(dst + w, peek(BLK_BUF + w));
         }
+    }
+    if (dma_tile) {
+        poke(SCRATCH_BASE + DMA_SRC_TILE, TILE_SHRAM);
+        poke(SCRATCH_BASE + DMA_DST_TILE, TILE_SHRAM);
     }
 
     /* Populate boot_info_t in SHRAM[0x0000..0x000F] */

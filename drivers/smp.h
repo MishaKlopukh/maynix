@@ -21,7 +21,7 @@
 #define SMP_CTX_F_NOWAIT  2
 
 /* Core 0 spawn relay mailbox (0x1DFF0..0x1DFFF, 16w) */
-#define SMP_REAP_BASE     (SHRAM_BASE + 0x1DC00) /* 16 shared exit records * 4w */
+#define SMP_REAP_BASE     (SHRAM_BASE + 0x1DC00) /* PID and parent pairs, then synthetic PID counter */
 #define C0REQ_BASE        (SHRAM_BASE + 0x1DFF0)
 
 /* Core states */

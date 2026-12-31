@@ -25,6 +25,11 @@
 #define MAYN_RES_RNG      0x000E
 #define MAYN_RES_VENDOR_BASE 0x8000
 
+/* DMA descriptor capabilities. Local RAM is addressed by core ID. */
+#define DMA_CAP_COPY       1
+#define DMA_CAP_FILL       2
+#define DMA_CAP_LRAM       4
+
 #define MAYN_RES_EXCLUSIVE 1
 #define MAYN_RES_SHARED    2
 #define MAYN_RES_SYSTEM    4
@@ -58,7 +63,7 @@ typedef struct {
     int n_divs;
     int n_fpus;
     int n_xalus;
-    int has_dma;
+    int has_dma;       /* Number of DMA controllers */
     int has_fb;
     int has_ps2;
     int has_eth;

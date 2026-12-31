@@ -10,16 +10,11 @@
 /* ============================================================================
  * MFS3 — Block-Allocated Disk Filesystem with SHRAM Write-Back Block Cache
  *
- *   Disk Layout (starting at g_boot_mfs_lba, default LBA 256, 3072 blocks = 768Kw):
- *     +0       : Superblock ("MFS3", total_blks, bmp_lba=1, ino_lba=2, data_lba=18, max_ino=256)
- *     +1       : Block Allocation Bitmap (1 bit/block, 192 words = 3072 blocks)
- *     +2..+17  : Inode Table (256 inodes * 16 words = 4096 words = 16 blocks)
- *     +18..    : Data Blocks (256w/blk; 5 direct + 2 indirect = 517 blks = 132,352w/file!)
- *
- *   SHRAM Layout:
- *     Bank 1 (0x11000..0x11FFF): Live 256-inode table (4096w — zero kernel LRAM!)
- *     Banks 2..7 (MFS_WIN_BASE = 0x50000): 96-slot Write-Back LRU Block Cache (24Kw)
- *   On diskless RTL, automatically operates as a 96-block (24Kw) RAM disk!
+ *   A sector contains 256 words. The superblock, bitmap and inode table
+ *   occupy the first 35 sectors. Inodes have five direct pointers, one
+ *   single indirect pointer and one double indirect pointer.
+ *   Compact machines use 80 cache slots, larger ones use 207. Diskless
+ *   machines use the same space as a directly mapped RAM disk.
  * ============================================================================ */
 
 #define MFS_MAX_INODES   512
@@ -79,6 +74,7 @@ int  mfs_ino_mode(int ino);
 int  mfs_ino_uid(int ino);
 int  mfs_ino_gid(int ino);
 
+int  mfs_read_slot(int ino, int off, int slot_pos, int len);
 int  mfs_read_at(int ino, int off, int *out, int len);
 int  mfs_write_at(int ino, int off, const int *in, int len);
 int  mfs_read_bytes(int ino, int off, char *out, int len);
@@ -100,7 +96,6 @@ int  mfs_append_text(int ino, const char *text);
 int  mfs_unlink(int start_dir, const char *path);
 int  mfs_rename(int start_dir, const char *oldp, const char *newp);
 void mfs_pwd_str(int dir_ino, char *out);
-#define MFS_CACHE_META_SH (SHRAM_BASE + 0x1DC00) /* 640w: blk[207], dirty[207], age[207], scalars */
 
 int  mfs_sync(void);
 int  mfs_mount(void);

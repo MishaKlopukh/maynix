@@ -115,11 +115,11 @@ $(BUILD)/stage1_64.bin: boot/stage1_64.masm $(AS_MAYN) | $(BUILD)
 $(BUILD)/stage1_32.bin: boot/stage1_32.masm $(AS_MAYN) | $(BUILD)
 	$(AS_MAYN) -32 -o $@ boot/stage1_32.masm
 
-$(BUILD)/stage2_64.bin: boot/stage2.c include/maynix/hw.h $(CC_MAYN) $(OBJ)/crt0.64.mo $(LD_MAYN) | $(BUILD)
+$(BUILD)/stage2_64.bin: boot/stage2.c include/maynix/hw.h include/maynix/hwinfo.h $(CC_MAYN) $(OBJ)/crt0.64.mo $(LD_MAYN) | $(BUILD)
 	$(CC_MAYN) -m64 -O2 -c -Iinclude/libc -Iinclude/maynix -o $(OBJ)/stage2.64.mo boot/stage2.c
 	$(LD_MAYN) -64 --org 0xF800 --entry _start -o $@ $(OBJ)/crt0.64.mo $(OBJ)/stage2.64.mo
 
-$(BUILD)/stage2_32.bin: boot/stage2.c include/maynix/hw.h $(CC_MAYN) $(OBJ)/crt0.32.mo $(LD_MAYN) | $(BUILD)
+$(BUILD)/stage2_32.bin: boot/stage2.c include/maynix/hw.h include/maynix/hwinfo.h $(CC_MAYN) $(OBJ)/crt0.32.mo $(LD_MAYN) | $(BUILD)
 	$(CC_MAYN) -m32 -O2 -c -Iinclude/libc -Iinclude/maynix -o $(OBJ)/stage2.32.mo boot/stage2.c
 	$(LD_MAYN) -32 --org 0xF800 --entry _start -o $@ $(OBJ)/crt0.32.mo $(OBJ)/stage2.32.mo
 
@@ -504,6 +504,16 @@ test-apps: $(CC_MAYN) $(LD_MAYN) | $(OBJ)
 		$(LD_MAYN) -32 -f mexe --org 0x600000 --entry _mexe_entry -o $(BUILD)/app_$${app}32.mexe $(OBJ)/apps/$$app.32.mo; \
 	done
 
+$(BUILD)/test_mfs64.mexe: $(OBJ)/tests/mfs_cache.64.sh.mo $(SH_LIB_OBJS64) $(LD_MAYN)
+	$(LD_MAYN) -64 -f mexe --org 0x6000000000000 --entry _mexe_entry -o $@ $(filter %.mo,$^)
+
+$(BUILD)/test_mfs32.mexe: $(OBJ)/tests/mfs_cache.32.sh.mo $(SH_LIB_OBJS32) $(LD_MAYN)
+	$(LD_MAYN) -32 -f mexe --org 0x600000 --entry _mexe_entry -o $@ $(filter %.mo,$^)
+
+.PHONY: test-mfs test-dma
+test-mfs test-dma: all $(BUILD)/test_mfs64.mexe $(BUILD)/test_mfs32.mexe
+	bash tools/test_mfs.sh "$@" "$(EMU64)" "$(EMU64_CFG)" "$(EMU32)" "$(EMU32_CFG)"
+
 test-emu: all
 	@cp $(BUILD)/maynix64.img $(BUILD)/test64.img
 	@cp $(BUILD)/maynix32.img $(BUILD)/test32.img
@@ -681,7 +691,7 @@ test-smallweb: all
 	$(BUILD)/test_smallweb
 	bash tools/test_smallweb.sh
 
-test: test-apps test-emu test-sh test-net test-rtl test-mdb test-browser test-smallweb test-remote-proto
+test: test-apps test-mfs test-dma test-emu test-sh test-net test-rtl test-mdb test-browser test-smallweb test-remote-proto
 
 clean:
 	rm -rf $(BUILD)

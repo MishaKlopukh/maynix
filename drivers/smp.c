@@ -9,6 +9,7 @@
  * ============================================================================ */
 
 #include "smp.h"
+#include "dma.h"
 #include "../include/maynix/exec.h"
 #include "../kernel/vmm.h"
 #include "../kernel/res.h"
@@ -87,18 +88,34 @@ void drv_smp_boot_all(void) {
     int klen = g_boot_kern_words;
     if (klen > 0xF800) klen = 0xF800;
 
-    int cid;
-    for (cid = 1; cid < nc; cid++) {
-        int p = core_portal(cid);
-        poke(p + CCTRL_RST, 1);
-        poke(p + CCTRL_LOAD_ADDR, 0);
-        poke(p + CCTRL_LOAD_DATA, 0x0F00); /* _start entry above compact portals */
-        poke(p + CCTRL_LOAD_ADDR, 0x0F00);
-        int addr;
-        for (addr = 0x0F00; addr < klen; addr++) {
-            poke(p + CCTRL_LOAD_DATA, peek(addr));
+    /* Keep each AP in reset until its private copy is complete. Start a
+     * batch before waiting so independent controllers can run in parallel. */
+    int width = g_hw.has_dma;
+    if (width < 1) width = 1;
+    if (width > RES_MAX_UNITS) width = RES_MAX_UNITS;
+    int cid, units[RES_MAX_UNITS];
+    for (cid = 1; cid < nc; cid += width) {
+        int count = nc - cid;
+        if (count > width) count = width;
+        for (i = 0; i < count; i++) {
+            int target = cid + i;
+            int p = core_portal(target);
+            poke(p + CCTRL_RST, 1);
+            poke(p + CCTRL_LOAD_ADDR, 0);
+            poke(p + CCTRL_LOAD_DATA, 0x0F00);
+            units[i] = drv_dma_start_copy(0, 0x0F00, target, 0x0F00, klen - 0x0F00);
+            if (units[i] < 0) {
+                poke(p + CCTRL_LOAD_ADDR, 0x0F00);
+                int addr;
+                for (addr = 0x0F00; addr < klen; addr++)
+                    poke(p + CCTRL_LOAD_DATA, peek(addr));
+            }
         }
-        poke(p + CCTRL_RST, 0);
+        for (i = 0; i < count; i++) {
+            if (units[i] >= 0) drv_dma_finish(units[i]);
+            int p = core_portal(cid + i);
+            poke(p + CCTRL_RST, 0);
+        }
     }
 
     /* Wait briefly for APs to come online */

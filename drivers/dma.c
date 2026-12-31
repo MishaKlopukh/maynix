@@ -2,48 +2,65 @@
 #include "../kernel/vmm.h"
 #include "../kernel/res.h"
 
-#define DMA_PORTAL_BASE (0x0E00 + PORTAL_DMA * 32)
+#define DMA_PORTAL_BASE (PORTAL_BASE + PORTAL_DMA * PORTAL_WORDS)
+/* A process exiting on another core must not release an in-flight copy. */
+#define DMA_OWNER (0x20000000 + hw_core_id())
 
-void drv_dma_wait(void) {
-    while (peek(DMA_PORTAL_BASE + 4) != 0) {}
-}
-
-void drv_dma_fill(int dst_shram_off, int len, int val) {
-    int owner = hw_core_id() + 1;
-    int unit = res_acquire_unit(6, owner);
-    if (unit < 0) unit = 0;
+static int dma_start(int cmd, int src_tile, int src, int dst_tile, int dst, int len) {
+    if (len <= 0) return -1;
+    int caps = cmd == DMA_COPY ? DMA_CAP_COPY : DMA_CAP_FILL;
+    if (src_tile < TILE_SHRAM || dst_tile < TILE_SHRAM) caps |= DMA_CAP_LRAM;
+    int unit = res_acquire_dma(caps, DMA_OWNER);
+    if (unit < 0) return -1;
+    int saved = portal_cfg_get(PORTAL_DMA);
     portal_map(PORTAL_DMA, TILE_DMA + unit, 0);
-    poke(DMA_PORTAL_BASE + 0, val);
-    poke(DMA_PORTAL_BASE + 1, dst_shram_off);
-    poke(DMA_PORTAL_BASE + 2, len);
-    poke(DMA_PORTAL_BASE + 3, 2);
-    drv_dma_wait();
-    portal_unmap(PORTAL_DMA);
-    res_release_unit(6, unit, owner);
+    if (peek(DMA_PORTAL_BASE + DMA_BUSY)) {
+        portal_cfg_set(PORTAL_DMA, saved);
+        res_release_unit(R_KIND_DMA, unit, DMA_OWNER);
+        return -1;
+    }
+    poke(DMA_PORTAL_BASE + DMA_SRC_TILE, src_tile);
+    poke(DMA_PORTAL_BASE + DMA_DST_TILE, dst_tile);
+    poke(DMA_PORTAL_BASE + DMA_SRC, src);
+    poke(DMA_PORTAL_BASE + DMA_DST, dst);
+    poke(DMA_PORTAL_BASE + DMA_LEN, len);
+    poke(DMA_PORTAL_BASE + DMA_CMD, cmd);
+    portal_cfg_set(PORTAL_DMA, saved);
+    return unit;
 }
 
-void drv_dma_tile_copy(int src_tile, int src_off, int dst_tile, int dst_off, int len) {
-    int owner = hw_core_id() + 1;
-    int unit = res_acquire_unit(6, owner);
-    if (unit < 0) unit = 0;
+int drv_dma_start_copy(int src_tile, int src_off, int dst_tile, int dst_off, int len) {
+    return dma_start(DMA_COPY, src_tile, src_off, dst_tile, dst_off, len);
+}
+
+void drv_dma_finish(int unit) {
+    int saved = portal_cfg_get(PORTAL_DMA);
     portal_map(PORTAL_DMA, TILE_DMA + unit, 0);
-    poke(DMA_PORTAL_BASE + 6, src_tile);
-    poke(DMA_PORTAL_BASE + 7, dst_tile);
-    poke(DMA_PORTAL_BASE + 0, src_off);
-    poke(DMA_PORTAL_BASE + 1, dst_off);
-    poke(DMA_PORTAL_BASE + 2, len);
-    poke(DMA_PORTAL_BASE + 3, 1);
-    drv_dma_wait();
-    poke(DMA_PORTAL_BASE + 6, TILE_SHRAM);
-    poke(DMA_PORTAL_BASE + 7, TILE_SHRAM);
-    portal_unmap(PORTAL_DMA);
-    res_release_unit(6, unit, owner);
+    while (peek(DMA_PORTAL_BASE + DMA_BUSY)) {}
+    poke(DMA_PORTAL_BASE + DMA_SRC_TILE, TILE_SHRAM);
+    poke(DMA_PORTAL_BASE + DMA_DST_TILE, TILE_SHRAM);
+    portal_cfg_set(PORTAL_DMA, saved);
+    res_release_unit(R_KIND_DMA, unit, DMA_OWNER);
 }
 
-void drv_dma_copy(int src_shram_off, int dst_shram_off, int len) {
-    drv_dma_tile_copy(TILE_SHRAM, src_shram_off, TILE_SHRAM, dst_shram_off, len);
+int drv_dma_fill(int dst_shram_off, int len, int val) {
+    int unit = dma_start(DMA_FILL, TILE_SHRAM, val, TILE_SHRAM, dst_shram_off, len);
+    if (unit < 0) return -1;
+    drv_dma_finish(unit);
+    return 0;
 }
 
-void drv_dma_bank_copy(int src_bank, int dst_bank, int words) {
-    drv_dma_copy(vmm_bank_sh_off(src_bank), vmm_bank_sh_off(dst_bank), words);
+int drv_dma_tile_copy(int src_tile, int src_off, int dst_tile, int dst_off, int len) {
+    int unit = drv_dma_start_copy(src_tile, src_off, dst_tile, dst_off, len);
+    if (unit < 0) return -1;
+    drv_dma_finish(unit);
+    return 0;
+}
+
+int drv_dma_copy(int src_shram_off, int dst_shram_off, int len) {
+    return drv_dma_tile_copy(TILE_SHRAM, src_shram_off, TILE_SHRAM, dst_shram_off, len);
+}
+
+int drv_dma_bank_copy(int src_bank, int dst_bank, int words) {
+    return drv_dma_copy(vmm_bank_sh_off(src_bank), vmm_bank_sh_off(dst_bank), words);
 }

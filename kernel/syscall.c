@@ -33,7 +33,7 @@ static int g_gfx_bg;
  *   0x1C000..0x1CFFF : 8 spawn/argv staging slots (512w each = 4Kw)
  *   0x1D000..0x1D7FF : 8 preemptive PTASK argv arenas (256w each = 2Kw)
  *   0x1D800..0x1DBFF : 8 SMP task context slots (128w each = 1Kw)
- *   0x1DC00..0x1DE7F : MFS3 shared cache metadata (640w)
+ *   0x1DC00..0x1DE7F : exit records and next synthetic PID
  *   0x1DE80..0x1DFFF : shared MEX2/stage/bank_owner/C0REQ tables (384w)
  *   0x1E000..0x1EFFF : 4 PTY blocks (1024w each: [0..10]=meta, [16..143]=in, [144..1023]=out)
  *   0x1F000..0x1FFFF : userspace Window Manager shared state (4Kw) */
@@ -164,13 +164,17 @@ static int  g_pty_cols[MAX_PTYS];
 static int  g_pty_rows[MAX_PTYS];
 static int  g_pty_eof[MAX_PTYS];
 
-/* Reaped foreground / synthetic background / preemptive exit status table */
+/* Keep all 235 records below MEX2_PID_SH. PID zero denotes a free entry.
+ * Status words fit between the last cache block and the SRAM lock. */
 #define REAP_MAX 235
-#define REAP_NEXT_PID (SMP_REAP_BASE + REAP_MAX * 4)
-#define REAP_PID(i)    peek(SMP_REAP_BASE + (i) * 4 + 0)
-#define REAP_STATUS(i) peek(SMP_REAP_BASE + (i) * 4 + 1)
-#define REAP_PARENT(i) peek(SMP_REAP_BASE + (i) * 4 + 2)
-#define REAP_VALID(i)  peek(SMP_REAP_BASE + (i) * 4 + 3)
+#define REAP_NEXT_PID (SMP_REAP_BASE + REAP_MAX * 2)
+#define REAP_PID_ADDR(i)    (SMP_REAP_BASE + (i) * 2)
+#define REAP_PARENT_ADDR(i) (REAP_PID_ADDR(i) + 1)
+#define REAP_STATUS_ADDR(i) (SHRAM_BASE + 0xFF00 + (i))
+#define REAP_PID(i)    peek(REAP_PID_ADDR(i))
+#define REAP_STATUS(i) peek(REAP_STATUS_ADDR(i))
+#define REAP_PARENT(i) peek(REAP_PARENT_ADDR(i))
+#define REAP_VALID(i)  (REAP_PID(i) != 0)
 
 static int kirq_save(void) {
     int en = peek(MMIO_INT_ENABLE);
@@ -1152,10 +1156,9 @@ static void reap_record_status(int pid, int status) {
     if (pid > 0 && pid < proc_max()) parent = proc_get_ppid(pid);
     else if (hw_core_id()) parent = smp_cur_pid();
     else parent = g_cur_pid;
-    poke(SMP_REAP_BASE + slot * 4 + 2, parent);
-    poke(SMP_REAP_BASE + slot * 4 + 0, pid);
-    poke(SMP_REAP_BASE + slot * 4 + 1, status);
-    poke(SMP_REAP_BASE + slot * 4 + 3, 1);
+    poke(REAP_PARENT_ADDR(slot), parent);
+    poke(REAP_STATUS_ADDR(slot), status);
+    poke(REAP_PID_ADDR(slot), pid);
     klock_release(KLOCK_SYS);
     proc_wake_chan(WCHAN_WAIT);
     kirq_restore(irq);
@@ -1255,7 +1258,7 @@ void ksys_on_preempt_exit(int pid) {
     int i, ts = -1, slot = -1;
     int have_status = 0;
     for (i = 0; i < REAP_MAX; i++)
-        if (REAP_VALID(i) && REAP_PID(i) == pid) { have_status = 1; break; }
+        if (REAP_PID(i) == pid) { have_status = 1; break; }
     if (!have_status) {
         int sig = proc_get_exit_sig(pid);
         reap_record_status(pid, sig ? (sig & 0x7F) : 0);
@@ -1263,7 +1266,7 @@ void ksys_on_preempt_exit(int pid) {
     for (i = 1; i < proc_max(); i++)
         if (proc_get_ppid(i) == pid) proc_set_ppid(i, 0);
     for (i = 0; i < REAP_MAX; i++)
-        if (REAP_VALID(i) && REAP_PARENT(i) == pid) poke(SMP_REAP_BASE + i * 4 + 2, 0);
+        if (REAP_VALID(i) && REAP_PARENT(i) == pid) poke(REAP_PARENT_ADDR(i), 0);
     for (i = 0; i < SMP_RQ_SLOTS; i++)
         if (peek(SMP_PARENTS + i) == pid) poke(SMP_PARENTS + i, 0);
     for (i = 0; i < PREEMPT_MAX_TASKS; i++) {
@@ -1924,11 +1927,13 @@ static int ksys_spawn(const char *path, char **argv, int flags) {
 }
 
 int ksys_debug_spawn(const char *path, char **argv) {
-    int ino = ksys_resolve_bin(path), hdr[8];
-    if (ino < 0) return -2;
+    int irq = kirq_save(), hdr[8];
     klock_acquire(KLOCK_MFS);
-    int n = mfs_read_at(ino, 0, hdr, 8);
+    int ino = ksys_resolve_bin(path);
+    int n = ino < 0 ? 0 : mfs_read_at(ino, 0, hdr, 8);
     klock_release(KLOCK_MFS);
+    kirq_restore(irq);
+    if (ino < 0) return -2;
     if (n < 4 || hdr[2] < 0 || hdr[2] >= hdr[3] || (hdr[0] != MEXE_MAGIC_SH &&
         !(n == 8 && hdr[0] == MEXE_MAGIC_RES && (hdr[7] & MEXE_RES_F_SHRAM)))) return -8;
     return ksys_spawn(path, argv, 0);
@@ -1957,7 +1962,7 @@ static int ksys_waitpid(int pid, int *status, int options) {
                         break;
                     }
                 }
-                if (!owner_live) poke(SMP_REAP_BASE + i * 4 + 2, 0);
+                if (!owner_live) poke(REAP_PARENT_ADDR(i), 0);
             }
             if (REAP_PARENT(i) != caller) continue;
             if (pid <= 0 || REAP_PID(i) == pid) {
@@ -1967,7 +1972,7 @@ static int ksys_waitpid(int pid, int *status, int options) {
                     continue;
                 }
                 int wstat = REAP_STATUS(i);
-                poke(SMP_REAP_BASE + i * 4 + 3, 0);
+                poke(REAP_PID_ADDR(i), 0);
                 klock_release(KLOCK_SYS);
                 kirq_restore(irq);
                 maybe_stop_preempt();
@@ -2346,6 +2351,11 @@ int ksys_sh_exec(const char *cmd) {
     return rc;
 }
 
+static int dma_bank_allowed(int bank, int owner) {
+    int actual = vmm_bank_owner_get(bank);
+    return vmm_bank_sh_off(bank) >= 0 && (actual == owner || actual == VMM_OWNER_SHM);
+}
+
 int ksys_dispatch(int num, int a0, int a1, int a2) {
     if (num == SYS_DEBUG) return kdebug_control(a0, a1, a2);
     /* The foreground debug transport owns this core's interrupt vector. */
@@ -2636,7 +2646,7 @@ int ksys_dispatch(int num, int a0, int a1, int a2) {
     if (num == SYS_KILL)    { return ksys_kill(a0, a1); }
     if (num == SYS_PROC_INFO){ int q = kirq_save(); int r = ksys_proc_info(a0, (procinfo_t *)a1); kirq_restore(q); return r; }
     if (num == SYS_HALT)    { smp_shutdown_all(); k_puts("MAYNIX halted.\n"); halt(); return 0; }
-    if (num == SYS_MOUNT)   { int q = kirq_save(); int r = mfs_mount(); kirq_restore(q); return r; }
+    if (num == SYS_MOUNT)   { int q = kirq_save(); klock_acquire(KLOCK_MFS); int r = mfs_mount(); klock_release(KLOCK_MFS); kirq_restore(q); return r; }
     if (num == SYS_ISATTY)  {
         if (a0 < 0 || a0 >= MAX_FDS) return 0;
         int t = g_fd_type[fd_idx(cur_task_slot(), a0)];
@@ -2665,18 +2675,18 @@ int ksys_dispatch(int num, int a0, int a1, int a2) {
     if (num == SYS_DMA) {
         int dst_bank = (a1 >> 16) & 0xFFFF;
         int words    = a1 & 0xFFFF;
-        int dst_off  = vmm_bank_sh_off(dst_bank);
-        if (dst_off < 0 || words <= 0) return -1;
-        if (a0 == DMA_OP_BANK_FILL) {
-            drv_dma_fill(dst_off, words, a2);
-            return 0;
+        if (words <= 0 || words > vmm_bank_words()) return -1;
+        int q = kirq_save();
+        int owner = (hw_core_id() != 0 ? smp_cur_pid() : g_cur_pid) + 1;
+        int rc = -1;
+        if (dma_bank_allowed(dst_bank, owner)) {
+            if (a0 == DMA_OP_BANK_FILL)
+                rc = drv_dma_fill(vmm_bank_sh_off(dst_bank), words, a2);
+            else if (a0 == DMA_OP_BANK_COPY && dma_bank_allowed(a2, owner))
+                rc = drv_dma_bank_copy(a2, dst_bank, words);
         }
-        if (a0 == DMA_OP_BANK_COPY) {
-            if (vmm_bank_sh_off(a2) < 0) return -1;
-            drv_dma_bank_copy(a2, dst_bank, words);
-            return 0;
-        }
-        return -1;
+        kirq_restore(q);
+        return rc;
     }
     if (num == SYS_FPU) {
         if (a0 == FPU_OP_ITOF) return drv_fpu_itof(a1);
@@ -2971,7 +2981,7 @@ void ksys_init(void) {
         g_pty_eof[i] = 0;
     }
     for (i = 0; i < STAGE_DEPTHS; i++) { stage_used_set(i, 0); stage_own_set(i, 0); }
-    for (i = 0; i < REAP_MAX; i++) poke(SMP_REAP_BASE + i * 4 + 3, 0);
+    for (i = 0; i < REAP_MAX; i++) poke(REAP_PID_ADDR(i), 0);
     poke(REAP_NEXT_PID, 0x40000000);
     for (i = 0; i < MEX2_MAX_SLOTS; i++) { mex2_pid_set(i, 0); mex2_own_set(i, 0); mex2_name_ptr(i)[0] = 0; }
     for (i = 0; i < PREEMPT_MAX_TASKS; i++) { g_ptask_pid[i] = 0; g_ptask_slot[i] = 0; }
@@ -2998,8 +3008,6 @@ void ksys_init(void) {
     poke(MAYNIX_ABI_SYS_ADDR, fn_addr(ksys_dispatch));
     poke(MAYNIX_ABI_ARCH_ADDR, hw_is_64bit() ? 64 : 32);
 }
-
-static int g_mexe_io_tmp[64];
 
 static int mexe_slot_words(void);
 static int mexe_max_slots(void);
@@ -3175,9 +3183,12 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
         if (map_3win) vmm_map_win(GFX_WIN, TILE_SHRAM, sh_off + 2 * WIN_SIZE);
         int off = 0;
         while (off < nwords) {
-            int chunk = (nwords - off < 64) ? (nwords - off) : 64;
+            /* Release the filesystem lock between sectors. Account for the
+             * variable-length executable header in the first sector. */
+            int chunk = MFS_BLK_WORDS - ((payload_off + off) & (MFS_BLK_WORDS - 1));
+            if (chunk > nwords - off) chunk = nwords - off;
             klock_acquire(KLOCK_MFS);
-            int got = mfs_read_at(ino, payload_off + off, g_mexe_io_tmp, chunk);
+            int got = mfs_read_slot(ino, payload_off + off, off, chunk);
             klock_release(KLOCK_MFS);
             if (got != chunk) {
                 k_puts("exec: read error\n");
@@ -3198,8 +3209,6 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
                 kirq_restore(irq);
                 return -1;
             }
-            int k;
-            for (k = 0; k < chunk; k++) poke(MEXE_SHRAM_BASE + off + k, g_mexe_io_tmp[k]);
             off += chunk;
         }
         if (entry_off >= 0x40) {
@@ -3396,20 +3405,13 @@ int mexe_load_slot(int ino, int slot, int *out_entry) {
     int prev_off  = g_win_off[USER_WIN_A];
     int sh_off    = mexe_slot_sh_off(slot);
     vmm_map_win(USER_WIN_A, TILE_SHRAM, sh_off);
-    int off = 0;
-    while (off < nwords) {
-        int chunk = (nwords - off < 64) ? (nwords - off) : 64;
-        if (mfs_read_at(ino, MEXE_HDR_WORDS + off, g_mexe_io_tmp, chunk) != chunk) {
-            vmm_map_win(USER_WIN_A, prev_tile, prev_off);
-            klock_release(KLOCK_MFS);
-            kirq_restore(irq);
-            return -1;
-        }
-        int k;
-        for (k = 0; k < chunk; k++) poke(MEXE_SHRAM_BASE + off + k, g_mexe_io_tmp[k]);
-        off += chunk;
-    }
+    int got = mfs_read_slot(ino, MEXE_HDR_WORDS, 0, nwords);
     klock_release(KLOCK_MFS);
+    if (got != nwords) {
+        vmm_map_win(USER_WIN_A, prev_tile, prev_off);
+        kirq_restore(irq);
+        return -1;
+    }
     if (entry_off >= 0x40) {
         int hbase = MEXE_SHRAM_BASE + ((nwords + 255) & ~255);
         int hend  = MEXE_SHRAM_BASE + slot_cap;

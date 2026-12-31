@@ -8,6 +8,7 @@ int g_boot_cycles;
 hwinfo_t g_hw;
 hw_resource_t g_hw_resources[RES_MAX_DESCRIPTORS];
 int g_hw_resource_count;
+static int g_dma_caps[RES_MAX_UNITS];
 
 void res_lock(void) {
     while (peek(SHRAM_LOCK) != 0) {}
@@ -49,6 +50,7 @@ static void res_probe_hw(void) {
     g_hw.n_fpus      = (g_boot_tiles & 16) ? 1 : 0;
     g_hw.n_xalus     = 0;
     g_hw.has_dma     = (g_boot_tiles & 4) ? 1 : 0;
+    g_dma_caps[0] = DMA_CAP_COPY | DMA_CAP_FILL;
     g_hw.has_fb      = (g_boot_tiles & 32) ? 1 : 0;
     g_hw.has_ps2     = (g_boot_tiles & 64) ? 1 : 0;
     g_hw.has_eth     = 0;
@@ -81,7 +83,10 @@ static void res_probe_hw(void) {
             else if (d->class_id == MAYN_RES_MBOX) g_hw.n_mailboxes++;
             else if (d->class_id == MAYN_RES_UART) g_hw.n_uarts++;
             else if (d->class_id == MAYN_RES_STORAGE) g_hw.n_blks++;
-            else if (d->class_id == MAYN_RES_DMA) g_hw.has_dma++;
+            else if (d->class_id == MAYN_RES_DMA && d->instance >= 0 && d->instance < RES_MAX_UNITS) {
+                g_dma_caps[d->instance] = d->caps;
+                g_hw.has_dma++;
+            }
             else if (d->class_id == MAYN_RES_DIV) g_hw.n_divs++;
             else if (d->class_id == MAYN_RES_FPU) g_hw.n_fpus++;
             else if (d->class_id == MAYN_RES_DISPLAY) { g_hw.has_fb = 1; g_hw.fb_w = d->capacity & 0xFFFF; g_hw.fb_h = (d->capacity >> 16) & 0xFFFF; }
@@ -99,6 +104,14 @@ int res_find_class(int class_id, int instance) {
     for (i = 0; i < g_hw_resource_count; i++)
         if (g_hw_resources[i].class_id == class_id && g_hw_resources[i].instance == instance) return i;
     return -1;
+}
+
+/* DMA manifests, explicit user leases and kernel transfers share one pool. */
+static int descriptor_owner_addr(int i) {
+    hw_resource_t *d = &g_hw_resources[i];
+    if (d->class_id == MAYN_RES_DMA && d->instance >= 0 && d->instance < RES_MAX_UNITS)
+        return RES_POOL_DMA + d->instance;
+    return RES_POOL_BASE + 32 + i;
 }
 
 /* Bind a manifest atomically.  Descriptor ownership lives in SHRAM so all
@@ -129,10 +142,10 @@ int res_bind_manifest(int owner, mexe_resource_req_t *req, int nreq,
             if ((use_portal && win + got >= PORTAL_COUNT) ||
                 (!use_portal && win + got > last_window) || nmap >= 8) break;
             policy = d->policy;
-            cur_owner = peek(RES_POOL_BASE + 32 + i);
+            cur_owner = peek(descriptor_owner_addr(i));
             if ((policy & MAYN_RES_EXCLUSIVE) && cur_owner != 0) continue;
             if (policy & MAYN_RES_EXCLUSIVE) {
-                poke(RES_POOL_BASE + 32 + i, owner);
+                poke(descriptor_owner_addr(i), owner);
             }
             map_desc[nmap] = i;
             map_slot[nmap] = win + got;
@@ -146,9 +159,10 @@ int res_bind_manifest(int owner, mexe_resource_req_t *req, int nreq,
         } else if (win + got > next_auto) next_auto = win + got;
     }
     if (failed) {
-        for (i = 0; i < g_hw_resource_count; i++)
-            if (peek(RES_POOL_BASE + 32 + i) == owner)
-                poke(RES_POOL_BASE + 32 + i, 0);
+        for (i = 0; i < nmap; i++) {
+            int addr = descriptor_owner_addr(map_desc[i]);
+            if (peek(addr) == owner) poke(addr, 0);
+        }
         res_unlock();
         return -1;
     }
@@ -202,16 +216,17 @@ static int res_kind_base(int kind) {
     if (kind == R_KIND_FPU)  return RES_POOL_BASE + 8;
     if (kind == R_KIND_XALU) return RES_POOL_BASE + 16;
     if (kind == R_KIND_BITOP) return RES_POOL_BITOP;
-    return RES_POOL_BASE + 24;
+    return RES_POOL_DMA;
 }
 
-int res_acquire_unit(int kind, int pid) {
+static int acquire_unit(int kind, int pid, int caps) {
     int lim = res_kind_limit(kind);
     if (lim <= 0 || pid <= 0) return -1;
     int base = res_kind_base(kind);
     res_lock();
     int i;
     for (i = 0; i < lim; i++) {
+        if (caps && (g_dma_caps[i] & caps) != caps) continue;
         if (peek(base + i) == 0) {
             poke(base + i, pid);
             res_unlock();
@@ -220,6 +235,14 @@ int res_acquire_unit(int kind, int pid) {
     }
     res_unlock();
     return -1;
+}
+
+int res_acquire_unit(int kind, int pid) {
+    return acquire_unit(kind, pid, 0);
+}
+
+int res_acquire_dma(int caps, int owner) {
+    return acquire_unit(R_KIND_DMA, owner, caps);
 }
 
 void res_release_unit(int kind, int unit_idx, int pid) {
@@ -239,7 +262,7 @@ int res_acquire_mask(int mask, int pid, int *out_div, int *out_fpu, int *out_xal
     if (mask == 0) return 0;
 
     res_lock();
-    int d = -1, f = -1, x = -1, dm = 0, bo = -1, i;
+    int d = -1, f = -1, x = -1, dm = -1, bo = -1, i;
     if (mask & RES_DIV) {
         int lim = res_kind_limit(R_KIND_DIV);
         for (i = 0; i < lim; i++) if (peek(RES_POOL_BASE + i) == 0) { d = i; break; }
@@ -256,8 +279,9 @@ int res_acquire_mask(int mask, int pid, int *out_div, int *out_fpu, int *out_xal
         if (x < 0) { res_unlock(); return -1; }
     }
     if (mask & RES_DMA) {
-        if (!g_hw.has_dma || peek(RES_POOL_BASE + 24) != 0) { res_unlock(); return -1; }
-        dm = 1;
+        int lim = res_kind_limit(R_KIND_DMA);
+        for (i = 0; i < lim; i++) if (peek(RES_POOL_DMA + i) == 0) { dm = i; break; }
+        if (dm < 0) { res_unlock(); return -1; }
     }
     if (mask & RES_BITOP) {
         int lim = res_kind_limit(R_KIND_BITOP);
@@ -267,7 +291,7 @@ int res_acquire_mask(int mask, int pid, int *out_div, int *out_fpu, int *out_xal
     if (d >= 0) poke(RES_POOL_BASE + d, pid);
     if (f >= 0) poke(RES_POOL_BASE + 8 + f, pid);
     if (x >= 0) poke(RES_POOL_BASE + 16 + x, pid);
-    if (dm)     poke(RES_POOL_BASE + 24, pid);
+    if (dm >= 0) poke(RES_POOL_DMA + dm, pid);
     if (bo >= 0) poke(RES_POOL_BITOP + bo, pid);
     res_unlock();
 
