@@ -31,7 +31,7 @@ int syscall(int num, int a0, int a1, int a2) {
 
 int open(const char *path, int flags)           { return syscall(SYS_OPEN, (int)path, flags, 0); }
 int close(int fd)                               { return syscall(SYS_CLOSE, fd, 0, 0); }
-int read(int fd, char *buf, int len)            { return syscall(SYS_READ, fd, (int)buf, len); }
+int read(int fd, char *buf, int len)             { return syscall(SYS_READ, fd, (int)buf, len); }
 int write(int fd, const char *buf, int len)     { return syscall(SYS_WRITE, fd, (int)buf, len); }
 int lseek(int fd, int off, int whence)          { return syscall(SYS_LSEEK, fd, off, whence); }
 int dup(int oldfd)                              { return syscall(SYS_DUP, oldfd, 0, 0); }

@@ -567,6 +567,7 @@ void ksys_reset_stdio(void) {
 
 static int ksys_open(const char *path, int flags) {
     if (!path) return -1;
+    if ((flags & O_BYTES) && (flags & O_WORDS)) return -1;
     int ts = cur_task_slot();
     if (k_strcmp(path, "/dev/stdin") == 0)  return ksys_dup(STDIN_FILENO);
     if (k_strcmp(path, "/dev/stdout") == 0) return ksys_dup(STDOUT_FILENO);
@@ -823,7 +824,12 @@ int ksys_read_fd(int fd, char *buf, int len) {
         klock_acquire(KLOCK_MFS);
         int ino = g_fd_ino[idx];
         if (g_inodes[ino].type == FT_DEV) { klock_release(KLOCK_MFS); kirq_restore(irq); return 0; }
-        int got = mfs_read_bytes(ino, g_fd_pos[idx], buf, len);
+        int flags = g_fd_flags[idx];
+        int bytes_mode = (flags & O_BYTES) ? 1 :
+                         (flags & O_WORDS) ? 0 : mfs_is_bytes_file(ino);
+        int got = bytes_mode
+            ? mfs_read_bytes(ino, g_fd_pos[idx], buf, len)
+            : mfs_read_at(ino, g_fd_pos[idx], (int *)buf, len);
         if (got > 0) g_fd_pos[idx] += got;
         klock_release(KLOCK_MFS);
         kirq_restore(irq);

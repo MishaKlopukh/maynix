@@ -24,10 +24,19 @@ FLAGS
     O_CREAT    4    Create file if it does not exist
     O_TRUNC    8    Truncate existing file to 0 bytes
     O_APPEND  16    Position write offset at end of file
+    O_BYTES   32    Read MFS files as bytes, overriding inode metadata
+    O_WORDS   64    Read MFS files as machine words, overriding inode metadata
+
+    O_BYTES and O_WORDS cannot be combined. With neither flag, read() follows
+    the file's MFS_META_BYTES setting. In word mode, buf points to wide char slots,
+    len is a word count, and read() returns words transferred. In byte mode,
+    len and the return value count bytes. Pipes and devices retain their usual
+    byte-oriented behavior.
 
 RETURN VALUE
-    open() returns a non-negative fd on success or -1 on error. read() and
-    write() return the number of bytes transferred, 0 on EOF, or -1 on error.
+    open() returns a non-negative fd on success or -1 on error. read() returns
+    the number of selected units transferred, 0 on EOF, or -1 on error.
+    write() returns the number of bytes transferred, 0 on EOF, or -1 on error.
 
 SEE ALSO
     syscalls(2), unistd(3), mfs3(5)

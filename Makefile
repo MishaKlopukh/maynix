@@ -93,7 +93,7 @@ $(BUILD)/ssh-pack.cfg: remote-config-force | $(BUILD)
 	@cmp -s $@.tmp $@ || cp $@.tmp $@
 	@$(RM) $@.tmp
 
-$(LD_MAYN): tools/maynix_ld.c | $(BUILD)
+$(LD_MAYN): toolchain/maynix_ld.c | $(BUILD)
 	$(HOST_CC) -o $@ $<
 
 $(CC_LEGACY): toolchain/maynix_cc.c | $(BUILD)
@@ -213,8 +213,205 @@ $(BUILD)/game_sh32.mexe: $(SH_OBJS32) $(LD_MAYN)
 # Full MAYNIX source, header & manual tree packed into MFS3 (/src/*, /include/*, /usr/man/*)
 SRC_DIRS := apps boot drivers kernel libc sh toolchain tools user
 SRC_FILES := $(foreach d,$(SRC_DIRS),$(wildcard $(d)/*.c $(d)/*.h $(d)/*.masm))
+MCC_SRC_FILES := $(wildcard mcc/*.c mcc/*.h)
 INC_FILES := $(wildcard include/libc/*.h include/maynix/*.h include/maynix/*.masm)
 MAN_FILES := $(wildcard man/man1/* man/man2/* man/man3/* man/man4/* man/man5/* man/man6/* man/man8/*)
+
+# Rootfs population rules
+$(BUILD)/rootfs: | $(BUILD)
+	mkdir -p $@
+
+$(BUILD)/rootfs/etc: | $(BUILD)/rootfs
+	mkdir -p $@
+
+$(BUILD)/rootfs/src: | $(BUILD)/rootfs
+	mkdir -p $@
+
+$(BUILD)/rootfs/bin: | $(BUILD)/rootfs
+	mkdir -p $@
+
+$(BUILD)/rootfs/sbin: | $(BUILD)/rootfs
+	mkdir -p $@
+
+$(BUILD)/rootfs/dev: | $(BUILD)/rootfs
+	mkdir -p $@
+
+# Copy binaries to rootfs
+$(BUILD)/rootfs/bin/%: $(BUILD)/bin_%64.mexe | $(BUILD)/rootfs/bin
+	cp $< $@
+
+$(BUILD)/rootfs/sbin/%: $(BUILD)/bin_%64.mexe | $(BUILD)/rootfs/sbin
+	cp $< $@
+
+# Build rootfs directory with all files - Dynamic approach
+$(BUILD)/rootfs-built: | $(BUILD)/rootfs
+	# Create basic directory structure
+	mkdir -p $(BUILD)/rootfs/etc $(BUILD)/rootfs/src $(BUILD)/rootfs/bin $(BUILD)/rootfs/sbin $(BUILD)/rootfs/dev $(BUILD)/rootfs/tmp $(BUILD)/rootfs/usr
+	# Copy existing files from rootfs to build rootfs (no hardcoded content)
+	cp -r rootfs/* $(BUILD)/rootfs/
+	touch $@
+
+# Build target for bundling all required files in a rootfs directory structure
+.PHONY: build/rootfs_mayn64 build/rootfs_mayn32
+
+build/rootfs_mayn64: $(BUILD)/mkdisk $(GAMES64) $(BINS64) $(BUILD)/rootfs-built
+	@mkdir -p build/rootfs_mayn64
+	rm -f build/rootfs_mayn64/stage2_64.bin build/rootfs_mayn64/maynix64.bin
+	# Copy binaries to rootfs directory structure
+	@mkdir -p build/rootfs_mayn64/bin
+	@mkdir -p build/rootfs_mayn64/sbin
+	@mkdir -p build/rootfs_mayn64/src/maynix
+	@mkdir -p build/rootfs_mayn64/etc
+	@mkdir -p build/rootfs_mayn64/dev
+	@mkdir -p build/rootfs_mayn64/tmp
+	@mkdir -p build/rootfs_mayn64/usr
+	
+	# Copy system tools that should go in sbin (based on typical Unix conventions)
+	cp $(BUILD)/bin_init64.mexe build/rootfs_mayn64/sbin/init
+	cp $(BUILD)/bin_proccheck64.mexe build/rootfs_mayn64/sbin/proccheck
+	cp $(BUILD)/bin_orphancheck64.mexe build/rootfs_mayn64/sbin/orphancheck
+
+	# Copy all other binaries to bin directory with correct names (removing the "bin_" prefix)
+	for f in $(BUILD)/bin_*64.mexe; do \
+		if [ -f "$$f" ]; then \
+			bin_name=$$(basename "$$f" | sed 's/^bin_//; s/64\.mexe$$//'); \
+			if [ "$$bin_name" != "init" ] && [ "$$bin_name" != "proccheck" ] && [ "$$bin_name" != "orphancheck" ]; then \
+				cp "$$f" "build/rootfs_mayn64/bin/$$bin_name"; \
+			fi; \
+		fi; \
+	done
+	
+	# Copy games to bin directory  
+	rm -f build/rootfs_mayn64/bin/game_*64.mexe
+	for f in $(BUILD)/game_*64.mexe; do \
+		if [ -f "$$f" ]; then \
+			bin_name=$$(basename "$$f" | sed 's/^game_//; s/64\.mexe$$//'); \
+			cp "$$f" "build/rootfs_mayn64/bin/$$bin_name"; \
+		fi; \
+	done
+	chmod 755 build/rootfs_mayn64/bin/* build/rootfs_mayn64/sbin/*
+	
+	# Copy source files to src/maynix preserving directory structure
+	@mkdir -p build/rootfs_mayn64/src/maynix/apps
+	@mkdir -p build/rootfs_mayn64/src/maynix/boot
+	@mkdir -p build/rootfs_mayn64/src/maynix/drivers
+	@mkdir -p build/rootfs_mayn64/src/maynix/kernel
+	@mkdir -p build/rootfs_mayn64/src/maynix/libc
+	@mkdir -p build/rootfs_mayn64/src/maynix/sh
+	@mkdir -p build/rootfs_mayn64/src/maynix/toolchain
+	@mkdir -p build/rootfs_mayn64/src/maynix/tools
+	@mkdir -p build/rootfs_mayn64/src/mcc
+	@mkdir -p build/rootfs_mayn64/src/maynix/user
+	@mkdir -p build/rootfs_mayn64/usr/include
+	@mkdir -p build/rootfs_mayn64/usr/man
+	cp -r apps/* build/rootfs_mayn64/src/maynix/apps/
+	cp -r boot/* build/rootfs_mayn64/src/maynix/boot/
+	cp -r drivers/* build/rootfs_mayn64/src/maynix/drivers/
+	cp -r kernel/* build/rootfs_mayn64/src/maynix/kernel/
+	cp -r libc/* build/rootfs_mayn64/src/maynix/libc/
+	cp -r sh/* build/rootfs_mayn64/src/maynix/sh/
+	cp -r toolchain/* build/rootfs_mayn64/src/maynix/toolchain/
+	cp -r tools/* build/rootfs_mayn64/src/maynix/tools/
+	for f in mcc/*.c mcc/*.h; do \
+		if [ -f "$$f" ]; then cp "$$f" build/rootfs_mayn64/src/mcc/; fi; \
+	done
+	cp -r user/* build/rootfs_mayn64/src/maynix/user/
+	cp -r include/* build/rootfs_mayn64/usr/include/
+	cp -r man/* build/rootfs_mayn64/usr/man/
+	
+	# Copy rootfs content
+	cp -r rootfs/* build/rootfs_mayn64/
+	: > build/rootfs_mayn64/.mfsmeta
+	for f in $(SRC_FILES); do printf 'bytes /src/maynix/%s\n' "$$f" >> build/rootfs_mayn64/.mfsmeta; done
+	for f in $(MCC_SRC_FILES); do printf 'bytes /src/mcc/%s\n' "$${f##*/}" >> build/rootfs_mayn64/.mfsmeta; done
+	find rootfs -type f \( -name '*.c' -o -name '*.h' -o -name '*.masm' -o -name '*.s' \) -print | while IFS= read -r f; do \
+		rel="$${f#rootfs/}"; printf 'bytes /%s\n' "$$rel"; \
+	done >> build/rootfs_mayn64/.mfsmeta
+
+build/rootfs_mayn32: $(BUILD)/mkdisk $(GAMES32) $(BINS32) $(BUILD)/rootfs-built
+	@mkdir -p build/rootfs_mayn32
+	rm -f build/rootfs_mayn32/stage2_32.bin build/rootfs_mayn32/maynix32.bin
+	# Copy binaries to rootfs directory structure
+	@mkdir -p build/rootfs_mayn32/bin
+	@mkdir -p build/rootfs_mayn32/sbin
+	@mkdir -p build/rootfs_mayn32/src/maynix
+	@mkdir -p build/rootfs_mayn32/etc
+	@mkdir -p build/rootfs_mayn32/dev
+	@mkdir -p build/rootfs_mayn32/tmp
+	@mkdir -p build/rootfs_mayn32/usr
+	
+	# Copy system tools that should go in sbin (based on typical Unix conventions)
+	cp $(BUILD)/bin_init32.mexe build/rootfs_mayn32/sbin/init
+	cp $(BUILD)/bin_proccheck32.mexe build/rootfs_mayn32/sbin/proccheck
+	cp $(BUILD)/bin_orphancheck32.mexe build/rootfs_mayn32/sbin/orphancheck
+
+	# Copy all other binaries to bin directory with correct names (removing the "bin_" prefix)
+	for f in $(BUILD)/bin_*32.mexe; do \
+		if [ -f "$$f" ]; then \
+			bin_name=$$(basename "$$f" | sed 's/^bin_//; s/32\.mexe$$//'); \
+			if [ "$$bin_name" != "init" ] && [ "$$bin_name" != "proccheck" ] && [ "$$bin_name" != "orphancheck" ]; then \
+				cp "$$f" "build/rootfs_mayn32/bin/$$bin_name"; \
+			fi; \
+		fi; \
+	done
+	
+	# Copy games to bin directory  
+	rm -f build/rootfs_mayn32/bin/game_*32.mexe
+	for f in $(BUILD)/game_*32.mexe; do \
+		if [ -f "$$f" ]; then \
+			bin_name=$$(basename "$$f" | sed 's/^game_//; s/32\.mexe$$//'); \
+			cp "$$f" "build/rootfs_mayn32/bin/$$bin_name"; \
+		fi; \
+	done
+	chmod 755 build/rootfs_mayn32/bin/* build/rootfs_mayn32/sbin/*
+	
+	# Copy source files to src/maynix preserving directory structure
+	@mkdir -p build/rootfs_mayn32/src/maynix/apps
+	@mkdir -p build/rootfs_mayn32/src/maynix/boot
+	@mkdir -p build/rootfs_mayn32/src/maynix/drivers
+	@mkdir -p build/rootfs_mayn32/src/maynix/kernel
+	@mkdir -p build/rootfs_mayn32/src/maynix/libc
+	@mkdir -p build/rootfs_mayn32/src/maynix/sh
+	@mkdir -p build/rootfs_mayn32/src/maynix/toolchain
+	@mkdir -p build/rootfs_mayn32/src/maynix/tools
+	@mkdir -p build/rootfs_mayn32/src/mcc
+	@mkdir -p build/rootfs_mayn32/src/maynix/user
+	@mkdir -p build/rootfs_mayn32/usr/include
+	@mkdir -p build/rootfs_mayn32/usr/man
+	cp -r apps/* build/rootfs_mayn32/src/maynix/apps/
+	cp -r boot/* build/rootfs_mayn32/src/maynix/boot/
+	cp -r drivers/* build/rootfs_mayn32/src/maynix/drivers/
+	cp -r kernel/* build/rootfs_mayn32/src/maynix/kernel/
+	cp -r libc/* build/rootfs_mayn32/src/maynix/libc/
+	cp -r sh/* build/rootfs_mayn32/src/maynix/sh/
+	cp -r toolchain/* build/rootfs_mayn32/src/maynix/toolchain/
+	for f in mcc/*.c mcc/*.h; do \
+		if [ -f "$$f" ]; then cp "$$f" build/rootfs_mayn32/src/mcc/; fi; \
+	done
+	cp -r user/* build/rootfs_mayn32/src/maynix/user/
+	cp -r include/* build/rootfs_mayn32/usr/include/
+	cp -r man/* build/rootfs_mayn32/usr/man/
+	
+	# Copy rootfs content
+	cp -r rootfs/* build/rootfs_mayn32/
+	: > build/rootfs_mayn32/.mfsmeta
+	for f in $(SRC_FILES); do printf 'bytes /src/maynix/%s\n' "$$f" >> build/rootfs_mayn32/.mfsmeta; done
+	for f in $(MCC_SRC_FILES); do printf 'bytes /src/mcc/%s\n' "$${f##*/}" >> build/rootfs_mayn32/.mfsmeta; done
+	find rootfs -type f \( -name '*.c' -o -name '*.h' -o -name '*.masm' -o -name '*.s' \) -print | while IFS= read -r f; do \
+		rel="$${f#rootfs/}"; printf 'bytes /%s\n' "$$rel"; \
+	done >> build/rootfs_mayn32/.mfsmeta
+
+# Final disk image targets using the new rootfs structure
+$(BUILD)/maynix64.img $(BUILD)/remote64.img: $(BUILD)/mkdisk $(BUILD)/stage2_64.bin $(BUILD)/maynix64.bin build/rootfs_mayn64
+	$(BUILD)/mkdisk -64 -s2 $(BUILD)/stage2_64.bin -k $(BUILD)/maynix64.bin -rootfs build/rootfs_mayn64 -o $@
+
+$(BUILD)/maynix32.img $(BUILD)/remote32.img: $(BUILD)/mkdisk $(BUILD)/stage2_32.bin $(BUILD)/maynix32.bin build/rootfs_mayn32
+	$(BUILD)/mkdisk -32 -s2 $(BUILD)/stage2_32.bin -k $(BUILD)/maynix32.bin -rootfs build/rootfs_mayn32 -o $@
+
+# Build the mkdisk command with rootfs support
+$(BUILD)/mkdisk: tools/mkdisk.c | $(BUILD)
+	$(HOST_CC) -o $@ $< -ldl -lpthread
+
 MKDISK_SRCS := $(foreach f,$(SRC_FILES),-f /src/$(f)=$(f)) $(foreach f,$(INC_FILES),-f /$(f)=$(f)) $(foreach f,$(MAN_FILES),-f /usr/$(f)=$(f))
 
 $(BUILD)/game_cc64.mexe: $(CC_MAYN) $(LD_MAYN)
@@ -235,12 +432,12 @@ $(BUILD)/game_as32.mexe: toolchain/maynix_as.c include/libc/selfhost.h $(CC_LEGA
 	$(AS_MAYN) -32 -c -O2 -o $(OBJ)/apps/as.32.mo $(OBJ)/apps/as.32.masm
 	$(LD_MAYN) -32 -f mexe --org 0x600000 --entry _mexe_entry -o $@ $(OBJ)/apps/as.32.mo
 
-$(BUILD)/game_ld64.mexe: tools/maynix_ld.c include/libc/selfhost.h $(CC_LEGACY) $(AS_MAYN) $(LD_MAYN) | $(OBJ)
+$(BUILD)/game_ld64.mexe: toolchain/maynix_ld.c include/libc/selfhost.h $(CC_LEGACY) $(AS_MAYN) $(LD_MAYN) | $(OBJ)
 	$(CC_LEGACY) --mexe -O2 -D__MAYN64__=1 -D__MAYN_MEX2__=1 --soc $(CURDIR)/include/maynix/soc.masm -o $(OBJ)/apps/ld.64.masm $<
 	$(AS_MAYN) --wide-relocs -c -O2 -o $(OBJ)/apps/ld.64.mo $(OBJ)/apps/ld.64.masm
 	$(LD_MAYN) -64 -f mexe --org 0x6000000000000 --entry _mexe_entry -o $@ $(OBJ)/apps/ld.64.mo
 
-$(BUILD)/game_ld32.mexe: tools/maynix_ld.c include/libc/selfhost.h $(CC_LEGACY) $(AS_MAYN) $(LD_MAYN) | $(OBJ)
+$(BUILD)/game_ld32.mexe: toolchain/maynix_ld.c include/libc/selfhost.h $(CC_LEGACY) $(AS_MAYN) $(LD_MAYN) | $(OBJ)
 	$(CC_LEGACY) --mexe -O2 -D__MAYN32__=1 -D__MAYN_MEX2__=1 --soc $(CURDIR)/include/maynix/soc.masm -o $(OBJ)/apps/ld.32.masm $<
 	$(AS_MAYN) -32 -c -O2 -o $(OBJ)/apps/ld.32.mo $(OBJ)/apps/ld.32.masm
 	$(LD_MAYN) -32 -f mexe --org 0x600000 --entry _mexe_entry -o $@ $(OBJ)/apps/ld.32.mo
@@ -253,7 +450,7 @@ $(BUILD)/game_%32.mexe: apps/%.c $(HDRS) $(CC_MAYN) $(LD_MAYN) | $(OBJ)
 	$(CC_MAYN) -m32 -O2 -c --mexe -Iinclude/libc -Iinclude/maynix -o $(OBJ)/apps/$*.32.mo $<
 	$(LD_MAYN) -32 -f mexe --org 0x600000 --entry _mexe_entry -o $@ $(OBJ)/apps/$*.32.mo
 
-SMALLWEB_HDRS := apps/smallweb_core.h apps/smallweb_protocol.h apps/smallweb_page.h include/libc/crypto.h libc/crypto.c include/libc/tls.h libc/tls.c
+SMALLWEB_HDRS := apps/smallweb_core.h apps/sw_proto.h apps/smallweb_page.h include/libc/crypto.h libc/crypto.c include/libc/tls.h libc/tls.c
 $(BUILD)/game_smallweb64.mexe $(BUILD)/game_smallweb32.mexe $(BUILD)/game_smallweb-tui64.mexe $(BUILD)/game_smallweb-tui32.mexe: $(SMALLWEB_HDRS)
 
 $(BUILD)/game_smallweb64.mexe $(BUILD)/game_smallweb-tui64.mexe: $(BUILD)/game_%64.mexe: apps/%.c $(HDRS) $(SH_LIB_OBJS64) $(CC_MAYN) $(LD_MAYN) | $(OBJ)
@@ -271,19 +468,19 @@ $(BUILD)/bin_curl64.mexe $(BUILD)/bin_curl32.mexe: user/curl_http.h include/libc
 $(BUILD)/remote64.img: $(BUILD)/bin_remotecheck64.mexe
 $(BUILD)/remote32.img: $(BUILD)/bin_remotecheck32.mexe
 
-$(BUILD)/maynix64.img $(BUILD)/remote64.img: $(BUILD)/mkdisk $(BUILD)/stage2_64.bin $(BUILD)/maynix64.bin $(GAMES64) $(BINS64) $(SRC_FILES) $(INC_FILES) $(MAN_FILES) $(SSH_FILES) $(BUILD)/ssh-pack.cfg
-	$(BUILD)/mkdisk -64 -s2 $(BUILD)/stage2_64.bin -k $(BUILD)/maynix64.bin \
-		$(foreach g,$(GAMES),-b $(g)=$(BUILD)/game_$(g)64.mexe) \
-		-b gui=$(BUILD)/game_wm64.mexe \
-		$(foreach b,$(ALL_USER_BINS),-b $(b)=$(BUILD)/bin_$(b)64.mexe) \
-		$(MKDISK_SRCS) $(SSH_PACK) $(if $(filter $(BUILD)/remote64.img,$@),-b remotecheck=$(BUILD)/bin_remotecheck64.mexe) -o $@
+# $(BUILD)/maynix64.img $(BUILD)/remote64.img: $(BUILD)/mkdisk $(BUILD)/stage2_64.bin $(BUILD)/maynix64.bin $(GAMES64) $(BINS64) $(SRC_FILES) $(INC_FILES) $(MAN_FILES) $(SSH_FILES) $(BUILD)/ssh-pack.cfg $(BUILD)/rootfs-built
+# 	$(BUILD)/mkdisk -64 -s2 $(BUILD)/stage2_64.bin -k $(BUILD)/maynix64.bin \
+# 		$(foreach g,$(GAMES),-b $(g)=$(BUILD)/game_$(g)64.mexe) \
+# 		-b gui=$(BUILD)/game_wm64.mexe \
+# 		$(foreach b,$(ALL_USER_BINS),-b $(b)=$(BUILD)/bin_$(b)64.mexe) \
+# 		$(MKDISK_SRCS) $(SSH_PACK) $(if $(filter $(BUILD)/remote64.img,$@),-b remotecheck=$(BUILD)/bin_remotecheck64.mexe) -rootfs $(BUILD)/rootfs -o $@
 
-$(BUILD)/maynix32.img $(BUILD)/remote32.img: $(BUILD)/mkdisk $(BUILD)/stage2_32.bin $(BUILD)/maynix32.bin $(GAMES32) $(BINS32) $(SRC_FILES) $(INC_FILES) $(MAN_FILES) $(SSH_FILES) $(BUILD)/ssh-pack.cfg
-	$(BUILD)/mkdisk -32 -s2 $(BUILD)/stage2_32.bin -k $(BUILD)/maynix32.bin \
-		$(foreach g,$(GAMES),-b $(g)=$(BUILD)/game_$(g)32.mexe) \
-		-b gui=$(BUILD)/game_wm32.mexe \
-		$(foreach b,$(ALL_USER_BINS),-b $(b)=$(BUILD)/bin_$(b)32.mexe) \
-		$(MKDISK_SRCS) $(SSH_PACK) $(if $(filter $(BUILD)/remote32.img,$@),-b remotecheck=$(BUILD)/bin_remotecheck32.mexe) -o $@
+# $(BUILD)/maynix32.img $(BUILD)/remote32.img: $(BUILD)/mkdisk $(BUILD)/stage2_32.bin $(BUILD)/maynix32.bin $(GAMES32) $(BINS32) $(SRC_FILES) $(INC_FILES) $(MAN_FILES) $(SSH_FILES) $(BUILD)/ssh-pack.cfg $(BUILD)/rootfs-built
+# 	$(BUILD)/mkdisk -32 -s2 $(BUILD)/stage2_32.bin -k $(BUILD)/maynix32.bin \
+# 		$(foreach g,$(GAMES),-b $(g)=$(BUILD)/game_$(g)32.mexe) \
+# 		-b gui=$(BUILD)/game_wm32.mexe \
+# 		$(foreach b,$(ALL_USER_BINS),-b $(b)=$(BUILD)/bin_$(b)32.mexe) \
+# 		$(MKDISK_SRCS) $(SSH_PACK) $(if $(filter $(BUILD)/remote32.img,$@),-b remotecheck=$(BUILD)/bin_remotecheck32.mexe) -rootfs $(BUILD)/rootfs -o $@
 
 run: all
 	$(EMU64) --cfg $(EMU64_CFG) -B $(BUILD)/maynix64.img -c 0:$(BUILD)/stage1_64.bin

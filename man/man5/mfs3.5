@@ -16,9 +16,15 @@ ON-DISK LAYOUT (relative to filesystem start)
 
     Inodes store used, type, parent, size, five direct blocks, a single
     indirect block, a double-indirect block, entry_fn and four packed name
-    words. Names occupy at most 16 characters. Files can address
+    words. Names occupy at most 15 bytes plus a terminator. Files can address
     (5 + 256 + 256*256)*256 = 16,844,032 words, subject to volume capacity
     and the blocks consumed by metadata.
+
+    mkdisk imports regular rootfs files in byte mode by default. An optional
+    rootfs/.mfsmeta file can set per-file defaults with lines of the form
+    "bytes /path" or "words /path". Executable host files are imported as
+    FT_BIN word files. open() can override a file's default with O_BYTES or
+    O_WORDS.
 
 CACHING & PERSISTENCE
     The live inode table occupies SHRAM offsets 0x1000..0x1FFF. The

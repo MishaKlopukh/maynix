@@ -3,24 +3,23 @@
  *   Packs:
  *     - Sector 0         : MXBT Boot Superblock
  *     - Sectors 1..255   : Stage-2 Bootloader + Linked MAYNIX Kernel
- *     - Sectors 256..3327: Pre-formatted MFS3 Filesystem (3072 blks = 768Kw,
- *                          256 inodes, 5 direct + 2 indirect = 132Kw/file),
- *                          containing /etc, /dev, /tmp, /bin games, and
- *                          the complete MAYNIX /src & /include source tree!
- *     - Sectors 3328..   : Self-hosted native toolchain (cc, as, ld)
+ *     - Sectors 256..     : Pre-formatted MFS3 filesystem populated from rootfs
  * ============================================================================ */
 
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
+#include <dirent.h>
+#include <sys/stat.h>
 
 #define SECTOR_WORDS   256
 #define MXBT_MAGIC     0x4D584254ULL
 #define MFS3_MAGIC     0x4D465333ULL
 #define STAGE2_ORG     0xF800
 #define MFS_LBA_START  256
-#define MFS_DEF_BLKS   12032
+#define MFS_DEF_BLKS   16384
 #define MFS_MAX_BLKS   16384
 #define MFS_MAX_INODES 512
 #define MFS_BMP_SECS   2
@@ -28,9 +27,10 @@
 #define MFS_INO_SECS   32
 #define MFS_DATA_START 35
 #define MFS_DIRECT     5
-#define TOTAL_SECTORS  12288
+#define MFS_META_MAX   512
 
 #define MFS_META_VALID (1 << 28)
+#define MFS_META_BYTES (1 << 29)  /* File uses byte-based access instead of word-based */
 #define MFS_PACK_META(mode, uid, gid) (MFS_META_VALID | (((gid) & 255) << 20) | (((uid) & 255) << 12) | ((mode) & 0xFFF))
 
 #define FT_FREE    0
@@ -41,15 +41,12 @@
 #define FT_SYMLINK 5
 #define FT_FIFO    6
 
-#define MAX_PACK_BINS  128
-#define MAX_PACK_FILES 384
-
 typedef struct {
     int used;
     int type;
     int parent;
     int size;
-    int private_file;
+    int bytes_file; /* 1 for byte-based, 0 for word-based */
     int direct[MFS_DIRECT];
     int indirect;
     int indirect2;
@@ -61,6 +58,15 @@ static uint32_t   g_bmp[512];
 static uint64_t  *g_mfs_disk;
 static int        g_used_blks;
 static int        g_mfs_blks = MFS_DEF_BLKS;
+
+typedef struct {
+    char path[1024];
+    int bytes_mode;
+    int seen;
+} host_file_meta_t;
+
+static host_file_meta_t g_file_meta[MFS_META_MAX];
+static int g_file_meta_count;
 
 static uint64_t read_be_word(FILE *f, int is64) {
     uint8_t b[8] = {0};
@@ -145,6 +151,15 @@ static int h_find_child(int dir, const char *name) {
     return -1;
 }
 
+static void h_check_name(const char *name, const char *path) {
+    size_t len = strlen(name);
+    if (len == 0 || len > 15) {
+        fprintf(stderr, "mkdisk: MFS3 name component '%s' is %zu bytes (limit 1..15) in '%s'\n",
+                name, len, path);
+        exit(1);
+    }
+}
+
 static int h_mkdir_p(const char *path) {
     int cur = 0;
     const char *p = path;
@@ -152,13 +167,19 @@ static int h_mkdir_p(const char *path) {
     while (*p) {
         char comp[16];
         int k = 0;
+        int too_long = 0;
         while (*p && *p != '/') {
             if (k < 15) comp[k++] = *p;
+            else too_long = 1;
             p++;
         }
         comp[k] = 0;
+        if (too_long) {
+            fprintf(stderr, "mkdisk: MFS3 path component exceeds 15 bytes in '%s'\n", path);
+            exit(1);
+        }
+        h_check_name(comp, path);
         while (*p == '/') p++;
-        if (k == 0) continue;
         int next = h_find_child(cur, comp);
         if (next < 0) {
             next = h_ino_alloc();
@@ -185,6 +206,7 @@ static int h_create_path(const char *path, int ftype) {
         pdir = h_mkdir_p(dpath);
         leaf = sl + 1;
     }
+    h_check_name(leaf, path);
     int ex = h_find_child(pdir, leaf);
     if (ex >= 0) return ex;
     int ino = h_ino_alloc();
@@ -235,25 +257,37 @@ static int h_get_blk(int ino, int bidx) {
     return (int)ib1[l2];
 }
 
-static void h_write_words(int ino, const uint64_t *words, size_t n) {
-    for (size_t i = 0; i < n; i++) {
-        int blk = h_get_blk(ino, (int)(i >> 8));
-        g_mfs_disk[blk * SECTOR_WORDS + (i & 255)] = words[i];
+static int h_file_bytes_mode(const char *mfs_path) {
+    for (int i = 0; i < g_file_meta_count; i++) {
+        if (strcmp(g_file_meta[i].path, mfs_path) == 0) {
+            g_file_meta[i].seen = 1;
+            return g_file_meta[i].bytes_mode;
+        }
     }
-    g_ino[ino].size = (int)n;
+    return -1;
 }
 
-static void h_write_text(const char *path, const char *text) {
-    int ino = h_create_path(path, FT_FILE);
-    size_t n = strlen(text);
-    for (size_t i = 0; i < n; i++) {
-        int blk = h_get_blk(ino, (int)(i >> 8));
-        g_mfs_disk[blk * SECTOR_WORDS + (i & 255)] = (uint64_t)(uint8_t)text[i];
+static void h_write_host_file(const char *mfs_path, const char *host_path,
+                              int is64, int executable) {
+    int bytes_mode = h_file_bytes_mode(mfs_path);
+    if (executable) {
+        if (bytes_mode == 1) {
+            fprintf(stderr, "mkdisk: executable '%s' cannot use byte mode\n", mfs_path);
+            exit(1);
+        }
+        size_t n = 0;
+        uint64_t *words = read_bin_words(host_path, is64, &n);
+        int ino = h_create_path(mfs_path, FT_BIN);
+        for (size_t i = 0; i < n; i++) {
+            int blk = h_get_blk(ino, (int)(i >> 8));
+            g_mfs_disk[blk * SECTOR_WORDS + (i & 255)] = words[i];
+        }
+        g_ino[ino].size = (int)n;
+        g_ino[ino].bytes_file = 0;
+        free(words);
+        return;
     }
-    g_ino[ino].size = (int)n;
-}
 
-static void h_write_host_file(const char *mfs_path, const char *host_path) {
     FILE *f = fopen(host_path, "rb");
     if (!f) { perror(host_path); exit(1); }
     fseek(f, 0, SEEK_END);
@@ -264,12 +298,122 @@ static void h_write_host_file(const char *mfs_path, const char *host_path) {
     size_t n = fread(buf, 1, (size_t)sz, f);
     fclose(f);
     int ino = h_create_path(mfs_path, FT_FILE);
+    g_ino[ino].bytes_file = bytes_mode < 0 ? 1 : bytes_mode;
     for (size_t i = 0; i < n; i++) {
         int blk = h_get_blk(ino, (int)(i >> 8));
         g_mfs_disk[blk * SECTOR_WORDS + (i & 255)] = (uint64_t)buf[i];
     }
     g_ino[ino].size = (int)n;
     free(buf);
+}
+
+/* Optional rootfs/.mfsmeta lines: "bytes /path" or "words /path". */
+static void h_load_file_metadata(const char *rootfs_path) {
+    char path[1024];
+    int pn = snprintf(path, sizeof(path), "%s/.mfsmeta", rootfs_path);
+    if (pn < 0 || (size_t)pn >= sizeof(path)) {
+        fprintf(stderr, "mkdisk: rootfs path too long for metadata file\n");
+        exit(1);
+    }
+    FILE *f = fopen(path, "r");
+    if (!f) {
+        if (errno == ENOENT) return;
+        perror(path);
+        exit(1);
+    }
+
+    char line[1200];
+    int line_no = 0;
+    while (fgets(line, sizeof(line), f)) {
+        line_no++;
+        char *first = line;
+        while (*first == ' ' || *first == '\t' || *first == '\r' || *first == '\n') first++;
+        if (*first == '\0' || *first == '#') continue;
+        char mode[16], mfs_path[1024], extra;
+        int fields = sscanf(line, " %15s %1023s %c", mode, mfs_path, &extra);
+        if (fields != 2 || (strcmp(mode, "bytes") && strcmp(mode, "words")) ||
+            mfs_path[0] != '/') {
+            fprintf(stderr, "mkdisk: invalid %s:%d (expected 'bytes /path' or 'words /path')\n",
+                    path, line_no);
+            fclose(f);
+            exit(1);
+        }
+        if (g_file_meta_count >= MFS_META_MAX) {
+            fprintf(stderr, "mkdisk: too many entries in '%s' (max %d)\n", path, MFS_META_MAX);
+            fclose(f);
+            exit(1);
+        }
+        for (int i = 0; i < g_file_meta_count; i++) {
+            if (strcmp(g_file_meta[i].path, mfs_path) == 0) {
+                fprintf(stderr, "mkdisk: duplicate metadata for '%s' in '%s'\n", mfs_path, path);
+                fclose(f);
+                exit(1);
+            }
+        }
+        host_file_meta_t *meta = &g_file_meta[g_file_meta_count++];
+        strcpy(meta->path, mfs_path);
+        meta->bytes_mode = strcmp(mode, "bytes") == 0;
+        meta->seen = 0;
+    }
+    if (ferror(f)) {
+        perror(path);
+        fclose(f);
+        exit(1);
+    }
+    fclose(f);
+}
+
+static void h_populate_rootfs_dir(const char *host_dir, const char *mfs_dir, int is64) {
+    DIR *dir = opendir(host_dir);
+    if (!dir) {
+        fprintf(stderr, "mkdisk: cannot open rootfs directory '%s'\n", host_dir);
+        exit(1);
+    }
+
+    struct dirent *entry;
+    while ((entry = readdir(dir)) != NULL) {
+        if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")) continue;
+        if (!strcmp(mfs_dir, "/") && !strcmp(entry->d_name, ".mfsmeta")) continue;
+
+        char host_path[1024];
+        char mfs_path[1024];
+        int hn = snprintf(host_path, sizeof(host_path), "%s/%s", host_dir, entry->d_name);
+        int mn = snprintf(mfs_path, sizeof(mfs_path), "%s%s%s", mfs_dir,
+                          !strcmp(mfs_dir, "/") ? "" : "/", entry->d_name);
+        if (hn < 0 || (size_t)hn >= sizeof(host_path) ||
+            mn < 0 || (size_t)mn >= sizeof(mfs_path)) {
+            fprintf(stderr, "mkdisk: rootfs path too long under '%s'\n", host_dir);
+            closedir(dir);
+            exit(1);
+        }
+        h_check_name(entry->d_name, mfs_dir);
+
+        struct stat st;
+        if (lstat(host_path, &st) != 0) {
+            perror(host_path);
+            closedir(dir);
+            exit(1);
+        }
+        if (S_ISDIR(st.st_mode)) {
+            h_mkdir_p(mfs_path);
+            h_populate_rootfs_dir(host_path, mfs_path, is64);
+        } else if (S_ISREG(st.st_mode)) {
+            int executable = (st.st_mode & (S_IXUSR | S_IXGRP | S_IXOTH)) != 0;
+            h_write_host_file(mfs_path, host_path, is64, executable);
+        } else {
+            fprintf(stderr, "mkdisk: unsupported rootfs entry '%s'\n", host_path);
+            closedir(dir);
+            exit(1);
+        }
+    }
+    if (closedir(dir) != 0) {
+        perror(host_dir);
+        exit(1);
+    }
+}
+
+static void h_populate_rootfs(const char *rootfs_path, int is64) {
+    h_populate_rootfs_dir(rootfs_path, "/", is64);
 }
 
 static uint32_t mfs_sb_checksum(const uint64_t *sb) {
@@ -328,7 +472,7 @@ static int h_mfs_finalize(int is64) {
             }
             ib[off + 9]  = (u ? (uint64_t)(int64_t)g_ino[ino].indirect  : (uint64_t)-1LL) & mask;
             ib[off + 10] = (u ? (uint64_t)(int64_t)g_ino[ino].indirect2 : (uint64_t)-1LL) & mask;
-            ib[off + 11] = u ? (uint64_t)MFS_PACK_META(g_ino[ino].private_file ? 0600 : h_default_mode(g_ino[ino].type), 0, 0) : 0;
+            ib[off + 11] = u ? (uint64_t)MFS_PACK_META(h_default_mode(g_ino[ino].type), 0, 0) | (g_ino[ino].bytes_file ? MFS_META_BYTES : 0) : 0;
             for (int k = 0; k < 4; k++) {
                 uint64_t w = 0;
                 if (u) {
@@ -349,44 +493,31 @@ int main(int argc, char **argv) {
     const char *s2_path = NULL;
     const char *k_path  = NULL;
     const char *out_path = NULL;
-    const char *bin_names[MAX_PACK_BINS], *bin_paths[MAX_PACK_BINS];
-    const char *file_dsts[MAX_PACK_FILES], *file_srcs[MAX_PACK_FILES];
-    int file_private[MAX_PACK_FILES];
-    int n_bins = 0, n_files = 0;
-
+    const char *rootfs_path = NULL;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "-64") == 0) is64 = 1;
         else if (strcmp(argv[i], "-32") == 0) is64 = 0;
         else if (strcmp(argv[i], "-s2") == 0 && i + 1 < argc) s2_path = argv[++i];
         else if (strcmp(argv[i], "-k") == 0 && i + 1 < argc)  k_path  = argv[++i];
-        else if (strcmp(argv[i], "-b") == 0 && i + 1 < argc) {
-            if (n_bins >= MAX_PACK_BINS) {
-                fprintf(stderr, "mkdisk: too many -b binaries (max %d)\n", MAX_PACK_BINS);
-                return 1;
-            }
-            char *spec = argv[++i];
-            char *eq = strchr(spec, '=');
-            if (eq) { *eq = 0; bin_names[n_bins] = spec; bin_paths[n_bins] = eq + 1; n_bins++; }
-        }
-        else if ((strcmp(argv[i], "-f") == 0 || strcmp(argv[i], "-p") == 0) && i + 1 < argc) {
-            int private_file = strcmp(argv[i], "-p") == 0;
-            if (n_files >= MAX_PACK_FILES) {
-                fprintf(stderr, "mkdisk: too many -f files (max %d)\n", MAX_PACK_FILES);
-                return 1;
-            }
-            char *spec = argv[++i];
-            char *eq = strchr(spec, '=');
-            if (eq) { *eq = 0; file_dsts[n_files] = spec; file_srcs[n_files] = eq + 1; file_private[n_files] = private_file; n_files++; }
-        }
         else if (strcmp(argv[i], "-blks") == 0 && i + 1 < argc) {
             g_mfs_blks = atoi(argv[++i]);
             if (g_mfs_blks < 256) g_mfs_blks = 256;
             if (g_mfs_blks > MFS_MAX_BLKS) g_mfs_blks = MFS_MAX_BLKS;
         }
         else if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) out_path = argv[++i];
+        else if (strcmp(argv[i], "-rootfs") == 0 && i + 1 < argc) rootfs_path = argv[++i];
+        else {
+            fprintf(stderr, "mkdisk: unknown or incomplete option '%s'\n", argv[i]);
+            return 1;
+        }
     }
     if (!s2_path || !k_path || !out_path) {
-        fprintf(stderr, "Usage: %s <-64|-32> -s2 stage2.bin -k kernel.bin [-b name=mexe] [-f /mfs/path=host] [-p /private/path=host] -o disk.img\n", argv[0]);
+        fprintf(stderr, "Usage: %s <-64|-32> -s2 stage2.bin -k kernel.bin -rootfs path [-blks count] -o disk.img\n", argv[0]);
+        return 1;
+    }
+    
+    if (!rootfs_path) {
+        fprintf(stderr, "mkdisk: -rootfs path is required\n");
         return 1;
     }
 
@@ -428,15 +559,18 @@ int main(int argc, char **argv) {
     memcpy(&disk[s2_lba * SECTOR_WORDS], &s2_all[STAGE2_ORG], s2_words * sizeof(uint64_t));
     memcpy(&disk[k_lba * SECTOR_WORDS], k_all, k_total * sizeof(uint64_t));
 
-    /* Pre-format MFS3 root filesystem at LBA 256..3327 */
+    /* Pre-format MFS3 root filesystem starting at LBA 256. */
     h_mfs_init(disk);
+    h_load_file_metadata(rootfs_path);
+    
+    /* Ensure the base system directories and device nodes exist. */
     h_mkdir_p("/bin");
     h_mkdir_p("/sbin");
-    h_write_text("/etc/rc", "#!/bin/sh\n# System startup commands.\necho init-rc-once\n");
     h_mkdir_p("/etc");
     h_mkdir_p("/src");
     h_mkdir_p("/tmp");
     h_mkdir_p("/dev");
+    
     h_create_path("/dev/null", FT_DEV);
     h_create_path("/dev/console", FT_DEV);
     h_create_path("/dev/tty", FT_DEV);
@@ -444,102 +578,17 @@ int main(int argc, char **argv) {
     h_create_path("/dev/stdout", FT_DEV);
     h_create_path("/dev/stderr", FT_DEV);
 
-    h_write_text("/etc/hostname", "maynix\n");
-    h_write_text("/etc/motd", "Welcome to MAYNIX 1.0 (SMP + MFS3 Block Disk OS for MAYN)\n");
-    h_write_text("/etc/defs.h", "#define BASE 10\n");
-    h_write_text("/etc/wm.conf",
-        "width=640\nheight=480\ntaskbar=22\nbg=0x101828\nbar=0x1b2a44\naccent=0x3874cb\n");
-    h_write_text("/etc/mde.conf",
-        "# MAYNIX Desktop Environment Configuration\n"
-        "title=MAYNIX\n"
-        "autodiscover=1\n"
-        "panel=TERM:/bin/term\n"
-        "panel=EDIT:/bin/edit /etc/mde.conf\n"
-        "panel=FILE:/bin/files /\n"
-        "panel=CALC:/bin/calc\n"
-        "panel=SYS:/bin/sysmon\n"
-        "menu=Web Browser:/bin/browser\n"
-        "menu=Gopher + Gemini:/bin/smallweb\n"
-        "menu=Flappy Bird:/bin/flappy\n"
-        "menu=Snake:/bin/snake\n"
-        "menu=Minesweeper:/bin/mines\n"
-        "menu=Solitaire:/bin/solitaire\n"
-        "menu=Spider 4-S:/bin/spider\n");
-    h_write_text("/etc/browser.html",
-        "<h1>Maynix Web</h1><p>Enter an http:// URL or file:///path in the address bar.</p>"
-        "<p><a href='http://10.0.2.3/'>Visit the emulator test server</a></p>"
-        "<p><a href='about:home'>Browser home</a></p>"
-        "<h2>Keyboard</h2><p>Ctrl+L: address bar. Enter: navigate. Escape: cancel editing.</p>"
-        "<p>Up/Down, Page Up/Down, Home/End: scroll. Tab: select link. Enter: follow link.</p>"
-        "<h2>Limits</h2><p>Basic HTML and text only, 8K characters, 16 links, 8 history entries. "
-        "HTTPS, CSS, scripts, forms, images, compressed/chunked responses and automatic redirects "
-        "are unsupported. Network operations wait for the existing kernel timeouts.</p>");
-
-    /* Quick-compile on-chip sample programs in /src/ */
-    h_write_text("/src/hello.c",
-        "#ifdef __MCC__\n#include <mexe_sys.h>\n#endif\n"
-        "int main(){puts(\"Hello from MAYNIX!\\n\");return 0;}\n");
-    h_write_text("/src/fib.c",
-        "#ifdef __MCC__\n#include <mexe_sys.h>\n#endif\n"
-        "int fib(int n){if(n<2)return n;return fib(n-1)+fib(n-2);}\n"
-        "int main(){int r=fib(10);putint(r);putc(10);return r;}\n");
-    h_write_text("/src/opt.c",
-        "#ifdef __MCC__\n#include <mexe_sys.h>\n#endif\n"
-        "#define N 8\nint g_arr[8];\nint main(){int i;int s=0;\n"
-        "for(i=0;i<N;i++){g_arr[i]=(i*4)+(2+3*2);}\n"
-        "for(i=0;i<N;i++){s+=g_arr[i];}\n"
-        "putint(s);putc(10);return s;}\n");
-    h_write_text("/src/bank.c",
-        "#ifdef __MCC__\n#include <mexe_sys.h>\n#endif\n"
-        "int main(){int b=bank_alloc();int p=bank_map(1,b);int i;int s=0;\n"
-        "for(i=0;i<16;i++){poke(p+i,i*i);}\n"
-        "for(i=0;i<16;i++){s+=peek(p+i);}\n"
-        "bank_free(b);putint(s);putc(10);return s;}\n");
-    h_write_text("/src/add.s", ".const A 19\nmain:\n    A ~> RA\n    ADD #RA, 23, RA\n    RET\n");
-    h_write_text("/src/full_c.c",
-        "#ifdef __MCC__\n#include <mexe_sys.h>\n#endif\n"
-        "#include \"defs.h\"\ntypedef struct{int x;int y;}pt;\nenum{K=5};\nint g[]={1,2,3};\n"
-        "int main(){pt p;pt *q=&p;p.x=BASE;q->y=K+sizeof(pt);\n"
-        "int r=0;int i=0;do{r+=g[i++];}while(i<3);\n"
-        "switch(r){case 6:r+=q->x+q->y;break;default:r=0;}\n"
-        "r=(r>20&&1)?r:0;putint(r);putc(10);return r;}\n");
-    h_write_text("/src/bigfs.c",
-        "#ifdef __MCC__\n#include <mexe_sys.h>\n#endif\n"
-        "char b[64];int main(){int fd=open(\"/tmp/big.dat\",13);int i,j,n=0,s=0;\n"
-        "for(i=0;i<32;i++){for(j=0;j<64;j++){b[j]=65+((i+j)&15);}write(fd,b,64);}\n"
-        "close(fd);fd=open(\"/tmp/big.dat\",0);\n"
-        "while((j=read(fd,b,64))>0){n+=j;for(i=0;i<j;i++){s+=b[i];}}\n"
-        "close(fd);putint(n);putc(32);putint(s);putc(10);return n;}\n");
-
-    /* Pack standalone /bin MEXE/MEX2 executables into MFS3 */
-    for (int b = 0; b < n_bins; b++) {
-        size_t bn = 0;
-        uint64_t *bbuf = read_bin_words(bin_paths[b], is64, &bn);
-        char bpath[48];
-        snprintf(bpath, sizeof(bpath), strcmp(bin_names[b], "init") == 0 ? "/sbin/%s" : "/bin/%s", bin_names[b]);
-        int ino = h_create_path(bpath, FT_BIN);
-        h_write_words(ino, bbuf, bn);
-        free(bbuf);
-    }
-
-    /* Pack all requested host source & header files into MFS3 */
-    for (int f = 0; f < n_files; f++) {
-        h_write_host_file(file_dsts[f], file_srcs[f]);
-        if (file_private[f]) {
-            int ino = h_create_path(file_dsts[f], FT_FILE);
-            g_ino[ino].private_file = 1;
+    /* Populate from rootfs directory */
+    h_populate_rootfs(rootfs_path, is64);
+    for (int i = 0; i < g_file_meta_count; i++) {
+        if (!g_file_meta[i].seen) {
+            fprintf(stderr, "mkdisk: metadata path '%s' was not imported from rootfs\n",
+                    g_file_meta[i].path);
+            return 1;
         }
     }
 
     int mfs_inos = h_mfs_finalize(is64);
-
-    /* Legacy raw toolchain slots cleared (cc/as/ld are standalone /bin MEX2 executables) */
-    disk[10] = 0;
-    disk[11] = 0;
-    disk[12] = 0;
-    disk[13] = 0;
-    disk[14] = 0;
-    disk[15] = 0;
 
     FILE *out = fopen(out_path, "wb");
     if (!out) { perror(out_path); return 1; }
@@ -547,9 +596,9 @@ int main(int argc, char **argv) {
         write_be_word(out, disk[i], is64);
     }
     fclose(out);
-    printf("mkdisk: wrote %s (%db, stage2=%zuw/%zus, kernel=%zuw/%zus, mfs3=%d/%d inos %d/%d blks, %d bins, %d src files)\n",
-           out_path, is64 ? 64 : 32, s2_words, s2_secs, k_total, k_secs,
-           mfs_inos, MFS_MAX_INODES, g_used_blks, g_mfs_blks, n_bins, n_files);
+    printf("mkdisk: wrote %s (%db, stage2=%zuw/%zus, kernel=%zuw/%zus, mfs3=%d/%d inos %d/%d blks)\n",
+            out_path, is64 ? 64 : 32, s2_words, s2_secs, k_total, k_secs,
+            mfs_inos, MFS_MAX_INODES, g_used_blks, g_mfs_blks);
 
     free(disk);
     free(s2_all);

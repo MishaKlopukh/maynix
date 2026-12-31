@@ -39,6 +39,7 @@
 #define MFS_DATA_CAP     1024
 
 #define MFS_META_VALID   (1 << 28)
+#define MFS_META_BYTES   (1 << 29)  /* File uses byte-based access instead of word-based */
 #define MFS_PACK_META(mode, uid, gid) (MFS_META_VALID | (((gid) & 255) << 20) | (((uid) & 255) << 12) | ((mode) & 0xFFF))
 
 #define BLK_LBA          (BLK_BASE + 0)
@@ -108,5 +109,7 @@ void mfs_init_root(void);
 void mfs_ap_attach(void);
 int  mfs_used_blks_get(void);
 int  mfs_is_dirty(void);
+int  mfs_is_bytes_file(int ino);
+void mfs_set_bytes_file(int ino, int is_bytes);
 
 #endif

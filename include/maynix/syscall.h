@@ -16,6 +16,8 @@
 #define O_CREAT        4
 #define O_TRUNC        8
 #define O_APPEND       16
+#define O_BYTES        32  /* read file contents as bytes */
+#define O_WORDS        64  /* read file contents as machine words */
 
 /* File types (inode mode) */
 #define FT_FREE        0

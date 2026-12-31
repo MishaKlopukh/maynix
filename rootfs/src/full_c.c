@@ -1,0 +1,11 @@
+#ifdef __MCC__
+#include <mexe_sys.h>
+#endif
+#include "defs.h"
+typedef struct{int x;int y;}pt;
+enum{K=5};
+int g[]={1,2,3};
+int main(){pt p;pt *q=&p;p.x=BASE;q->y=K+sizeof(pt);
+int r=0;int i=0;do{r+=g[i++];}while(i<3);
+switch(r){case 6:r+=q->x+q->y;break;default:r=0;}
+r=(r>20&&1)?r:0;putint(r);putc(10);return r;}

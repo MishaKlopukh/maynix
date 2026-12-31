@@ -612,6 +612,22 @@ int mfs_write_bytes(int ino, int off, const char *in, int len) {
     return done;
 }
 
+int mfs_is_bytes_file(int ino) {
+    if (ino < 0 || ino >= MFS_MAX_INODES || !g_inodes[ino].used) return 0;
+    int m = g_inodes[ino].meta;
+    return (m & MFS_META_BYTES) != 0;
+}
+
+void mfs_set_bytes_file(int ino, int is_bytes) {
+    if (ino < 0 || ino >= MFS_MAX_INODES || !g_inodes[ino].used) return;
+    int m = g_inodes[ino].meta;
+    if (is_bytes) {
+        g_inodes[ino].meta = m | MFS_META_BYTES;
+    } else {
+        g_inodes[ino].meta = m & ~MFS_META_BYTES;
+    }
+}
+
 /* -------------------------------------------------------------------------- */
 /* Path Resolution & Inode Operations                                         */
 /* -------------------------------------------------------------------------- */

@@ -5,7 +5,7 @@
 #include "../include/libc/stdio.h"
 #include "../include/libc/net.h"
 #include "../libc/tls.c"
-#include "smallweb_protocol.h"
+#include "sw_proto.h"
 #define BR_HISTORY 8
 static tls_conn_t g_tls;
 static char g_url[BR_URL];

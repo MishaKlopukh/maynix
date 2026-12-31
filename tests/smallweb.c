@@ -1,7 +1,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-#include "../apps/smallweb_protocol.h"
+#include "../apps/sw_proto.h"
 
 static void url(const char *base, const char *ref, const char *expected) {
     char out[BR_URL];
