@@ -1,11 +1,13 @@
-TELNET(1)                       MAYNIX                          TELNET(1)
-NAME
-    telnet - native interactive Telnet client
-SYNOPSIS
-    telnet host [port]
-DESCRIPTION
-    Connects to TCP port 23 by default. Handles Telnet negotiation, escaped
-    IAC, NVT newlines, ECHO, suppress-go-ahead, and window size negotiation.
-    Ctrl-] disconnects. Telnet sends all terminal data without encryption.
-SEE ALSO
-    telnetd(8), ssh(1), net(3)
+.TH TELNET 1
+.SH NAME
+telnet - native interactive Telnet client
+.SH SYNOPSIS
+.nf
+telnet host [port]
+.fi
+.SH DESCRIPTION
+Connects to TCP port 23 by default. Handles Telnet negotiation, escaped
+IAC, NVT newlines, ECHO, suppress-go-ahead, and window size negotiation.
+Ctrl-] disconnects. Telnet sends all terminal data without encryption.
+.SH SEE ALSO
+telnetd(8), ssh(1), net(3)

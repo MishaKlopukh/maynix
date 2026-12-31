@@ -1,31 +1,29 @@
-PTY(3)                       MAYNIX Manual                       PTY(3)
-
-NAME
-    pty - pseudoterminal pairs and terminal size
-
-SYNOPSIS
-    #include <libc/unistd.h>
-    int openpty(int *fds);
-    int pty_set_size(int fd, int cols, int rows);
-    int pty_get_size(int fd);
-    int pty_avail(int fd);
-    int pty_eof(int master);
-
-DESCRIPTION
-    openpty creates a master/slave pair in fds[0] and fds[1], returning zero
-    on success or -1 on failure. Writes at one endpoint are read at the
-    other. The initial size is 80 columns by 24 rows. The master descriptor
-    is marked close-on-exec; attach the slave to the child's standard I/O
-    using dup2 before spawning it, then close unused descriptors.
-
-    pty_set_size updates the dimensions. pty_get_size returns columns in
-    bits 15..0 and rows in bits 31..16. pty_avail returns the queued input
-    count for that endpoint, zero when empty with a live peer, or -1 when
-    no data remains and the peer is closed. Invalid descriptors return -1.
-
-    pty_eof closes the master's input direction while leaving output open.
-    Slave reads consume queued bytes before returning EOF. Further writes
-    to the master fail. This is used for SSH channel EOF.
-
-SEE ALSO
-    term(1), process(2), open(2), unistd(3)
+.TH PTY 3
+.SH NAME
+pty - pseudoterminal pairs and terminal size
+.SH SYNOPSIS
+.nf
+#include <libc/unistd.h>
+int openpty(int *fds);
+int pty_set_size(int fd, int cols, int rows);
+int pty_get_size(int fd);
+int pty_avail(int fd);
+int pty_eof(int master);
+.fi
+.SH DESCRIPTION
+openpty creates a master/slave pair in fds[0] and fds[1], returning zero
+on success or -1 on failure. Writes at one endpoint are read at the
+other. The initial size is 80 columns by 24 rows. The master descriptor
+is marked close-on-exec; attach the slave to the child's standard I/O
+using dup2 before spawning it, then close unused descriptors.
+.PP
+pty_set_size updates the dimensions. pty_get_size returns columns in
+bits 15..0 and rows in bits 31..16. pty_avail returns the queued input
+count for that endpoint, zero when empty with a live peer, or -1 when
+no data remains and the peer is closed. Invalid descriptors return -1.
+.PP
+pty_eof closes the master's input direction while leaving output open.
+Slave reads consume queued bytes before returning EOF. Further writes
+to the master fail. This is used for SSH channel EOF.
+.SH SEE ALSO
+term(1), process(2), open(2), unistd(3)

@@ -1,36 +1,38 @@
-MAN(1)                     MAYNIX General Commands                     MAN(1)
-
-NAME
-    man - display MAYNIX online reference manuals
-
-SYNOPSIS
-    man
-    man [section] <topic>
-    man -k <keyword>
-    man -l
-
-DESCRIPTION
-    man displays preformatted manual pages stored under /usr/man/man<sec>/.
-    When no section is specified, man searches sections 1, 2, 3, 4, 5, 6, 8
-    in order and resolves command/library aliases automatically. A section
-    restricts alias lookup too: man 1 printf shows the shell builtin, while
-    man 3 printf shows libc I/O. Likewise man 1 mkdir describes the command
-    and man 3 mkdir describes the library wrapper. Exact page names are
-    searched before aliases.
-
-OPTIONS
-    -l              List all available manual pages by section (also the
-                    default when no arguments are given).
-    -k <keyword>    Search the first 255 bytes of each page, ignoring case.
-
-SECTIONS
-    1   User commands and toolchain (sh, coreutils, make, vi, cc, as, ld, dis, wm)
-    2   Kernel system calls (syscalls, open, vmm, gfx)
-    3   C standard and system libraries (stdio, unistd, string, stdlib, gfx, pty, dirent, fnmatch)
-    4   Hardware tiles and devices (tiles)
-    5   File formats and configuration (mfs3, mexe, wm.conf)
-    6   Graphical games (flappy, snake, mines, solitaire, spider)
-    8   System administration and boot (boot, sysadmin)
-
-SEE ALSO
-    sh(1), coreutils(1), syscalls(2)
+.TH MAN 1
+.SH NAME
+man - display MAYNIX online reference manuals
+.SH SYNOPSIS
+.nf
+man
+man [section] <topic>
+man -k <keyword>
+man -l
+.fi
+.SH DESCRIPTION
+man formats manual source pages stored under /usr/man/man<sec>/ with the
+MAYNIX troff formatter before displaying them.
+When no section is specified, man searches sections 1, 2, 3, 4, 5, 6, 8
+in order and resolves command/library aliases automatically. A section
+restricts alias lookup too: man 1 printf shows the shell builtin, while
+man 3 printf shows libc I/O. Likewise man 1 mkdir describes the command
+and man 3 mkdir describes the library wrapper. Exact page names are
+searched before aliases.
+.PP
+On a terminal, output is paged to the detected screen height. Press SPACE
+for the next page, ENTER for one more line, or q to stop. Redirected output
+is printed without prompts. Headings are separated visually, and synopsis
+and example blocks keep their original line breaks.
+.SH OPTIONS
+-l              List all available manual pages by section (also the
+default when no arguments are given).
+-k <keyword>    Search the first 255 bytes of each page, ignoring case.
+.SH SECTIONS
+1   User commands and toolchain (sh, coreutils, make, vi, cc, as, ld, dis, wm)
+2   Kernel system calls (syscalls, open, vmm, gfx)
+3   C standard and system libraries (stdio, unistd, string, stdlib, gfx, pty, dirent, fnmatch)
+4   Hardware tiles and devices (tiles)
+5   File formats and configuration (mfs3, mexe, wm.conf)
+6   Graphical games (flappy, snake, mines, solitaire, spider)
+8   System administration and boot (boot, sysadmin)
+.SH SEE ALSO
+sh(1), coreutils(1), syscalls(2)

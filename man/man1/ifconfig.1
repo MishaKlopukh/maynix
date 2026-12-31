@@ -1,33 +1,30 @@
-IFCONFIG(1)                MAYNIX General Commands               IFCONFIG(1)
-
-NAME
-    ifconfig - display or configure the eth0 network interface
-
-SYNOPSIS
-    ifconfig [ip ADDR] [netmask MASK] [gw ADDR] [dns ADDR] [loopback on|off]
-
-DESCRIPTION
-    Without arguments, ifconfig queries the kernel network stack and prints
-    the current eth0 link state, MAC address, IPv4 configuration, and packet
-    counters (TX, RX, and dropped).
-
-    With one or more key/value arguments, ifconfig updates the interface
-    configuration before printing the resulting state.
-
-OPTIONS
-    ip ADDR         Set the interface IPv4 address (dotted-quad).
-    netmask MASK    Set the subnet mask (dotted-quad).
-    gw ADDR         Set the default IPv4 gateway address.
-    dns ADDR        Set the DNS resolver address.
-    loopback on|off Enable or disable hardware L2 TX-to-RX loopback mode.
-
-DEFAULTS
-    ip 10.0.2.15  netmask 255.255.255.0  gw 10.0.2.2  dns 10.0.2.3
-
-EXAMPLES
-    ifconfig
-    ifconfig ip 10.0.2.20 netmask 255.255.255.0 gw 10.0.2.2
-    ifconfig loopback on
-
-SEE ALSO
-    arp(1), ping(1), nettest(1), net(2), net(3), eth(4)
+.TH IFCONFIG 1
+.SH NAME
+ifconfig - display or configure the eth0 network interface
+.SH SYNOPSIS
+.nf
+ifconfig [ip ADDR] [netmask MASK] [gw ADDR] [dns ADDR] [loopback on|off]
+.fi
+.SH DESCRIPTION
+Without arguments, ifconfig queries the kernel network stack and prints
+the current eth0 link state, MAC address, IPv4 configuration, and packet
+counters (TX, RX, and dropped).
+.PP
+With one or more key/value arguments, ifconfig updates the interface
+configuration before printing the resulting state.
+.SH OPTIONS
+ip ADDR         Set the interface IPv4 address (dotted-quad).
+netmask MASK    Set the subnet mask (dotted-quad).
+gw ADDR         Set the default IPv4 gateway address.
+dns ADDR        Set the DNS resolver address.
+loopback on|off Enable or disable hardware L2 TX-to-RX loopback mode.
+.SH DEFAULTS
+ip 10.0.2.15  netmask 255.255.255.0  gw 10.0.2.2  dns 10.0.2.3
+.SH EXAMPLES
+.nf
+ifconfig
+ifconfig ip 10.0.2.20 netmask 255.255.255.0 gw 10.0.2.2
+ifconfig loopback on
+.fi
+.SH SEE ALSO
+arp(1), ping(1), nettest(1), net(2), net(3), eth(4)

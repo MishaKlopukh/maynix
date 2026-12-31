@@ -1,29 +1,25 @@
-WM(1)                      MAYNIX User Commands                      WM(1)
-
-NAME
-    wm - MAYNIX pure graphical Window Manager server
-
-SYNOPSIS
-    wm [-i]
-
-DESCRIPTION
-    wm manages the MAYNIX framebuffer display (default 640x480, configurable
-    via /etc/wm.conf) and serves window creation, chrome, titlebar dragging,
-    corner resizing, and event routing for standalone <libc/wm.h> clients
-    through the shared-state <libc/wm.h> implementation.
-
-    wm contains no hardcoded applications or launchers. Desktop panels and
-    application menus are provided by the separate, config-driven MAYNIX
-    Desktop Environment mde(1) configured via /etc/mde.conf.
-
-    Without -i, wm initializes and draws the desktop, prints its dimensions,
-    and exits. GUI clients cooperate through the shared window state.
-
-OPTIONS
-    -i  Initialize the WM server and launch /bin/mde interactively.
-
-FILES
-    /etc/wm.conf
-
-SEE ALSO
-    mde(1), mde.conf(5), wm.conf(5), wm(3), gfx(2)
+.TH WM 1
+.SH NAME
+wm - MAYNIX pure graphical Window Manager server
+.SH SYNOPSIS
+.nf
+wm [-i]
+.fi
+.SH DESCRIPTION
+wm manages the MAYNIX framebuffer display (default 640x480, configurable
+via /etc/wm.conf) and serves window creation, chrome, titlebar dragging,
+corner resizing, and event routing for standalone <libc/wm.h> clients
+through the shared-state <libc/wm.h> implementation.
+.PP
+wm contains no hardcoded applications or launchers. Desktop panels and
+application menus are provided by the separate, config-driven MAYNIX
+Desktop Environment mde(1) configured via /etc/mde.conf.
+.PP
+Without -i, wm initializes and draws the desktop, prints its dimensions,
+and exits. GUI clients cooperate through the shared window state.
+.SH OPTIONS
+-i  Initialize the WM server and launch /bin/mde interactively.
+.SH FILES
+/etc/wm.conf
+.SH SEE ALSO
+mde(1), mde.conf(5), wm.conf(5), wm(3), gfx(2)

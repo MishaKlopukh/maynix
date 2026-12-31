@@ -153,7 +153,7 @@ GAMES64 := $(patsubst %,$(BUILD)/game_%64.mexe,$(GAMES))
 GAMES32 := $(patsubst %,$(BUILD)/game_%32.mexe,$(GAMES))
 
 # Standalone MEX2 Userspace Coreutils, System Utilities, Benchmarks, vi & dis
-BINS_TOOLS := ls cat wc grep head tail cp mv rm mkdir touch stat chmod ln mkfifo fsck hexdump diff sort uniq echo man lshw
+BINS_TOOLS := ls cat wc grep head tail cp mv rm mkdir touch stat chmod ln mkfifo fsck hexdump diff sort uniq echo man troff lshw
 SYS_TOOLS  := uname dmesg free df lsmem lstiles ps cores preempt hwbench smpbench schedtest kfstest
 NET_TOOLS  := ifconfig arp ping nc httpget nettest
 ALL_USER_BINS := init proccheck orphancheck $(BINS_TOOLS) $(SYS_TOOLS) $(NET_TOOLS) telnet telnetd ssh sshd curl vi dis make mdb
@@ -255,7 +255,6 @@ $(BUILD)/rootfs-built: | $(BUILD)/rootfs
 	touch $@
 
 # Build target for bundling all required files in a rootfs directory structure
-.PHONY: build/rootfs_mayn64 build/rootfs_mayn32
 
 build/rootfs_mayn64: $(BUILD)/mkdisk $(GAMES64) $(BINS64) $(BUILD)/rootfs-built
 	@mkdir -p build/rootfs_mayn64
@@ -302,7 +301,6 @@ build/rootfs_mayn64: $(BUILD)/mkdisk $(GAMES64) $(BINS64) $(BUILD)/rootfs-built
 	@mkdir -p build/rootfs_mayn64/src/maynix/libc
 	@mkdir -p build/rootfs_mayn64/src/maynix/sh
 	@mkdir -p build/rootfs_mayn64/src/maynix/toolchain
-	@mkdir -p build/rootfs_mayn64/src/maynix/tools
 	@mkdir -p build/rootfs_mayn64/src/mcc
 	@mkdir -p build/rootfs_mayn64/src/maynix/user
 	@mkdir -p build/rootfs_mayn64/usr/include
@@ -314,7 +312,6 @@ build/rootfs_mayn64: $(BUILD)/mkdisk $(GAMES64) $(BINS64) $(BUILD)/rootfs-built
 	cp -r libc/* build/rootfs_mayn64/src/maynix/libc/
 	cp -r sh/* build/rootfs_mayn64/src/maynix/sh/
 	cp -r toolchain/* build/rootfs_mayn64/src/maynix/toolchain/
-	cp -r tools/* build/rootfs_mayn64/src/maynix/tools/
 	for f in mcc/*.c mcc/*.h; do \
 		if [ -f "$$f" ]; then cp "$$f" build/rootfs_mayn64/src/mcc/; fi; \
 	done
@@ -325,8 +322,8 @@ build/rootfs_mayn64: $(BUILD)/mkdisk $(GAMES64) $(BINS64) $(BUILD)/rootfs-built
 	# Copy rootfs content
 	cp -r rootfs/* build/rootfs_mayn64/
 	: > build/rootfs_mayn64/.mfsmeta
-	for f in $(SRC_FILES); do printf 'bytes /src/maynix/%s\n' "$$f" >> build/rootfs_mayn64/.mfsmeta; done
-	for f in $(MCC_SRC_FILES); do printf 'bytes /src/mcc/%s\n' "$${f##*/}" >> build/rootfs_mayn64/.mfsmeta; done
+	for f in $(SRC_FILES); do if [ -f "build/rootfs_mayn64/src/maynix/$$f" ]; then printf 'bytes /src/maynix/%s\n' "$$f" >> build/rootfs_mayn64/.mfsmeta; fi; done
+	for f in $(MCC_SRC_FILES); do [ -f build/rootfs_mayn64/src/mcc/$${f##*/} ] && printf 'bytes /src/mcc/%s\n' "$${f##*/}" >> build/rootfs_mayn64/.mfsmeta; done
 	find rootfs -type f \( -name '*.c' -o -name '*.h' -o -name '*.masm' -o -name '*.s' \) -print | while IFS= read -r f; do \
 		rel="$${f#rootfs/}"; printf 'bytes /%s\n' "$$rel"; \
 	done >> build/rootfs_mayn64/.mfsmeta
@@ -376,7 +373,6 @@ build/rootfs_mayn32: $(BUILD)/mkdisk $(GAMES32) $(BINS32) $(BUILD)/rootfs-built
 	@mkdir -p build/rootfs_mayn32/src/maynix/libc
 	@mkdir -p build/rootfs_mayn32/src/maynix/sh
 	@mkdir -p build/rootfs_mayn32/src/maynix/toolchain
-	@mkdir -p build/rootfs_mayn32/src/maynix/tools
 	@mkdir -p build/rootfs_mayn32/src/mcc
 	@mkdir -p build/rootfs_mayn32/src/maynix/user
 	@mkdir -p build/rootfs_mayn32/usr/include
@@ -398,8 +394,8 @@ build/rootfs_mayn32: $(BUILD)/mkdisk $(GAMES32) $(BINS32) $(BUILD)/rootfs-built
 	# Copy rootfs content
 	cp -r rootfs/* build/rootfs_mayn32/
 	: > build/rootfs_mayn32/.mfsmeta
-	for f in $(SRC_FILES); do printf 'bytes /src/maynix/%s\n' "$$f" >> build/rootfs_mayn32/.mfsmeta; done
-	for f in $(MCC_SRC_FILES); do printf 'bytes /src/mcc/%s\n' "$${f##*/}" >> build/rootfs_mayn32/.mfsmeta; done
+	for f in $(SRC_FILES); do if [ -f "build/rootfs_mayn32/src/maynix/$$f" ]; then printf 'bytes /src/maynix/%s\n' "$$f" >> build/rootfs_mayn32/.mfsmeta; fi; done
+	for f in $(MCC_SRC_FILES); do [ -f build/rootfs_mayn32/src/mcc/$${f##*/} ] && printf 'bytes /src/mcc/%s\n' "$${f##*/}" >> build/rootfs_mayn32/.mfsmeta; done
 	find rootfs -type f \( -name '*.c' -o -name '*.h' -o -name '*.masm' -o -name '*.s' \) -print | while IFS= read -r f; do \
 		rel="$${f#rootfs/}"; printf 'bytes /%s\n' "$$rel"; \
 	done >> build/rootfs_mayn32/.mfsmeta

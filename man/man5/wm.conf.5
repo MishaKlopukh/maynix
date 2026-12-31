@@ -1,23 +1,21 @@
-WM.CONF(5)                 MAYNIX File Formats                  WM.CONF(5)
-
-NAME
-    wm.conf - MAYNIX Window Manager configuration file
-
-DESCRIPTION
-    /etc/wm.conf configures the resolution and color theme of wm(1).
-    Each line has the form `key=value` (hex colors use 0xRRGGBB).
-
-KEYS
-    width       Display width in pixels (default 640, range 256..1280)
-    height      Display height in pixels (default 480, range 192..720)
-    taskbar     Top taskbar height in pixels (default 22, range 16..32)
-    bg          Desktop background color (default 0x101828)
-    bar         Taskbar color (default 0x1b2a44)
-    accent      Focused window titlebar accent color (default 0x3874cb)
-
-    Configuration is read on first shared WM initialization. The reader
-    consumes up to 255 characters. Values outside 16..32 for taskbar reset
-    to 22; the display device determines the final supported resolution.
-
-SEE ALSO
-    wm(1), vi(1)
+.TH WM.CONF 5
+.SH NAME
+wm.conf - MAYNIX Window Manager configuration file
+.SH DESCRIPTION
+/etc/wm.conf configures the resolution and color theme of wm(1).
+Each line has the form `key=value` (hex colors use 0xRRGGBB).
+.SH KEYS
+.nf
+width       Display width in pixels (default 640, range 256..1280)
+height      Display height in pixels (default 480, range 192..720)
+taskbar     Top taskbar height in pixels (default 22, range 16..32)
+bg          Desktop background color (default 0x101828)
+bar         Taskbar color (default 0x1b2a44)
+accent      Focused window titlebar accent color (default 0x3874cb)
+.PP
+Configuration is read on first shared WM initialization. The reader
+consumes up to 255 characters. Values outside 16..32 for taskbar reset
+to 22; the display device determines the final supported resolution.
+.fi
+.SH SEE ALSO
+wm(1), vi(1)

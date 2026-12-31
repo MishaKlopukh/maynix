@@ -1,28 +1,26 @@
-ERRNO(3)                       MAYNIX Manual                       ERRNO(3)
-
-NAME
-    errno - error constants and diagnostic strings
-
-SYNOPSIS
-    #include <libc/errno.h>
-    extern int errno;
-    const char *strerror(int err);
-    void perror(const char *prefix);
-
-DESCRIPTION
-    strerror accepts a positive error number or its negative and returns
-    a static message. Unknown values produce "Unknown error". perror writes
-    prefix, a colon and the message for errno to standard error; an empty
-    prefix omits the prefix and colon. Do not free strerror's result.
-
-    The low-level syscall wrappers return kernel results directly and do
-    not generally set errno. A negative kernel error therefore need not
-    update errno; interpret the return value before using perror. Some
-    higher-level helpers, such as opendir, explicitly set errno.
-
-    Constants include EPERM, ENOENT, ESRCH, EINTR, EIO, ENOEXEC, EBADF,
-    ECHILD, EAGAIN, ENOMEM, EACCES, EEXIST, ENOTDIR, EISDIR, EINVAL,
-    EMFILE, ERANGE and ENOSYS.
-
-SEE ALSO
-    open(2), process(2), dirent(3), stdio(3)
+.TH ERRNO 3
+.SH NAME
+errno - error constants and diagnostic strings
+.SH SYNOPSIS
+.nf
+#include <libc/errno.h>
+extern int errno;
+const char *strerror(int err);
+void perror(const char *prefix);
+.fi
+.SH DESCRIPTION
+strerror accepts a positive error number or its negative and returns
+a static message. Unknown values produce "Unknown error". perror writes
+prefix, a colon and the message for errno to standard error; an empty
+prefix omits the prefix and colon. Do not free strerror's result.
+.PP
+The low-level syscall wrappers return kernel results directly and do
+not generally set errno. A negative kernel error therefore need not
+update errno; interpret the return value before using perror. Some
+higher-level helpers, such as opendir, explicitly set errno.
+.PP
+Constants include EPERM, ENOENT, ESRCH, EINTR, EIO, ENOEXEC, EBADF,
+ECHILD, EAGAIN, ENOMEM, EACCES, EEXIST, ENOTDIR, EISDIR, EINVAL,
+EMFILE, ERANGE and ENOSYS.
+.SH SEE ALSO
+open(2), process(2), dirent(3), stdio(3)

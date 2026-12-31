@@ -1,34 +1,30 @@
-TILES(4)                  MAYNIX Hardware Devices                  TILES(4)
-
-NAME
-    tiles - MAYN SoC hardware tile address map
-
-DESCRIPTION
-    Each MAYN core maps remote tiles into 8 programmable windows via its
-    local Muxer (0x0008..0x000F):
-    - MAYN64: 48-bit word offsets and an 8-bit region selector.
-    - MAYN32: 20-bit word offsets and a 4-bit region selector.
-
-    Eight compact 32-word portals occupy local data addresses 0xE00..0xEFF.
-    MMIO 0x0E selects a portal; 0x0F packs valid in bit 31, tile ID in
-    bits 27:16, and tile base offset in bits 15:0.
-
-TILE ID MAP
-    0x100        Shared SRAM (SHRAM, 16Mw default on 64b / 2Mw on 32b in emu)
-    0x200..0x20F Hardware Mailboxes / Spinlocks (up to 16)
-    0x300..0x307 Shared UARTs (up to 8)
-    0x380        Shared System Control: MSYS header; per-core blocks at
-                 0x0100+cid*0x20; resource descriptors at 0x1000+index*8
-    0x400..0x407 Block Disk Devices (256-word sectors; LBA, CMD, STATUS, BUF)
-    0x500        DMA Engine (SHRAM-to-SHRAM block copy)
-    0x600..0x607 Hardware Integer Dividers (signed 64b/32b quot & rem)
-    0x700..0x707 Hardware Floating-Point Units (FPUs)
-    0x800        24-bit Display / Framebuffer (640x480 default, up to 1280x720)
-    0x900        PS/2 Keyboard & Mouse Input FIFO
-    0xA00..0xA07 Extra ALU Tiles
-    0xC00        Ethernet MAC + TX/RX frame buffers (MAYN_RES_NET = 0x000C)
-    0xD00..0xD07 Bit-Manip & Crypto Primitives (MAYN_RES_BITOP = 0x000D)
-    0xD40        Cryptographic RNG (MAYN_RES_RNG = 0x000E; emulator backend)
-
-SEE ALSO
-    bitop(4), eth(4), crypto(3), tls(3), vmm(2), gfx(2), boot(8), sysadmin(8)
+.TH TILES 4
+.SH NAME
+tiles - MAYN SoC hardware tile address map
+.SH DESCRIPTION
+Each MAYN core maps remote tiles into 8 programmable windows via its
+local Muxer (0x0008..0x000F):
+- MAYN64: 48-bit word offsets and an 8-bit region selector.
+- MAYN32: 20-bit word offsets and a 4-bit region selector.
+.PP
+Eight compact 32-word portals occupy local data addresses 0xE00..0xEFF.
+MMIO 0x0E selects a portal; 0x0F packs valid in bit 31, tile ID in
+bits 27:16, and tile base offset in bits 15:0.
+.SH TILE ID MAP
+0x100        Shared SRAM (SHRAM, 16Mw default on 64b / 2Mw on 32b in emu)
+0x200..0x20F Hardware Mailboxes / Spinlocks (up to 16)
+0x300..0x307 Shared UARTs (up to 8)
+0x380        Shared System Control: MSYS header; per-core blocks at
+0x0100+cid*0x20; resource descriptors at 0x1000+index*8
+0x400..0x407 Block Disk Devices (256-word sectors; LBA, CMD, STATUS, BUF)
+0x500        DMA Engine (SHRAM-to-SHRAM block copy)
+0x600..0x607 Hardware Integer Dividers (signed 64b/32b quot & rem)
+0x700..0x707 Hardware Floating-Point Units (FPUs)
+0x800        24-bit Display / Framebuffer (640x480 default, up to 1280x720)
+0x900        PS/2 Keyboard & Mouse Input FIFO
+0xA00..0xA07 Extra ALU Tiles
+0xC00        Ethernet MAC + TX/RX frame buffers (MAYN_RES_NET = 0x000C)
+0xD00..0xD07 Bit-Manip & Crypto Primitives (MAYN_RES_BITOP = 0x000D)
+0xD40        Cryptographic RNG (MAYN_RES_RNG = 0x000E; emulator backend)
+.SH SEE ALSO
+bitop(4), eth(4), crypto(3), tls(3), vmm(2), gfx(2), boot(8), sysadmin(8)

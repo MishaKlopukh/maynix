@@ -1,27 +1,24 @@
-BOOT(8)                  MAYNIX System Administration                 BOOT(8)
-
-NAME
-    boot - MAYNIX 2-stage disk bootloader and SMP bring-up
-
-DESCRIPTION
-    MAYNIX boots directly from Block Disk (Tile 0x400) in two stages:
-
-    Stage 1 (boot/stage1.masm)
-        Loaded into Core 0 reset ROM. Reads Sector 0 (MXBT magic 0x4D584254),
-        loads Stage-2 sectors into LRAM 0xC000, and jumps to Stage-2 entry.
-
-    Stage 2 (boot/stage2.c)
-        Probes CPU width (32/64-bit), SMP core count, and present hardware
-        tiles. Writes the MXBI boot info block to SHRAM[0..15] (including
-        kernel size, MFS3 start LBA, and native toolchain LBAs). Streams the
-        linked MAYNIX kernel from disk into LRAM 0x0040.. and boots it.
-
-    Kernel & Single-Image SMP (kernel/main.c, drivers/smp.c)
-        Core 0 (BSP) initializes VMM, locks, syscalls, and copies its live
-        LRAM kernel image into Cores 1..N-1 through their blocks in shared
-        System Control Tile 0x380.
-        Secondary cores enter smp_ap_main() and pull tasks from the SHRAM run
-        queue. Core 0 auto-mounts MFS3 from disk LBA 256 and executes /bin/sh from MFS3 as init. The kernel halts when init exits.
-
-SEE ALSO
-    sysadmin(8), mfs3(5), tiles(4)
+.TH BOOT 8
+.SH NAME
+boot - MAYNIX 2-stage disk bootloader and SMP bring-up
+.SH DESCRIPTION
+MAYNIX boots directly from Block Disk (Tile 0x400) in two stages:
+.PP
+Stage 1 (boot/stage1.masm)
+Loaded into Core 0 reset ROM. Reads Sector 0 (MXBT magic 0x4D584254),
+loads Stage-2 sectors into LRAM 0xC000, and jumps to Stage-2 entry.
+.PP
+Stage 2 (boot/stage2.c)
+Probes CPU width (32/64-bit), SMP core count, and present hardware
+tiles. Writes the MXBI boot info block to SHRAM[0..15] (including
+kernel size, MFS3 start LBA, and native toolchain LBAs). Streams the
+linked MAYNIX kernel from disk into LRAM 0x0040.. and boots it.
+.PP
+Kernel & Single-Image SMP (kernel/main.c, drivers/smp.c)
+Core 0 (BSP) initializes VMM, locks, syscalls, and copies its live
+LRAM kernel image into Cores 1..N-1 through their blocks in shared
+System Control Tile 0x380.
+Secondary cores enter smp_ap_main() and pull tasks from the SHRAM run
+queue. Core 0 auto-mounts MFS3 from disk LBA 256 and executes /bin/sh from MFS3 as init. The kernel halts when init exits.
+.SH SEE ALSO
+sysadmin(8), mfs3(5), tiles(4)

@@ -1,127 +1,122 @@
-CURL(1)                    MAYNIX General Commands                   CURL(1)
-
-NAME
-    curl - transfer a URL over HTTP/1.1, HTTPS (TLS 1.3), or file://
-
-SYNOPSIS
-    curl [options] <url>
-
-DESCRIPTION
-    Fetches or sends data using HTTP/1.1 (or HTTP/1.0), HTTPS over TLS 1.3
-    (ChaCha20-Poly1305/X25519 via tls(3) and optional TILE_BITOP hardware
-    acceleration), or local file:// URLs. Bare hostnames default to http://.
-
-    Supports streaming Transfer-Encoding: chunked responses, custom HTTP
-    methods and headers, request bodies, redirect following, output to a
-    file or stdout, verbose protocol traces, and write-out format strings.
-
-OPTIONS
-    -A, --user-agent <str>
-        Set the User-Agent header (default: curl/1.0 (MAYNIX)).
-
-    -d, --data <data>
-        Send request body and default method to POST (with Content-Type
-        application/x-www-form-urlencoded unless overridden). If <data>
-        starts with '@', reads the body from the named file ('@-' for
-        standard input).
-
-    --data-raw <data>
-        Like -d, but sends <data> literally without '@' expansion.
-
-    -f, --fail
-        Fail silently on HTTP status >= 400 without emitting the body
-        (exits 22).
-
-    -H, --header <header>
-        Add a custom request header (up to 16). Supplying Host:,
-        User-Agent:, Accept:, Content-Type:, Content-Length:, or
-        Connection: replaces the corresponding default header.
-
-    -h, --help
-        Print usage summary and exit.
-
-    -i, --include
-        Include the HTTP response status line and headers in output.
-
-    -I, --head
-        Send a HEAD request (unless -X is given) and output headers only.
-
-    -k, --insecure
-        Accepted for compatibility (TLS CA verification is not yet
-        performed by tls(3)).
-
-    -L, --location
-        Follow HTTP 301, 302, 303, 307, and 308 redirects. Relative,
-        origin-relative, scheme-relative, and absolute Location values
-        are supported.
-
-    --max-redirs <N>
-        Maximum number of redirects to follow with -L (default: 5).
-
-    -o, --output <file>
-        Write output to <file> ('-' writes to stdout).
-
-    -O, --remote-name
-        Write output to a local file named after the URL path basename
-        (defaults to index.html if the path ends in '/').
-
-    -s, --silent
-        Suppress error messages (unless -S is also supplied).
-
-    -S, --show-error
-        Show error messages even when -s is enabled.
-
-    -V, --version
-        Show version and protocol capabilities and exit.
-
-    -v, --verbose
-        Emit connection details, TLS hardware status, outgoing request
-        headers ('> '), and incoming response headers ('< ') to stderr.
-
-    -w, --write-out <fmt>
-        After completing the transfer, print <fmt> with escapes (\n, \r,
-        \t, %%) and variables %{http_code}, %{size_download},
-        %{url_effective}, %{num_redirects}, and %{content_type}.
-
-    -X, --request <method>
-        Set the HTTP request method (GET, HEAD, POST, PUT, DELETE, etc.).
-
-    -0, --http1.0
-        Send HTTP/1.0 instead of HTTP/1.1.
-
-    Short boolean flags may be clustered (for example, -fsSL).
-
-EXIT STATUS
-    0   Success
-    2   Invalid option or missing argument
-    3   Invalid or unsupported URL
-    6   Could not resolve host
-    7   Failed to connect
-    18  Malformed chunked transfer encoding or write error
-    22  HTTP error >= 400 with -f
-    23  Output file open/write error
-    26  Failed to read -d @file data source
-    35  TLS 1.3 handshake failed
-    37  Could not open file:// target
-    47  Too many or invalid redirects
-    52  Empty reply from server
-    55  Failed sending request
-
-EXAMPLES
-    curl http://10.0.2.3/
-    curl -v -i http://10.0.2.3/
-    curl -s -o /tmp/page.txt -w "code=%{http_code} bytes=%{size_download}\n" http://10.0.2.3/
-    curl -s file:///etc/hostname
-    curl -X POST -H "Content-Type: application/json" -d '{"ok":1}' http://10.0.2.2:8080/api
-
-LIMITS
-    X.509 certificate chain verification is not yet performed for HTTPS.
-    Request buffers are bounded to 4096 bytes.
-
-FILES
-    /bin/curl
-    /src/user/curl.c
-    /src/user/curl_http.h
-
-SEE ALSO
-    httpget(1), browser(1), nc(1), net(3), tls(3), crypto(3), bitop(4)
+.TH CURL 1
+.SH NAME
+curl - transfer a URL over HTTP/1.1, HTTPS (TLS 1.3), or file://
+.SH SYNOPSIS
+.nf
+curl [options] <url>
+.fi
+.SH DESCRIPTION
+Fetches or sends data using HTTP/1.1 (or HTTP/1.0), HTTPS over TLS 1.3
+(ChaCha20-Poly1305/X25519 via tls(3) and optional TILE_BITOP hardware
+acceleration), or local file:// URLs. Bare hostnames default to http://.
+.PP
+Supports streaming Transfer-Encoding: chunked responses, custom HTTP
+methods and headers, request bodies, redirect following, output to a
+file or stdout, verbose protocol traces, and write-out format strings.
+.SH OPTIONS
+-A, --user-agent <str>
+Set the User-Agent header (default: curl/1.0 (MAYNIX)).
+.PP
+-d, --data <data>
+Send request body and default method to POST (with Content-Type
+application/x-www-form-urlencoded unless overridden). If <data>
+starts with '@', reads the body from the named file ('@-' for
+standard input).
+.PP
+--data-raw <data>
+Like -d, but sends <data> literally without '@' expansion.
+.PP
+-f, --fail
+Fail silently on HTTP status >= 400 without emitting the body
+(exits 22).
+.PP
+-H, --header <header>
+Add a custom request header (up to 16). Supplying Host:,
+User-Agent:, Accept:, Content-Type:, Content-Length:, or
+Connection: replaces the corresponding default header.
+.PP
+-h, --help
+Print usage summary and exit.
+.PP
+-i, --include
+Include the HTTP response status line and headers in output.
+.PP
+-I, --head
+Send a HEAD request (unless -X is given) and output headers only.
+.PP
+-k, --insecure
+Accepted for compatibility (TLS CA verification is not yet
+performed by tls(3)).
+.PP
+-L, --location
+Follow HTTP 301, 302, 303, 307, and 308 redirects. Relative,
+origin-relative, scheme-relative, and absolute Location values
+are supported.
+.PP
+--max-redirs <N>
+Maximum number of redirects to follow with -L (default: 5).
+.PP
+-o, --output <file>
+Write output to <file> ('-' writes to stdout).
+.PP
+-O, --remote-name
+Write output to a local file named after the URL path basename
+(defaults to index.html if the path ends in '/').
+.PP
+-s, --silent
+Suppress error messages (unless -S is also supplied).
+.PP
+-S, --show-error
+Show error messages even when -s is enabled.
+.PP
+-V, --version
+Show version and protocol capabilities and exit.
+.PP
+-v, --verbose
+Emit connection details, TLS hardware status, outgoing request
+headers ('> '), and incoming response headers ('< ') to stderr.
+.PP
+-w, --write-out <fmt>
+After completing the transfer, print <fmt> with escapes (\n, \r,
+\t, %%) and variables %{http_code}, %{size_download},
+%{url_effective}, %{num_redirects}, and %{content_type}.
+.PP
+-X, --request <method>
+Set the HTTP request method (GET, HEAD, POST, PUT, DELETE, etc.).
+.PP
+-0, --http1.0
+Send HTTP/1.0 instead of HTTP/1.1.
+.PP
+Short boolean flags may be clustered (for example, -fsSL).
+.SH EXIT STATUS
+0   Success
+2   Invalid option or missing argument
+3   Invalid or unsupported URL
+6   Could not resolve host
+7   Failed to connect
+18  Malformed chunked transfer encoding or write error
+22  HTTP error >= 400 with -f
+23  Output file open/write error
+26  Failed to read -d @file data source
+35  TLS 1.3 handshake failed
+37  Could not open file:// target
+47  Too many or invalid redirects
+52  Empty reply from server
+55  Failed sending request
+.SH EXAMPLES
+.nf
+curl http://10.0.2.3/
+curl -v -i http://10.0.2.3/
+curl -s -o /tmp/page.txt -w "code=%{http_code} bytes=%{size_download}\n" http://10.0.2.3/
+curl -s file:///etc/hostname
+curl -X POST -H "Content-Type: application/json" -d '{"ok":1}' http://10.0.2.2:8080/api
+.fi
+.SH LIMITS
+X.509 certificate chain verification is not yet performed for HTTPS.
+Request buffers are bounded to 4096 bytes.
+.SH FILES
+/bin/curl
+/src/user/curl.c
+/src/user/curl_http.h
+.SH SEE ALSO
+httpget(1), browser(1), nc(1), net(3), tls(3), crypto(3), bitop(4)

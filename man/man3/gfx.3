@@ -1,40 +1,37 @@
-GFX(3)                     MAYNIX Library Calls                     GFX(3)
-
-NAME
-    gfx.h - standalone userspace graphics, PS/2 input, PRNG, and timing library
-
-SYNOPSIS
-    #include <libc/gfx.h>
-    int  rgb(int r, int g, int b);
-    void gfx_clear(int col);
-    void gfx_rect(int x, int y, int w, int h, int col);
-    void gfx_box(int x, int y, int w, int h, int col);
-    void gfx_text(int x, int y, const char *s, int fg, int bg);
-    void gfx_char(int x, int y, int ch, int fg, int bg);
-    void gfx_int(int x, int y, int v, int fg, int bg);
-    void gfx_present(void);
-    int  gfx_width(void);
-    int  gfx_height(void);
-    void gfx_set_mode(int w, int h);
-    int  ps2_count(void);
-    int  ps2_pop(void);
-    int  ps2_wait(void);
-    int  ev_type(int ev);
-    int  ev_key(int ev);
-    int  ev_mx(int ev);
-    int  ev_my(int ev);
-    int  rng_next(void);
-    void rng_seed(int s);
-    int  rng_mod(int n);
-    void delay_cyc(int cyc);
-
-DESCRIPTION
-    Header-only library for standalone MEX2 graphical applications (linked at
-    --org 0x6000000000000 on MAYN64 / --org 0x600000 on MAYN32). Wraps SYS_GFX (32),
-    SYS_TICKS (10), and SYS_SDIV/SMOD.
-
-FILES
-    /include/libc/gfx.h
-
-SEE ALSO
-    gfx(2), flappy(6), snake(6), mines(6), solitaire(6), spider(6)
+.TH GFX 3
+.SH NAME
+gfx.h - standalone userspace graphics, PS/2 input, PRNG, and timing library
+.SH SYNOPSIS
+.nf
+#include <libc/gfx.h>
+int  rgb(int r, int g, int b);
+void gfx_clear(int col);
+void gfx_rect(int x, int y, int w, int h, int col);
+void gfx_box(int x, int y, int w, int h, int col);
+void gfx_text(int x, int y, const char *s, int fg, int bg);
+void gfx_char(int x, int y, int ch, int fg, int bg);
+void gfx_int(int x, int y, int v, int fg, int bg);
+void gfx_present(void);
+int  gfx_width(void);
+int  gfx_height(void);
+void gfx_set_mode(int w, int h);
+int  ps2_count(void);
+int  ps2_pop(void);
+int  ps2_wait(void);
+int  ev_type(int ev);
+int  ev_key(int ev);
+int  ev_mx(int ev);
+int  ev_my(int ev);
+int  rng_next(void);
+void rng_seed(int s);
+int  rng_mod(int n);
+void delay_cyc(int cyc);
+.fi
+.SH DESCRIPTION
+Header-only library for standalone MEX2 graphical applications (linked at
+--org 0x6000000000000 on MAYN64 / --org 0x600000 on MAYN32). Wraps SYS_GFX (32),
+SYS_TICKS (10), and SYS_SDIV/SMOD.
+.SH FILES
+/include/libc/gfx.h
+.SH SEE ALSO
+gfx(2), flappy(6), snake(6), mines(6), solitaire(6), spider(6)

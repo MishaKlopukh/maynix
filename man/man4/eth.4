@@ -1,40 +1,35 @@
-ETH(4)                    MAYNIX Hardware Devices                    ETH(4)
-
-NAME
-    eth - MAYN Ethernet MAC and frame buffer tile (0xC00)
-
-DESCRIPTION
-    The Ethernet tile lives at remote tile ID 0xC00 and registers in the
-    System Control descriptor table (Tile 0x380) as class MAYN_RES_NET
-    (0x000C) with policy system (4), queued capability (4), and capacity
-    1536 bytes.
-
-    Both TX and RX frame buffers store 4 bytes per word in big-endian order:
-    (b0 << 24) | (b1 << 16) | (b2 << 8) | b3. This layout is identical on
-    MAYN32 and MAYN64.
-
-REGISTER MAP
-    0x00         ETH_STATUS   (R)   bit0=LINK_UP, bit1=RX_READY,
-                                    bit2=TX_READY, bit3=LOOPBACK,
-                                    bits15:8=RX_COUNT
-    0x01         ETH_CTRL     (R/W) bit0=ENABLE (reset 1), bit1=PROMISC,
-                                    bit2=LOOPBACK, bit3=IRQ_EN
-    0x02         ETH_CMD      (W)   1=TX_SEND, 2=RX_POP, 3=RX_FLUSH
-    0x03         ETH_TX_LEN   (R/W) TX frame length in bytes (14..1518)
-    0x04         ETH_RX_LEN   (R)   Head RX frame length (0 if empty)
-    0x05         ETH_MAC_LO   (R/W) mac[2..5] (default 0x41594E01)
-    0x06         ETH_MAC_HI   (R/W) mac[0..1] (default 0x024D)
-    0x07         ETH_TX_CNT   (R)   Transmitted frame counter
-    0x08         ETH_RX_CNT   (R)   Received frame counter
-    0x09         ETH_DROP_CNT (R)   Dropped frame counter
-    0x100..0x27F ETH_TX_BUF   (R/W) 384-word (1536B) TX staging buffer
-    0x300..0x47F ETH_RX_BUF   (R)   384-word (1536B) head RX frame buffer
-
-FILES
-    /src/drivers/eth.h
-    /src/drivers/eth.c
-    /src/kernel/net.h
-    /src/kernel/net.c
-
-SEE ALSO
-    tiles(4), ifconfig(1), arp(1), ping(1), nettest(1), net(2), net(3)
+.TH ETH 4
+.SH NAME
+eth - MAYN Ethernet MAC and frame buffer tile (0xC00)
+.SH DESCRIPTION
+The Ethernet tile lives at remote tile ID 0xC00 and registers in the
+System Control descriptor table (Tile 0x380) as class MAYN_RES_NET
+(0x000C) with policy system (4), queued capability (4), and capacity
+1536 bytes.
+.PP
+Both TX and RX frame buffers store 4 bytes per word in big-endian order:
+(b0 << 24) | (b1 << 16) | (b2 << 8) | b3. This layout is identical on
+MAYN32 and MAYN64.
+.SH REGISTER MAP
+0x00         ETH_STATUS   (R)   bit0=LINK_UP, bit1=RX_READY,
+bit2=TX_READY, bit3=LOOPBACK,
+bits15:8=RX_COUNT
+0x01         ETH_CTRL     (R/W) bit0=ENABLE (reset 1), bit1=PROMISC,
+bit2=LOOPBACK, bit3=IRQ_EN
+0x02         ETH_CMD      (W)   1=TX_SEND, 2=RX_POP, 3=RX_FLUSH
+0x03         ETH_TX_LEN   (R/W) TX frame length in bytes (14..1518)
+0x04         ETH_RX_LEN   (R)   Head RX frame length (0 if empty)
+0x05         ETH_MAC_LO   (R/W) mac[2..5] (default 0x41594E01)
+0x06         ETH_MAC_HI   (R/W) mac[0..1] (default 0x024D)
+0x07         ETH_TX_CNT   (R)   Transmitted frame counter
+0x08         ETH_RX_CNT   (R)   Received frame counter
+0x09         ETH_DROP_CNT (R)   Dropped frame counter
+0x100..0x27F ETH_TX_BUF   (R/W) 384-word (1536B) TX staging buffer
+0x300..0x47F ETH_RX_BUF   (R)   384-word (1536B) head RX frame buffer
+.SH FILES
+/src/drivers/eth.h
+/src/drivers/eth.c
+/src/kernel/net.h
+/src/kernel/net.c
+.SH SEE ALSO
+tiles(4), ifconfig(1), arp(1), ping(1), nettest(1), net(2), net(3)

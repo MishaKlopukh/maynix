@@ -1,45 +1,43 @@
-BUILTINS(1)                       MAYNIX Manual                       BUILTINS(1)
-
-NAME
-    builtins - shell builtin command reference
-
-SYNOPSIS
-    command [arguments ...]
-    sh -c 'command [arguments ...]' 
-
-DESCRIPTION
-    These commands execute inside sh and can change its state.
-
-    cd [dir] uses HOME (or /); cd - uses OLDPWD. pwd prints the directory.
-    echo [-n] [-e|-E] [args ...] prints arguments; printf format [args ...]
-    formats text. env lists exported variables. export [name[=value] ...]
-    exports variables; unset name ... removes them. local name[=value] ...
-    creates function-local variables. set lists variables; set -e/+e and
-    -x/+x enable/disable error exit and tracing; set -- args sets positional
-    parameters. shift [n] removes positional arguments.
-
-    alias [name[=value] ...] lists, queries or defines aliases; unalias
-    name ... removes them. type name ... identifies aliases, builtins,
-    functions or executable paths; which name ... resolves command paths.
-    read [-r] [-p prompt] [name ...] reads a line into variables.
-    history prints command history. help prints a shell summary.
-
-    test expression and [ expression ] return status 0 for true, 1 for
-    false and 2 for syntax errors. Supported operators include -z/-n,
-    -e/-r/-w/-f/-d/-x/-s, =/==/!=, -eq/-ne/-lt/-le/-gt/-ge,
-    !, -a, -o and parentheses. Quote expressions to prevent expansion.
-    true and : return zero; false returns one.
-
-    eval args ... evaluates joined arguments as shell text; source file
-    and . file execute a script in the current shell. break [n], continue
-    [n] and return [status] control loops and functions. exit [status]
-    leaves the shell. halt and poweroff halt the machine.
-
-    jobs lists background jobs; wait [pid|%job] joins jobs. kill [-signal]
-    pid ... supports -0, -2/-INT, -9/-KILL and -15/-TERM (default).
-    sync flushes the filesystem; mount reloads it; uptime prints cycles.
-
-    Builtins are available through sh, rather than separate /bin files.
-
-SEE ALSO
-    sh(1), coreutils(1), process(2), environ(3), sysadmin(8)
+.TH BUILTINS 1
+.SH NAME
+builtins - shell builtin command reference
+.SH SYNOPSIS
+.nf
+command [arguments ...]
+sh -c 'command [arguments ...]'
+.fi
+.SH DESCRIPTION
+These commands execute inside sh and can change its state.
+.PP
+cd [dir] uses HOME (or /); cd - uses OLDPWD. pwd prints the directory.
+echo [-n] [-e|-E] [args ...] prints arguments; printf format [args ...]
+formats text. env lists exported variables. export [name[=value] ...]
+exports variables; unset name ... removes them. local name[=value] ...
+creates function-local variables. set lists variables; set -e/+e and
+-x/+x enable/disable error exit and tracing; set -- args sets positional
+parameters. shift [n] removes positional arguments.
+.PP
+alias [name[=value] ...] lists, queries or defines aliases; unalias
+name ... removes them. type name ... identifies aliases, builtins,
+functions or executable paths; which name ... resolves command paths.
+read [-r] [-p prompt] [name ...] reads a line into variables.
+history prints command history. help prints a shell summary.
+.PP
+test expression and [ expression ] return status 0 for true, 1 for
+false and 2 for syntax errors. Supported operators include -z/-n,
+-e/-r/-w/-f/-d/-x/-s, =/==/!=, -eq/-ne/-lt/-le/-gt/-ge,
+!, -a, -o and parentheses. Quote expressions to prevent expansion.
+true and : return zero; false returns one.
+.PP
+eval args ... evaluates joined arguments as shell text; source file
+and . file execute a script in the current shell. break [n], continue
+[n] and return [status] control loops and functions. exit [status]
+leaves the shell. halt and poweroff halt the machine.
+.PP
+jobs lists background jobs; wait [pid|%job] joins jobs. kill [-signal]
+pid ... supports -0, -2/-INT, -9/-KILL and -15/-TERM (default).
+sync flushes the filesystem; mount reloads it; uptime prints cycles.
+.PP
+Builtins are available through sh, rather than separate /bin files.
+.SH SEE ALSO
+sh(1), coreutils(1), process(2), environ(3), sysadmin(8)

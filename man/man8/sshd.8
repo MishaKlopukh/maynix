@@ -1,20 +1,22 @@
-SSHD(8)                         MAYNIX                            SSHD(8)
-NAME
-    sshd - native experimental SSH-2 server
-SYNOPSIS
-    sshd [-v] [-1] [-p port] [-h key] [-a authorized-pin] [-P password-record]
-DESCRIPTION
-    Runs in the foreground on port 22, one authenticated root session at a
-    time. -1 serves once. -v prints stages. Never started automatically.
-    Default files are /etc/ssh.key, /etc/ssh.auth and /etc/ssh.pass.
-    Credentials must be root-owned regular mode 0600 files. Missing keys,
-    credentials, or healthy cryptographic randomness disable the server.
-    The authorized key file is one RSA-2048 public-key blob's SHA256 hex hash.
-    The private key is n||d||p||q||dP||dQ||qInv in fixed-width hex. Generate
-    unique keys using the host C build/ssh_provision tool and pack them with
-    make SSH_DIR=/path/to/credentials. See docs/REMOTE.md for setup and limits.
-    Supports shell, exec, PTY, resize, EOF, and exit status. No forwarding,
-    SFTP, SCP subsystem, multiplexing, or rekey. This is unaudited software.
-    Use one foreground network daemon at a time with the current stack.
-SEE ALSO
-    ssh(1), rng(4), pty(3), eth(4)
+.TH SSHD 8
+.SH NAME
+sshd - native experimental SSH-2 server
+.SH SYNOPSIS
+.nf
+sshd [-v] [-1] [-p port] [-h key] [-a authorized-pin] [-P password-record]
+.fi
+.SH DESCRIPTION
+Runs in the foreground on port 22, one authenticated root session at a
+time. -1 serves once. -v prints stages. Never started automatically.
+Default files are /etc/ssh.key, /etc/ssh.auth and /etc/ssh.pass.
+Credentials must be root-owned regular mode 0600 files. Missing keys,
+credentials, or healthy cryptographic randomness disable the server.
+The authorized key file is one RSA-2048 public-key blob's SHA256 hex hash.
+The private key is n||d||p||q||dP||dQ||qInv in fixed-width hex. Generate
+unique keys using the host C build/ssh_provision tool and pack them with
+make SSH_DIR=/path/to/credentials. See docs/REMOTE.md for setup and limits.
+Supports shell, exec, PTY, resize, EOF, and exit status. No forwarding,
+SFTP, SCP subsystem, multiplexing, or rekey. This is unaudited software.
+Use one foreground network daemon at a time with the current stack.
+.SH SEE ALSO
+ssh(1), rng(4), pty(3), eth(4)

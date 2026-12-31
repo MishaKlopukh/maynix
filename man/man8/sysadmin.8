@@ -1,23 +1,22 @@
-SYSADMIN(8)              MAYNIX System Administration             SYSADMIN(8)
-
-NAME
-    uname, dmesg, df, free, lsmem, lstiles, ps, cores, preempt,
-    hwbench, smpbench, schedtest, sync, mount - MAYNIX system utilities
-
-SYNOPSIS
-    uname           Print OS name, architecture (mayn64/mayn32), SMP count.
-    dmesg           Print 2-stage boot parameters and boot cycle count.
-    df              Show MFS3 filesystem type, inode usage, and block usage.
-    free / lsmem    Show kernel heap and arch-scaled SHRAM bank allocations.
-    lstiles         List detected SoC hardware tiles (SHRAM, BLK, DMA, etc.).
-    ps              List kernel threads and SMP background processes.
-    cores           Show per-core role (BSP/AP), state, and completed jobs.
-    preempt         Run preemptive timer-IRQ multitasking benchmark.
-    hwbench         Benchmark hardware DMA, Divider, and FPU tiles.
-    smpbench        Run 6 parallel C jobs across AP cores and report core mask.
-    schedtest       Run a scheduler test with priority, DIV and FPU jobs.
-    sync            Flush all dirty MFS3 blocks, bitmap, and inodes to disk.
-    mount           Re-mount MFS3 volume from Block Disk (LBA 256).
-
-SEE ALSO
-    boot(8), mfs3(5), tiles(4), sh(1)
+.TH SYSADMIN 8
+.SH NAME
+uname, dmesg, df, free, lsmem, lstiles, ps, cores, preempt,
+hwbench, smpbench, schedtest, sync, mount - MAYNIX system utilities
+.SH SYNOPSIS
+.nf
+uname           Print OS name, architecture (mayn64/mayn32), SMP count.
+dmesg           Print 2-stage boot parameters and boot cycle count.
+df              Show MFS3 filesystem type, inode usage, and block usage.
+free / lsmem    Show kernel heap and arch-scaled SHRAM bank allocations.
+lstiles         List detected SoC hardware tiles (SHRAM, BLK, DMA, etc.).
+ps              List kernel threads and SMP background processes.
+cores           Show per-core role (BSP/AP), state, and completed jobs.
+preempt         Run preemptive timer-IRQ multitasking benchmark.
+hwbench         Benchmark hardware DMA, Divider, and FPU tiles.
+smpbench        Run 6 parallel C jobs across AP cores and report core mask.
+schedtest       Run a scheduler test with priority, DIV and FPU jobs.
+sync            Flush all dirty MFS3 blocks, bitmap, and inodes to disk.
+mount           Re-mount MFS3 volume from Block Disk (LBA 256).
+.fi
+.SH SEE ALSO
+boot(8), mfs3(5), tiles(4), sh(1)

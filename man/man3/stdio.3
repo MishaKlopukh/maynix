@@ -1,31 +1,28 @@
-STDIO(3)                   MAYNIX Library Calls                   STDIO(3)
-
-NAME
-    stdio.h - standard C89 console, formatted I/O, and file helpers
-
-SYNOPSIS
-    #include <libc/stdio.h>
-    void putchar(int c);
-    void puts(const char *s);
-    int  getchar(void);
-    int  dprintf(int fd, const char *fmt, ...);
-    int  printf(const char *fmt, ...);
-    int  snprintf(char *buf, int cap, const char *fmt, ...);
-
-    void u_putint(int v);
-    void u_puthex(int v, int nibs);
-    int  u_read_file(const char *path, char *buf, int cap);
-    int  u_write_file(const char *path, const char *buf, int len);
-
-DESCRIPTION
-    Provides standard C89 console and formatted I/O layered over the MAYNIX
-    syscall ABI (SYS_PUTC, SYS_PUTS, SYS_PUTINT, SYS_GETC, SYS_OPEN,
-    SYS_READ, SYS_WRITE, SYS_CLOSE). printf() and snprintf() support %d,
-    %s, %c, %x, and %%.
-
-FILES
-    /include/libc/stdio.h
-    /src/libc/syscalls.c
-
-SEE ALSO
-    unistd(3), string(3), stdlib(3), syscalls(2)
+.TH STDIO 3
+.SH NAME
+stdio.h - standard C89 console, formatted I/O, and file helpers
+.SH SYNOPSIS
+.nf
+#include <libc/stdio.h>
+void putchar(int c);
+void puts(const char *s);
+int  getchar(void);
+int  dprintf(int fd, const char *fmt, ...);
+int  printf(const char *fmt, ...);
+int  snprintf(char *buf, int cap, const char *fmt, ...);
+.PP
+void u_putint(int v);
+void u_puthex(int v, int nibs);
+int  u_read_file(const char *path, char *buf, int cap);
+int  u_write_file(const char *path, const char *buf, int len);
+.fi
+.SH DESCRIPTION
+Provides standard C89 console and formatted I/O layered over the MAYNIX
+syscall ABI (SYS_PUTC, SYS_PUTS, SYS_PUTINT, SYS_GETC, SYS_OPEN,
+SYS_READ, SYS_WRITE, SYS_CLOSE). printf() and snprintf() support %d,
+%s, %c, %x, and %%.
+.SH FILES
+/include/libc/stdio.h
+/src/libc/syscalls.c
+.SH SEE ALSO
+unistd(3), string(3), stdlib(3), syscalls(2)

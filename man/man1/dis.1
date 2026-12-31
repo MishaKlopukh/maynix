@@ -1,17 +1,15 @@
-DIS(1)                     MAYNIX General Commands                     DIS(1)
-
-NAME
-    dis - MAYNIX MEXE binary disassembler
-
-SYNOPSIS
-    dis <binary>
-
-DESCRIPTION
-    dis decodes and prints the header (architecture, entry offset, word count)
-    and a preview of MAYN64/MAYN32 instructions from MEXE, MEX2 or MXR2
-    files on MFS3. It reads at most 36 words and displays at most 20 payload
-    words, showing SWI/DWI transfers, register-relative offsets and literals.
-    It is a short preview rather than a complete file disassembly.
-
-SEE ALSO
-    cc(1), as(1), ld(1), mdb(1), mexe(5)
+.TH DIS 1
+.SH NAME
+dis - MAYNIX MEXE binary disassembler
+.SH SYNOPSIS
+.nf
+dis <binary>
+.fi
+.SH DESCRIPTION
+dis decodes and prints the header (architecture, entry offset, word count)
+and a preview of MAYN64/MAYN32 instructions from MEXE, MEX2 or MXR2
+files on MFS3. It reads at most 36 words and displays at most 20 payload
+words, showing SWI/DWI transfers, register-relative offsets and literals.
+It is a short preview rather than a complete file disassembly.
+.SH SEE ALSO
+cc(1), as(1), ld(1), mdb(1), mexe(5)

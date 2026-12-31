@@ -1,29 +1,26 @@
-PING(1)                    MAYNIX General Commands                   PING(1)
-
-NAME
-    ping - send ICMP Echo Requests to a network host
-
-SYNOPSIS
-    ping [-c N] <host>
-
-DESCRIPTION
-    Resolves <host> (dotted-quad IPv4 or hostname via DNS) and sends ICMP
-    Echo Request packets to it. For each reply received, prints the source
-    IP, sequence number, and round-trip latency in core cycles.
-
-    Addresses in 127.0.0.0/8 and the local interface IP are handled by the
-    kernel loopback path.
-
-OPTIONS
-    -c N    Number of Echo Requests to send (default 3, minimum 1).
-
-EXIT STATUS
-    Returns 0 if at least one reply was received, or 1 on error or timeout.
-
-EXAMPLES
-    ping 127.0.0.1
-    ping -c 2 10.0.2.2
-    ping gateway
-
-SEE ALSO
-    ifconfig(1), arp(1), nettest(1), net(2), net(3), eth(4)
+.TH PING 1
+.SH NAME
+ping - send ICMP Echo Requests to a network host
+.SH SYNOPSIS
+.nf
+ping [-c N] <host>
+.fi
+.SH DESCRIPTION
+Resolves <host> (dotted-quad IPv4 or hostname via DNS) and sends ICMP
+Echo Request packets to it. For each reply received, prints the source
+IP, sequence number, and round-trip latency in core cycles.
+.PP
+Addresses in 127.0.0.0/8 and the local interface IP are handled by the
+kernel loopback path.
+.SH OPTIONS
+-c N    Number of Echo Requests to send (default 3, minimum 1).
+.SH EXIT STATUS
+Returns 0 if at least one reply was received, or 1 on error or timeout.
+.SH EXAMPLES
+.nf
+ping 127.0.0.1
+ping -c 2 10.0.2.2
+ping gateway
+.fi
+.SH SEE ALSO
+ifconfig(1), arp(1), nettest(1), net(2), net(3), eth(4)

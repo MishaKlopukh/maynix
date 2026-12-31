@@ -1,23 +1,21 @@
-STDARG(3)                       MAYNIX Manual                       STDARG(3)
-
-NAME
-    stdarg - variable argument macros
-
-SYNOPSIS
-    #include <libc/stdarg.h>
-    va_list ap;
-    va_start(ap, last_named_argument);
-    value = va_arg(ap, type);
-    va_copy(copy, ap);
-    va_end(ap);
-
-DESCRIPTION
-    va_start initializes traversal after the last named parameter. Each
-    va_arg retrieves the next value using the specified type and advances
-    by sizeof(type). va_copy copies the traversal position; finish every
-    initialized list with va_end. Types must match the actual arguments
-    after promotions. Reading past the supplied arguments is invalid.
-    This header implements the word-addressable MAYN calling convention.
-
-SEE ALSO
-    stdio(3), cc(1)
+.TH STDARG 3
+.SH NAME
+stdarg - variable argument macros
+.SH SYNOPSIS
+.nf
+#include <libc/stdarg.h>
+va_list ap;
+va_start(ap, last_named_argument);
+value = va_arg(ap, type);
+va_copy(copy, ap);
+va_end(ap);
+.fi
+.SH DESCRIPTION
+va_start initializes traversal after the last named parameter. Each
+va_arg retrieves the next value using the specified type and advances
+by sizeof(type). va_copy copies the traversal position; finish every
+initialized list with va_end. Types must match the actual arguments
+after promotions. Reading past the supplied arguments is invalid.
+This header implements the word-addressable MAYN calling convention.
+.SH SEE ALSO
+stdio(3), cc(1)

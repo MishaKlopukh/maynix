@@ -1,0 +1,18 @@
+.TH TROFF 1
+.SH NAME
+troff - format a text document using simple troff requests
+.SH SYNOPSIS
+.nf
+troff [file]
+.fi
+.SH DESCRIPTION
+troff reads a document from standard input, or from file, and writes
+formatted text to standard output. Input is limited to 4095 bytes.
+.PP
+Supported requests are .TH and .SH for headings, .PP for paragraph
+breaks, .BR and .B/.I for inline text, and .nf/.fi to disable and restore
+filling. Unknown requests are ignored. Filled text is wrapped to 76
+    columns. Manual headings are displayed with visible separators. Font
+    changes are represented as plain text on the console.
+.SH SEE ALSO
+man(1)

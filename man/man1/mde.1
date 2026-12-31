@@ -1,34 +1,30 @@
-MDE(1)                     MAYNIX User Commands                     MDE(1)
-
-NAME
-    mde - MAYNIX Desktop Environment (configurable panel & app launcher)
-
-SYNOPSIS
-    mde [-d]
-
-DESCRIPTION
-    mde is the standalone, configuration-driven MAYNIX Desktop Environment
-    (/bin/mde), separated from the pure Window Manager server wm(1).
-
-    On startup, mde reads display theme settings from /etc/wm.conf and its
-    panel/menu layout from /etc/mde.conf. When autodiscover=1 is enabled,
-    mde also scans /bin via readdir_at(3) and automatically populates the
-    APPS dropdown menu with any newly installed executables not already
-    listed in /etc/mde.conf.
-
-    Clicking any panel button or APPS menu entry launches the target
-    command via spawn(..., SPAWN_PREEMPT). Commands are split on whitespace
-    into at most seven arguments; shell quoting and operators are not parsed.
-
-OPTIONS
-    -d  Demo/snapshot mode: loads /etc/mde.conf, runs /bin auto-discovery,
-        renders the desktop with the APPS menu open, prints a summary, and
-        exits.
-
-FILES
-    /bin/mde
-    /etc/mde.conf
-    /etc/wm.conf
-
-SEE ALSO
-    mde.conf(5), wm(1), wm.conf(5), wm(3)
+.TH MDE 1
+.SH NAME
+mde - MAYNIX Desktop Environment (configurable panel & app launcher)
+.SH SYNOPSIS
+.nf
+mde [-d]
+.fi
+.SH DESCRIPTION
+mde is the standalone, configuration-driven MAYNIX Desktop Environment
+(/bin/mde), separated from the pure Window Manager server wm(1).
+.PP
+On startup, mde reads display theme settings from /etc/wm.conf and its
+panel/menu layout from /etc/mde.conf. When autodiscover=1 is enabled,
+mde also scans /bin via readdir_at(3) and automatically populates the
+APPS dropdown menu with any newly installed executables not already
+listed in /etc/mde.conf.
+.PP
+Clicking any panel button or APPS menu entry launches the target
+command via spawn(..., SPAWN_PREEMPT). Commands are split on whitespace
+into at most seven arguments; shell quoting and operators are not parsed.
+.SH OPTIONS
+-d  Demo/snapshot mode: loads /etc/mde.conf, runs /bin auto-discovery,
+renders the desktop with the APPS menu open, prints a summary, and
+exits.
+.SH FILES
+/bin/mde
+/etc/mde.conf
+/etc/wm.conf
+.SH SEE ALSO
+mde.conf(5), wm(1), wm.conf(5), wm(3)

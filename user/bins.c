@@ -14,8 +14,99 @@
 #define UBUF_CAP 4096
 #if defined(CMD_CAT) || defined(CMD_WC) || defined(CMD_GREP) || defined(CMD_HEAD) || \
     defined(CMD_TAIL) || defined(CMD_CP) || defined(CMD_HEXDUMP) || defined(CMD_DIFF) || \
-    defined(CMD_SORT) || defined(CMD_UNIQ) || defined(CMD_MAN)
+    defined(CMD_SORT) || defined(CMD_UNIQ) || defined(CMD_MAN) || defined(CMD_TROFF)
 static char g_ubuf_a[UBUF_CAP];
+#endif
+#if defined(CMD_MAN) || defined(CMD_TROFF)
+#ifdef CMD_MAN
+static int troff_paging;
+static int troff_page_lines;
+static int troff_page_rows;
+static int troff_stop;
+static void troff_output(int c) {
+    if (troff_stop) return;
+    u_putc(c);
+    if (troff_paging && c == '\n' && ++troff_page_lines >= troff_page_rows - 1) {
+        int key;
+        u_puts("\033[7m-- More --  Space: page  Enter: line  q: quit\033[0m");
+        key = u_getc();
+        u_putc('\r'); u_puts("\033[0m                                                        \r");
+        if (key == 'q' || key == 'Q' || key < 0) { troff_stop = 1; return; }
+        troff_page_lines = (key == '\r' || key == '\n') ? troff_page_rows - 2 : 0;
+    }
+}
+#else
+static int troff_paging;
+#define troff_output(c) u_putc(c)
+#endif
+
+static void troff_format(const char *src, int len) {
+    char line[512];
+    int pos = 0, used = 0, fill = 1, blank = 0;
+    while (pos < len) {
+        int n = 0, i;
+        while (pos < len && src[pos] != '\n' && n < 510) line[n++] = src[pos++];
+        while (pos < len && src[pos] != '\n') pos++;
+        if (pos < len) pos++;
+        line[n] = 0; i = 0;
+        while (line[i] == ' ' || line[i] == '\t') i++;
+        if (line[i] == '.' || line[i] == '\'') {
+            int c = i + 1; while (line[c] == ' ' || line[c] == '\t') c++;
+            if ((line[c] == 'T' && line[c+1] == 'H') || (line[c] == 'S' && line[c+1] == 'H')) {
+                if (used) troff_output('\n'); used = 0; if (blank) troff_output('\n'); blank = 0;
+                if (line[c] == 'T' && line[c+1] == 'H') {
+                    troff_output('\n');
+                    if (troff_paging) u_puts("\033[1;36m");
+                    c += 2; while (line[c] == ' ') c++;
+                    while (line[c] && line[c] != ' ') troff_output(line[c++]);
+                    troff_output('('); while (line[c] == ' ') c++;
+                    while (line[c]) troff_output(line[c++]);
+                    troff_output(')');
+                    if (troff_paging) u_puts("\033[0m");
+                    troff_output('\n');
+                } else {
+                    troff_output('\n');
+                    if (troff_paging) u_puts("\033[1;33m");
+                    c += 2; while (line[c] == ' ') c++;
+                    while (line[c]) troff_output(line[c++]);
+                    if (troff_paging) u_puts("\033[0m");
+                    troff_output('\n');
+                }
+                fill = 1;
+            } else if (line[c] == 'P' && line[c+1] == 'P') {
+                if (used) troff_output('\n'); used = 0; if (blank) troff_output('\n'); blank = 0; fill = 1;
+            } else if (line[c] == 'B' && line[c+1] == 'R') {
+                if (used) troff_output('\n'); used = 0; fill = 0;
+            } else if (line[c] == 'n' && line[c+1] == 'f') fill = 0;
+            else if (line[c] == 'f' && line[c+1] == 'i') fill = 1;
+            else if ((line[c] == 'B' || line[c] == 'I') && (line[c+1] == ' ' || line[c+1] == 0)) {
+                c++; while (line[c] == ' ') c++;
+                while (line[c]) { if (line[c] != '\\') troff_output(line[c]); c++; }
+                troff_output('\n'); used = 0;
+            }
+            continue;
+        }
+        if (!n) { if (used) blank = 1; continue; }
+        if (blank && used) { troff_output('\n'); used = 0; } blank = 0;
+        if (!fill) {
+            for (i = 0; i < 4; i++) troff_output(' ');
+            for (i = 0; i < n; i++) troff_output(line[i]);
+            troff_output('\n');
+        }
+        else {
+            i = 0;
+            while (i < n) {
+                while (line[i] == ' ' || line[i] == '\t') i++;
+                if (i >= n) break;
+                if (used) { troff_output(' '); used++; }
+                while (i < n && line[i] != ' ' && line[i] != '\t') { troff_output(line[i++]); used++; }
+                if (used >= 76) { troff_output('\n'); used = 0; }
+            }
+            if (used) { troff_output('\n'); used = 0; }
+        }
+    }
+    if (used) troff_output('\n');
+}
 #endif
 #ifdef CMD_DIFF
 static char g_ubuf_b[UBUF_CAP];
@@ -592,9 +683,19 @@ static void man_build_path(char *out, int sec, const char *topic) {
 static int man_show_file(const char *path) {
     int fd = u_open(path, O_RDONLY);
     if (fd < 0) return -1;
-    char buf[128];
-    int n;
-    while ((n = u_read(fd, buf, 128)) > 0) u_write(STDOUT_FILENO, buf, n);
+    int n = u_read(fd, g_ubuf_a, UBUF_CAP - 1);
+    if (n > 0) {
+        troff_paging = isatty(STDIN_FILENO) && isatty(STDOUT_FILENO);
+        troff_page_lines = 0; troff_stop = 0; troff_page_rows = 24;
+        if (troff_paging) {
+            int sz = tty_ctl(2, 0), rows = (sz >> 16) & 0xFFFF;
+            if (rows >= 5 && rows < 200) troff_page_rows = rows;
+            tty_ctl(1, 1);
+        }
+        troff_format(g_ubuf_a, n);
+        if (troff_paging) tty_ctl(1, 0);
+        troff_paging = 0;
+    }
     u_close(fd);
     return 0;
 }
@@ -707,6 +808,18 @@ int main(void) {
     }
     u_printf("man: no manual entry for '%s' (try `man -l` or `man -k <word>`)\n", topic);
     return 1;
+}
+#endif
+
+/* ---- /bin/troff (small text formatter) ---- */
+#ifdef CMD_TROFF
+int main(void) {
+    int argc = u_argc(), fd = STDIN_FILENO, n;
+    if (argc > 1) { fd = u_open(u_argv(1), O_RDONLY); if (fd < 0) { u_printf("troff: cannot open %s\n", u_argv(1)); return 1; } }
+    n = u_read(fd, g_ubuf_a, UBUF_CAP - 1);
+    if (n > 0) troff_format(g_ubuf_a, n);
+    if (fd != STDIN_FILENO) u_close(fd);
+    return n < 0 ? 1 : 0;
 }
 #endif
 

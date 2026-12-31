@@ -1,29 +1,28 @@
-SYSCALLS(2)                MAYNIX System Calls                SYSCALLS(2)
-
-NAME
-    syscalls - MAYNIX kernel system call ABI
-
-SYNOPSIS
-    #include <libc/unistd.h>
-    int syscall(int num, int a0, int a1, int a2);
-
-DESCRIPTION
-    Userspace invokes the dispatch vector at SHRAM_BASE + 0x11
-    (0x1000000000011 on MAYN64, 0x100011 on MAYN32). The ABI magic at
-    offset 0x10 is 0x4D584142 and the architecture width is at offset 0x12.
-    Arguments are passed on the stack and the result is returned in RA.
-    Prefer the typed libc wrappers to direct calls.
-
-SYSCALL TABLE
-     1  SYS_EXIT
-     2  SYS_READ
-     3  SYS_WRITE
-     4  SYS_OPEN
-     5  SYS_CLOSE
-     6  SYS_UNLINK
-     7  SYS_MKDIR
-     8  SYS_CHDIR
-     9  SYS_GETPID
+.TH SYSCALLS 2
+.SH NAME
+syscalls - MAYNIX kernel system call ABI
+.SH SYNOPSIS
+.nf
+#include <libc/unistd.h>
+int syscall(int num, int a0, int a1, int a2);
+.fi
+.SH DESCRIPTION
+Userspace invokes the dispatch vector at SHRAM_BASE + 0x11
+(0x1000000000011 on MAYN64, 0x100011 on MAYN32). The ABI magic at
+offset 0x10 is 0x4D584142 and the architecture width is at offset 0x12.
+Arguments are passed on the stack and the result is returned in RA.
+Prefer the typed libc wrappers to direct calls.
+.SH SYSCALL TABLE
+.nf
+    1  SYS_EXIT
+    2  SYS_READ
+    3  SYS_WRITE
+    4  SYS_OPEN
+    5  SYS_CLOSE
+    6  SYS_UNLINK
+    7  SYS_MKDIR
+    8  SYS_CHDIR
+    9  SYS_GETPID
     10  SYS_TICKS
     11  SYS_PUTINT
     12  SYS_PUTS
@@ -70,22 +69,21 @@ SYSCALL TABLE
     58  SYS_PTY
     77  SYS_NET
     78  SYS_DEBUG
-
-    Numbers 26..28 are retired toolchain calls; cc, as and ld are userspace
-    programs. Window management is implemented by the wm.h client library,
-    rather than syscall 39.
-
-    SYS_GFX, SYS_TTY_CTL, SYS_KSTAT, SYS_DMA, SYS_FPU, SYS_THREAD,
-    SYS_SMP_JOB, SYS_PTY, SYS_NET and SYS_DEBUG multiplex operations selected by their
-    first argument. See the public headers for operation codes and structures.
-
-    SYS_DEBUG provides native foreground launch, breakpoint callbacks and
-    stopped-target memory access. Its request and saved CPU frame structures
-    are declared in maynix/debug.h. See mdb(1) for commands and limitations.
-
-FILES
-    /include/maynix/syscall.h
-    /include/libc/unistd.h
-
-SEE ALSO
-    open(2), process(2), pty(3), vmm(2), gfx(2), net(2), unistd(3)
+.PP
+Numbers 26..28 are retired toolchain calls; cc, as and ld are userspace
+programs. Window management is implemented by the wm.h client library,
+rather than syscall 39.
+.PP
+SYS_GFX, SYS_TTY_CTL, SYS_KSTAT, SYS_DMA, SYS_FPU, SYS_THREAD,
+SYS_SMP_JOB, SYS_PTY, SYS_NET and SYS_DEBUG multiplex operations selected by their
+first argument. See the public headers for operation codes and structures.
+.PP
+SYS_DEBUG provides native foreground launch, breakpoint callbacks and
+stopped-target memory access. Its request and saved CPU frame structures
+are declared in maynix/debug.h. See mdb(1) for commands and limitations.
+.fi
+.SH FILES
+/include/maynix/syscall.h
+/include/libc/unistd.h
+.SH SEE ALSO
+open(2), process(2), pty(3), vmm(2), gfx(2), net(2), unistd(3)

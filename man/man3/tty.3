@@ -1,24 +1,22 @@
-TTY(3)                       MAYNIX Manual                       TTY(3)
-
-NAME
-    tty - terminal detection and control
-
-SYNOPSIS
-    #include <libc/unistd.h>
-    int isatty(int fd);
-    int tty_ctl(int op, int arg);
-
-DESCRIPTION
-    isatty tests whether fd is a terminal descriptor. tty_ctl acts on
-    standard input. Operation 0 queries terminal status; operation 1
-    selects raw mode when arg is nonzero and disables it when zero;
-    operation 2 returns rows in bits 31..16 and columns in bits 15..0.
-    Unsupported operations return -1.
-
-    For a PTY slave, status bit 0 indicates queued input and bit 1 is set.
-    Other terminals use the hardware TTY control registers. PTY size can
-    also be queried or changed explicitly through pty_get_size and
-    pty_set_size. This API does not implement POSIX termios.
-
-SEE ALSO
-    term(1), pty(3), unistd(3)
+.TH TTY 3
+.SH NAME
+tty - terminal detection and control
+.SH SYNOPSIS
+.nf
+#include <libc/unistd.h>
+int isatty(int fd);
+int tty_ctl(int op, int arg);
+.fi
+.SH DESCRIPTION
+isatty tests whether fd is a terminal descriptor. tty_ctl acts on
+standard input. Operation 0 queries terminal status; operation 1
+selects raw mode when arg is nonzero and disables it when zero;
+operation 2 returns rows in bits 31..16 and columns in bits 15..0.
+Unsupported operations return -1.
+.PP
+For a PTY slave, status bit 0 indicates queued input and bit 1 is set.
+Other terminals use the hardware TTY control registers. PTY size can
+also be queried or changed explicitly through pty_get_size and
+pty_set_size. This API does not implement POSIX termios.
+.SH SEE ALSO
+term(1), pty(3), unistd(3)

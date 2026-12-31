@@ -1,19 +1,17 @@
-FNMATCH(3)                       MAYNIX Manual                       FNMATCH(3)
-
-NAME
-    fnmatch - match shell filename patterns
-
-SYNOPSIS
-    #include <libc/fnmatch.h>
-    int fnmatch(const char *pattern, const char *string, int flags);
-
-DESCRIPTION
-    fnmatch matches *, ?, bracket classes, ranges and negated classes.
-    It returns zero for a match and FNM_NOMATCH otherwise.
-    FNM_NOESCAPE disables backslash quoting; FNM_PATHNAME makes slash a
-    component separator; FNM_PERIOD requires an explicit leading dot.
-    Combine flags with bitwise OR. This routine matches strings; it does
-    not enumerate files.
-
-SEE ALSO
-    sh(1), dirent(3)
+.TH FNMATCH 3
+.SH NAME
+fnmatch - match shell filename patterns
+.SH SYNOPSIS
+.nf
+#include <libc/fnmatch.h>
+int fnmatch(const char *pattern, const char *string, int flags);
+.fi
+.SH DESCRIPTION
+fnmatch matches *, ?, bracket classes, ranges and negated classes.
+It returns zero for a match and FNM_NOMATCH otherwise.
+FNM_NOESCAPE disables backslash quoting; FNM_PATHNAME makes slash a
+component separator; FNM_PERIOD requires an explicit leading dot.
+Combine flags with bitwise OR. This routine matches strings; it does
+not enumerate files.
+.SH SEE ALSO
+sh(1), dirent(3)

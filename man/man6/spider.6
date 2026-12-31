@@ -1,27 +1,24 @@
-SPIDER(6)                      MAYNIX Games                       SPIDER(6)
-
-NAME
-    spider - 4-suit Spider Solitaire with 32-step Undo
-
-SYNOPSIS
-    spider [-d]
-
-DESCRIPTION
-    Full 4-suit Spider Solitaire using 2 shuffled 52-card decks (104 cards),
-    10 Tableau columns, 50-card Stock (5 deals of 10), and 8 completed runs.
-    Pick up any descending same-suit run and place onto any card 1 rank
-    higher (or an empty column). Completed K->A same-suit runs clear
-    automatically.
-
-CONTROLS
-    Left-Click                  Select/move run, deal from Stock, or click
-                                HUD [UNDO] / [DEAL] buttons
-    U / Z / Right-Click         Undo last move (up to 32 steps, including
-                                flips, stock deals, and K->A clears)
-    D / SPACE                   Deal 10 cards from Stock
-    R                           New deal
-    Q / ESC                     Quit and return to sh / wm
-    -d                          Render one demo frame and exit
-
-SEE ALSO
-    solitaire(6), flappy(6), snake(6), mines(6), wm(1), gfx(3)
+.TH SPIDER 6
+.SH NAME
+spider - 4-suit Spider Solitaire with 32-step Undo
+.SH SYNOPSIS
+.nf
+spider [-d]
+.fi
+.SH DESCRIPTION
+Full 4-suit Spider Solitaire using 2 shuffled 52-card decks (104 cards),
+10 Tableau columns, 50-card Stock (5 deals of 10), and 8 completed runs.
+Pick up any descending same-suit run and place onto any card 1 rank
+higher (or an empty column). Completed K->A same-suit runs clear
+automatically.
+.SH CONTROLS
+Left-Click                  Select/move run, deal from Stock, or click
+HUD [UNDO] / [DEAL] buttons
+U / Z / Right-Click         Undo last move (up to 32 steps, including
+flips, stock deals, and K->A clears)
+D / SPACE                   Deal 10 cards from Stock
+R                           New deal
+Q / ESC                     Quit and return to sh / wm
+-d                          Render one demo frame and exit
+.SH SEE ALSO
+solitaire(6), flappy(6), snake(6), mines(6), wm(1), gfx(3)

@@ -1,34 +1,32 @@
-GFX(2)                     MAYNIX System Calls                     GFX(2)
-
-NAME
-    gfx_sys - framebuffer graphics and PS/2 input syscall (SYS_GFX = 32)
-
-SYNOPSIS
-    int gfx_sys(int op, int a1, int a2);
-
-DESCRIPTION
-    SYS_GFX multiplexes 24-bit framebuffer operations on Display Tile 0x800
-    and non-blocking/blocking input reads from PS/2 Tile 0x900:
-
-    op=0   fb_clear(color)          Fill screen with 24-bit 0xRRGGBB color
-    op=1   fb_present()             Flip / present framebuffer to display
-    op=2   fb_width()               Return current display width in pixels
-    op=3   fb_height()              Return current display height in pixels
-    op=4   fb_set_mode(w, h)        Switch resolution (up to 1280x720)
-    op=5   set_pos(x, y)            Set cursor (x, y) for rect/box/text/char
-    op=6   fb_rect(wh, col)         Fill rect; wh = (w << 16) | h
-    op=7   fb_box(wh, col)          Draw 1px outline; wh = (w << 16) | h
-    op=8   fb_text(str, fg)         Draw string at (x, y) with fg and bg
-    op=9   set_bg(col)              Set text background color
-    op=10  fb_char(ch, fg)          Draw single 8x8 glyph
-    op=11  ps2_count()              Number of queued PS/2 events
-    op=12  ps2_pop()                Pop next PS/2 event (non-blocking)
-    op=13  ps2_wait()               Wait for and pop next PS/2 event
-
+.TH GFX 2
+.SH NAME
+gfx_sys - framebuffer graphics and PS/2 input syscall (SYS_GFX = 32)
+.SH SYNOPSIS
+.nf
+int gfx_sys(int op, int a1, int a2);
+.fi
+.SH DESCRIPTION
+SYS_GFX multiplexes 24-bit framebuffer operations on Display Tile 0x800
+and non-blocking/blocking input reads from PS/2 Tile 0x900:
+.PP
+op=0   fb_clear(color)          Fill screen with 24-bit 0xRRGGBB color
+op=1   fb_present()             Flip / present framebuffer to display
+op=2   fb_width()               Return current display width in pixels
+op=3   fb_height()              Return current display height in pixels
+op=4   fb_set_mode(w, h)        Switch resolution (up to 1280x720)
+op=5   set_pos(x, y)            Set cursor (x, y) for rect/box/text/char
+op=6   fb_rect(wh, col)         Fill rect; wh = (w << 16) | h
+op=7   fb_box(wh, col)          Draw 1px outline; wh = (w << 16) | h
+op=8   fb_text(str, fg)         Draw string at (x, y) with fg and bg
+op=9   set_bg(col)              Set text background color
+op=10  fb_char(ch, fg)          Draw single 8x8 glyph
+op=11  ps2_count()              Number of queued PS/2 events
+op=12  ps2_pop()                Pop next PS/2 event (non-blocking)
+op=13  ps2_wait()               Wait for and pop next PS/2 event
+.PP
 EVENT ENCODING (et = (ev >> 24) & 255)
-    1 = KEY_DOWN (key=ev&0xFFFF; UP=0x100, DN=0x101, LT=0x102, RT=0x103)
-    3 = MOUSE_DOWN (left click; mx=ev&4095, my=(ev>>12)&4095)
-    4 = MOUSE_UP   5 = MOUSE_MOVE   6 = QUIT   7 = MOUSE_RCLICK
-
-SEE ALSO
-    gfx(3), wm(1), tiles(4)
+1 = KEY_DOWN (key=ev&0xFFFF; UP=0x100, DN=0x101, LT=0x102, RT=0x103)
+3 = MOUSE_DOWN (left click; mx=ev&4095, my=(ev>>12)&4095)
+4 = MOUSE_UP   5 = MOUSE_MOVE   6 = QUIT   7 = MOUSE_RCLICK
+.SH SEE ALSO
+gfx(3), wm(1), tiles(4)

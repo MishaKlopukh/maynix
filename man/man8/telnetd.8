@@ -1,13 +1,15 @@
-TELNETD(8)                      MAYNIX                         TELNETD(8)
-NAME
-    telnetd - unauthenticated plaintext remote terminal server
-SYNOPSIS
-    telnetd -U [-1] [-p port]
-DESCRIPTION
-    Runs /bin/sh -i on a PTY for each connection, one session at a time.
-    Default port is 23. Runs in the foreground; -1 serves once and exits.
-    -U explicitly enables an unauthenticated shell. Never started on boot.
-    Negotiates ECHO, suppress-go-ahead and NAWS window resizing.
-    Use one foreground network daemon at a time with the current stack.
-SEE ALSO
-    telnet(1), sshd(8), pty(3), eth(4)
+.TH TELNETD 8
+.SH NAME
+telnetd - unauthenticated plaintext remote terminal server
+.SH SYNOPSIS
+.nf
+telnetd -U [-1] [-p port]
+.fi
+.SH DESCRIPTION
+Runs /bin/sh -i on a PTY for each connection, one session at a time.
+Default port is 23. Runs in the foreground; -1 serves once and exits.
+-U explicitly enables an unauthenticated shell. Never started on boot.
+Negotiates ECHO, suppress-go-ahead and NAWS window resizing.
+Use one foreground network daemon at a time with the current stack.
+.SH SEE ALSO
+telnet(1), sshd(8), pty(3), eth(4)

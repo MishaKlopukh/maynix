@@ -1,18 +1,16 @@
-ARP(1)                     MAYNIX General Commands                    ARP(1)
-
-NAME
-    arp - display the kernel ARP cache
-
-SYNOPSIS
-    arp
-
-DESCRIPTION
-    Prints the current IPv4-to-Ethernet address resolution cache maintained
-    by the MAYNIX kernel (up to 8 entries) with columns ADDRESS and HWADDRESS.
-    Entries are learned automatically from incoming ARP packets and outgoing
-    ARP requests sent during packet transmission.
-
-    If no entries are cached, prints "arp: table empty".
-
-SEE ALSO
-    ifconfig(1), ping(1), nettest(1), net(2), net(3), eth(4)
+.TH ARP 1
+.SH NAME
+arp - display the kernel ARP cache
+.SH SYNOPSIS
+.nf
+arp
+.fi
+.SH DESCRIPTION
+Prints the current IPv4-to-Ethernet address resolution cache maintained
+by the MAYNIX kernel (up to 8 entries) with columns ADDRESS and HWADDRESS.
+Entries are learned automatically from incoming ARP packets and outgoing
+ARP requests sent during packet transmission.
+.PP
+If no entries are cached, prints "arp: table empty".
+.SH SEE ALSO
+ifconfig(1), ping(1), nettest(1), net(2), net(3), eth(4)

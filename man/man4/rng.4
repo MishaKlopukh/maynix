@@ -1,18 +1,18 @@
-RNG(4)                          MAYNIX                             RNG(4)
-NAME
-    rng - discoverable cryptographic random number generator tile
-DESCRIPTION
-    Resource class 0x000E, tile 0xD40. Register 0: RNG1 magic 0x524E4731;
-    1: status (READY=1, sticky FAULT=2); 2: consuming 32-bit random word;
-    3: capabilities (OS CSPRNG=1, conditioned hardware TRNG=2).
-    Read status before data. Empty/failed data reads cause a bus error.
-    The emulator uses an OS CSPRNG-backed FIFO. MOD_rng=0 omits the tile.
-    No FPGA TRNG backend is implemented. A board backend needs validated
-    entropy, conditioning, startup/continuous health checks and fault logic.
-API
-    getrandom(char *buf, int len) returns len or -1. Maximum 4096 bytes.
-    Missing or failed providers return an error; there is no PRNG fallback.
-    Failure after partial output clears the requested buffer. Consumption
-    through the syscall is serialized across cores.
-SEE ALSO
-    ssh(1), sshd(8), tiles(4)
+.TH RNG 4
+.SH NAME
+rng - discoverable cryptographic random number generator tile
+.SH DESCRIPTION
+Resource class 0x000E, tile 0xD40. Register 0: RNG1 magic 0x524E4731;
+1: status (READY=1, sticky FAULT=2); 2: consuming 32-bit random word;
+3: capabilities (OS CSPRNG=1, conditioned hardware TRNG=2).
+Read status before data. Empty/failed data reads cause a bus error.
+The emulator uses an OS CSPRNG-backed FIFO. MOD_rng=0 omits the tile.
+No FPGA TRNG backend is implemented. A board backend needs validated
+entropy, conditioning, startup/continuous health checks and fault logic.
+.SH API
+getrandom(char *buf, int len) returns len or -1. Maximum 4096 bytes.
+Missing or failed providers return an error; there is no PRNG fallback.
+Failure after partial output clears the requested buffer. Consumption
+through the syscall is serialized across cores.
+.SH SEE ALSO
+ssh(1), sshd(8), tiles(4)

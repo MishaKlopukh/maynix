@@ -1,44 +1,41 @@
-MEXE(5)                    MAYNIX File Formats                     MEXE(5)
-
-NAME
-    mexe, mex2, mobj - MAYNIX executable and relocatable object formats
-
-DESCRIPTION
-    All MAYNIX binary files are big-endian (64-bit or 32-bit words).
-
-    MEXE ("MEXE", 0x4D455845) — LRAM User Executable (up to 508 payload words)
-        Word 0: 0x4D455845    Word 1: arch (64 or 32)
-        Word 2: entry_off     Word 3: code_words
-        Word 4..: machine code linked for kernel g_exec_buf[].
-
-    MEX2 ("MEX2", 0x4D455832) — SHRAM User Executable
-        Same 4-word header with magic 0x4D455832. Linked at USER_WIN_A_BASE
-        (--org 0x6000000000000 on MAYN64 up to 1Mw payload, --org 0x600000 on MAYN32
-        up to 512Kw payload) and loaded into isolated SHRAM process slots.
-        Used by the shell, tools, games and graphical applications. Actual
-        slot capacity depends on installed SHRAM: 8Kw below 256Kw, 16Kw
-        below 1.25Mw, 128Kw below 16Mw, and 1Mw at 16Mw or above.
-        The loader also reserves space for process data and arguments.
-
-    MXR2 ("MXR2", 0x4D585232) — Resource-Aware Executable
-        Words 0..3 retain arch, entry_off, and code_words. Word 4 is the
-        complete header size, Word 5 the requirement count, Word 6 the
-        requirement stride (7), and Word 7 flags (bit 0 selects SHRAM/MEX2
-        loading). Each seven-word record contains class ID, minimum,
-        preferred, maximum, first Muxer window (255 means automatic), flags,
-        and required capability bits. Machine code begins at header_words.
-
-        Requirement flag 2 selects a compact portal: the placement field is
-        portal 0..7, or 255 for automatic placement. Each portal provides 32
-        tile words at 0xE00 + portal*0x20 using compact MAYN32 SWIs.
-
-        The loader atomically leases exclusive matching descriptors, maps
-        granted tiles into requested windows or portals, and restores mappings
-        and leases after execution. Failure to meet a minimum rejects exec.
-
-    MOBJ v2 ("MOBJ", 0x4D4F424A) — Relocatable Object (.mo)
-        Produced by `as -c` and `cc -c`; linked by `maynix_ld` with full
-        symbol table and relocation records (ABS_WORD, DWI_DST, SWI64_SRC/DST).
-
-SEE ALSO
-    cc(1), as(1), ld(1), dis(1), vmm(2), tiles(4)
+.TH MEXE 5
+.SH NAME
+mexe, mex2, mobj - MAYNIX executable and relocatable object formats
+.SH DESCRIPTION
+All MAYNIX binary files are big-endian (64-bit or 32-bit words).
+.PP
+MEXE ("MEXE", 0x4D455845) — LRAM User Executable (up to 508 payload words)
+Word 0: 0x4D455845    Word 1: arch (64 or 32)
+Word 2: entry_off     Word 3: code_words
+Word 4..: machine code linked for kernel g_exec_buf[].
+.PP
+MEX2 ("MEX2", 0x4D455832) — SHRAM User Executable
+Same 4-word header with magic 0x4D455832. Linked at USER_WIN_A_BASE
+(--org 0x6000000000000 on MAYN64 up to 1Mw payload, --org 0x600000 on MAYN32
+up to 512Kw payload) and loaded into isolated SHRAM process slots.
+Used by the shell, tools, games and graphical applications. Actual
+slot capacity depends on installed SHRAM: 8Kw below 256Kw, 16Kw
+below 1.25Mw, 128Kw below 16Mw, and 1Mw at 16Mw or above.
+The loader also reserves space for process data and arguments.
+.PP
+MXR2 ("MXR2", 0x4D585232) — Resource-Aware Executable
+Words 0..3 retain arch, entry_off, and code_words. Word 4 is the
+complete header size, Word 5 the requirement count, Word 6 the
+requirement stride (7), and Word 7 flags (bit 0 selects SHRAM/MEX2
+loading). Each seven-word record contains class ID, minimum,
+preferred, maximum, first Muxer window (255 means automatic), flags,
+and required capability bits. Machine code begins at header_words.
+.PP
+Requirement flag 2 selects a compact portal: the placement field is
+portal 0..7, or 255 for automatic placement. Each portal provides 32
+tile words at 0xE00 + portal*0x20 using compact MAYN32 SWIs.
+.PP
+The loader atomically leases exclusive matching descriptors, maps
+granted tiles into requested windows or portals, and restores mappings
+and leases after execution. Failure to meet a minimum rejects exec.
+.PP
+MOBJ v2 ("MOBJ", 0x4D4F424A) — Relocatable Object (.mo)
+Produced by `as -c` and `cc -c`; linked by `maynix_ld` with full
+symbol table and relocation records (ABS_WORD, DWI_DST, SWI64_SRC/DST).
+.SH SEE ALSO
+cc(1), as(1), ld(1), dis(1), vmm(2), tiles(4)

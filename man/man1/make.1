@@ -1,34 +1,31 @@
-MAKE(1)                    MAYNIX General Commands                    MAKE(1)
-
-NAME
-    make - build targets described by a makefile
-
-SYNOPSIS
-    make [-n] [-B] [-s] [-k] [-f file] [-C dir] [VAR=value ...] [target ...]
-
-DESCRIPTION
-    make reads Makefile or, if absent, makefile. With no target argument it
-    builds the first target. Recipes run through /bin/sh. Command-line
-    variable assignments override assignments in the makefile.
-
-    Rules may have dependencies and tab-indented recipes. Explicit rules,
-    pattern rules with %, .PHONY, line continuations and comments are
-    supported. Variables may be assigned with =, :=, ?= or += and expanded
-    with $(name) or ${name}. Recipe expansions include $$, $@, $<, $^ and
-    $*. Recipe prefixes @ and - suppress command echo and ignore errors.
-
-    A target is rebuilt when it is missing, phony, forced with -B, or a
-    dependency was rebuilt during this invocation. Existing files are not
-    compared by modification time: use -B after editing a source file.
-
-OPTIONS
-    -f file     Read file as the makefile.
-    -C dir      Change directory before reading the makefile.
-    -n          Print recipes without running them.
-    -B          Always build targets.
-    -s          Suppress recipe echo.
-    -k          Continue independent targets after an error.
-    -h, --help  Show usage.
-
-SEE ALSO
-    sh(1), cc(1)
+.TH MAKE 1
+.SH NAME
+make - build targets described by a makefile
+.SH SYNOPSIS
+.nf
+make [-n] [-B] [-s] [-k] [-f file] [-C dir] [VAR=value ...] [target ...]
+.fi
+.SH DESCRIPTION
+make reads Makefile or, if absent, makefile. With no target argument it
+builds the first target. Recipes run through /bin/sh. Command-line
+variable assignments override assignments in the makefile.
+.PP
+Rules may have dependencies and tab-indented recipes. Explicit rules,
+pattern rules with %, .PHONY, line continuations and comments are
+supported. Variables may be assigned with =, :=, ?= or += and expanded
+with $(name) or ${name}. Recipe expansions include $$, $@, $<, $^ and
+$*. Recipe prefixes @ and - suppress command echo and ignore errors.
+.PP
+A target is rebuilt when it is missing, phony, forced with -B, or a
+dependency was rebuilt during this invocation. Existing files are not
+compared by modification time: use -B after editing a source file.
+.SH OPTIONS
+-f file     Read file as the makefile.
+-C dir      Change directory before reading the makefile.
+-n          Print recipes without running them.
+-B          Always build targets.
+-s          Suppress recipe echo.
+-k          Continue independent targets after an error.
+-h, --help  Show usage.
+.SH SEE ALSO
+sh(1), cc(1)

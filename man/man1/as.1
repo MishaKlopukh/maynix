@@ -1,43 +1,39 @@
-AS(1)                      MAYNIX General Commands                      AS(1)
-
-NAME
-    as - MAYNIX self-hosting 2-pass optimizing macro assembler
-
-SYNOPSIS
-    as [-32|-64] [-c] [-O0|-O1|-O2] [-v] <src.s> [-o <out>]
-
-DESCRIPTION
-    as assembles MAYN assembly (.s / .masm) into machine code or MOBJ v2
-    relocatable objects (.mo) using the self-hosted `maynix_as` binary
-    (/src/toolchain/maynix_as.c). Supports both MAYN64 (64-bit) and MAYN32
-    (32-bit) encodings with automatic SWI/DWI instruction relaxation and
-    peephole optimization.
-
-    SWI unbased absolute memory operands use the complete unsigned encoded
-    fields. Immediate values, including control-flow targets, and
-    base-relative offsets remain signed.
-
-    Native as emits an MEX2 header when assembling without -c and without
-    an explicit .org. With an explicit origin, it emits raw machine words.
-    The host assembler emits raw words unless -c selects an object.
-
-OPTIONS
-    -c          Emit a relocatable MOBJ v2 object (.mo).
-    -o <out>    Output path (default a.out).
-    -32, -64    Select target encoding.
-    -O0         Disable optimization.
-    -O, -O1     Enable basic optimization.
-    -O2         Enable full optimization.
-    -v          Print optimization statistics.
-    -s <file>   Write a symbol listing.
-
-DIRECTIVES
-    .org <addr>     Set origin address.
-    .const N V      Define symbolic constant.
-    .include "f"    Include assembly header (e.g. soc.masm).
-    .word V ...     Emit machine word(s).
-    .space N        Reserve N zero words.
-    .global sym     Export symbol in MOBJ v2 symbol table.
-
-SEE ALSO
-    cc(1), ld(1), dis(1), mexe(5)
+.TH AS 1
+.SH NAME
+as - MAYNIX self-hosting 2-pass optimizing macro assembler
+.SH SYNOPSIS
+.nf
+as [-32|-64] [-c] [-O0|-O1|-O2] [-v] <src.s> [-o <out>]
+.fi
+.SH DESCRIPTION
+as assembles MAYN assembly (.s / .masm) into machine code or MOBJ v2
+relocatable objects (.mo) using the self-hosted `maynix_as` binary
+(/src/toolchain/maynix_as.c). Supports both MAYN64 (64-bit) and MAYN32
+(32-bit) encodings with automatic SWI/DWI instruction relaxation and
+peephole optimization.
+.PP
+SWI unbased absolute memory operands use the complete unsigned encoded
+fields. Immediate values, including control-flow targets, and
+base-relative offsets remain signed.
+.PP
+Native as emits an MEX2 header when assembling without -c and without
+an explicit .org. With an explicit origin, it emits raw machine words.
+The host assembler emits raw words unless -c selects an object.
+.SH OPTIONS
+-c          Emit a relocatable MOBJ v2 object (.mo).
+-o <out>    Output path (default a.out).
+-32, -64    Select target encoding.
+-O0         Disable optimization.
+-O, -O1     Enable basic optimization.
+-O2         Enable full optimization.
+-v          Print optimization statistics.
+-s <file>   Write a symbol listing.
+.SH DIRECTIVES
+.org <addr>     Set origin address.
+.const N V      Define symbolic constant.
+.include "f"    Include assembly header (e.g. soc.masm).
+.word V ...     Emit machine word(s).
+.space N        Reserve N zero words.
+.global sym     Export symbol in MOBJ v2 symbol table.
+.SH SEE ALSO
+cc(1), ld(1), dis(1), mexe(5)

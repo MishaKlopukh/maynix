@@ -1,41 +1,37 @@
-SH(1)                      MAYNIX General Commands                      SH(1)
-
-NAME
-    sh - MAYNIX command interpreter
-
-SYNOPSIS
-    sh [-i]
-    sh script [arg ...]
-    sh -c command [name [arg ...]]
-
-DESCRIPTION
-    sh runs commands interactively, from a script, or from a command string.
-    It searches PATH for commands and accepts explicit paths. Interactive
-    startup reads /etc/profile when present. The -i option forces interactive
-    mode; with -c, name supplies $0 and subsequent arguments supply $1, etc.
-
-    The shell supports if/elif/else, for, while, until, case, functions,
-    subshells and brace groups; lists with ;, &&, || and !; and pipelines.
-    Redirections include <, >, >>, 2>, 2>>, 2>&1, >&2, &>, here documents
-    and here strings. Quoting, globbing, tilde, parameter, arithmetic and
-    command substitution are supported. Positional parameters include $0
-    through $9, $#, $@ and $*. $? is the last status and $! the last
-    background process ID.
-
-    Interactive editing includes arrow keys, history and tab completion.
-    Commands ending in & run in the background; jobs lists them and wait
-    [pid|%job] waits for a job or, without an argument, all jobs.
-
-BUILTINS
-    cd, pwd, echo, printf, export, unset, env, set, local, shift, return,
-    break, continue, exit, true, false, :, test, [, eval, source, ., alias,
-    unalias, type, which, read, jobs, wait, kill, history, sync, mount,
-    uptime, help, halt and poweroff.
-
-    exit leaves the shell; halt and poweroff halt the machine.
-
-FILES
-    /etc/profile    Interactive startup commands.
-
-SEE ALSO
-    builtins(1), coreutils(1), make(1), vi(1), man(1), sysadmin(8)
+.TH SH 1
+.SH NAME
+sh - MAYNIX command interpreter
+.SH SYNOPSIS
+.nf
+sh [-i]
+sh script [arg ...]
+sh -c command [name [arg ...]]
+.fi
+.SH DESCRIPTION
+sh runs commands interactively, from a script, or from a command string.
+It searches PATH for commands and accepts explicit paths. Interactive
+startup reads /etc/profile when present. The -i option forces interactive
+mode; with -c, name supplies $0 and subsequent arguments supply $1, etc.
+.PP
+The shell supports if/elif/else, for, while, until, case, functions,
+subshells and brace groups; lists with ;, &&, || and !; and pipelines.
+Redirections include <, >, >>, 2>, 2>>, 2>&1, >&2, &>, here documents
+and here strings. Quoting, globbing, tilde, parameter, arithmetic and
+command substitution are supported. Positional parameters include $0
+through $9, $#, $@ and $*. $? is the last status and $! the last
+background process ID.
+.PP
+Interactive editing includes arrow keys, history and tab completion.
+Commands ending in & run in the background; jobs lists them and wait
+[pid|%job] waits for a job or, without an argument, all jobs.
+.SH BUILTINS
+cd, pwd, echo, printf, export, unset, env, set, local, shift, return,
+break, continue, exit, true, false, :, test, [, eval, source, ., alias,
+unalias, type, which, read, jobs, wait, kill, history, sync, mount,
+uptime, help, halt and poweroff.
+.PP
+exit leaves the shell; halt and poweroff halt the machine.
+.SH FILES
+/etc/profile    Interactive startup commands.
+.SH SEE ALSO
+builtins(1), coreutils(1), make(1), vi(1), man(1), sysadmin(8)

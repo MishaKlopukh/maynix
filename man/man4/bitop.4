@@ -1,52 +1,48 @@
-BITOP(4)                  MAYNIX Hardware Devices                  BITOP(4)
-
-NAME
-    bitop - MAYN bit-manipulation and cryptography primitives tile
-
-DESCRIPTION
-    TILE_BITOP (0xD00..0xD07, resource class MAYN_RES_BITOP = 0x000D) is a
-    single-cycle, 32-word accelerator tile implemented in both SystemVerilog
-    RTL (rtl/mayn_bitop.sv) and the C emulators (emu/mod_bitop.c). Its
-    32-word aperture fits inside a single Compact Portal (conventionally
-    Portal 7, local address 0x0EE0..0x0EFF).
-
-    Up to 8 instances are supported (-K <n> in emulators, N_BITOP in RTL).
-    The kernel discovers instances via System Control (0x380) and manages
-    exclusive per-PID leases via SYS_RES_REQ(R_KIND_BITOP = 4) and
-    SYS_RES_REL(R_KIND_BITOP, unit). Active lease counts are reported in
-    hwinfo_t.busy_bitops via SYS_SYSINFO.
-
-REGISTER MAP
-    0x00  BITOP_A          (R/W) Operand A
-    0x01  BITOP_B          (R/W) Operand B
-    0x02  BITOP_C          (R/W) Operand C
-    0x03  BITOP_CAPS       (R)   Capability mask (0x0F on 32b, 0x1F on 64b)
-    0x04  BITOP_ROTL32     (R)   32-bit rotate left  ROTL32(A[31:0], B[4:0])
-    0x05  BITOP_ROTR32     (R)   32-bit rotate right ROTR32(A[31:0], B[4:0])
-    0x06  BITOP_ROTL       (R)   XLEN-wide rotate left
-    0x07  BITOP_ROTR       (R)   XLEN-wide rotate right
-    0x08  BITOP_BSWAP32    (R)   32-bit byte swap
-    0x09  BITOP_BSWAP      (R)   XLEN-wide byte swap
-    0x0A  BITOP_BITREV     (R)   XLEN-wide bit reverse
-    0x0B  BITOP_CLZ        (R)   Count leading zeros  (XLEN if A == 0)
-    0x0C  BITOP_CTZ        (R)   Count trailing zeros (XLEN if A == 0)
-    0x0D  BITOP_POPCNT     (R)   Population count
-    0x0E  BITOP_MULHU      (R)   Upper XLEN bits of unsigned A * B
-    0x0F  BITOP_MULH       (R)   Upper XLEN bits of signed A * B
-    0x10  BITOP_CLMUL      (R)   GF(2) carry-less multiply (low XLEN bits)
-    0x11  BITOP_CLMULH     (R)   GF(2) carry-less multiply (high XLEN bits)
-    0x12  BITOP_SHA256_SIG0 (R)  SHA-256 Sigma0(A[31:0])
-    0x13  BITOP_SHA256_SIG1 (R)  SHA-256 Sigma1(A[31:0])
-    0x14  BITOP_SHA256_SUM0 (R)  SHA-256 sigma0(A[31:0])
-    0x15  BITOP_SHA256_SUM1 (R)  SHA-256 sigma1(A[31:0])
-    0x16  BITOP_SHA256_CH  (R)   (A & B) ^ (~A & C)
-    0x17  BITOP_SHA256_MAJ (R)   (A & B) ^ (A & C) ^ (B & C)
-    0x18  BITOP_ANDN       (R)   A & ~B
-    0x19  BITOP_CT_SEL     (R)   Constant-time select: (C != 0) ? A : B
-    0x1A  BITOP_ADC_SUM    (R)   A + B + (C & 1)
-    0x1B  BITOP_ADC_CARRY  (R)   Unsigned carry-out of A + B + (C & 1)
-    0x1C  BITOP_AES_SBOX   (R)   4-byte parallel FIPS 197 SubBytes on A[31:0]
-    0x1D  BITOP_AES_MIXCOL (R)   FIPS 197 MixColumns on A[31:0]
-
-SEE ALSO
-    crypto(3), tls(3), tiles(4), syscalls(2), hardware(3)
+.TH BITOP 4
+.SH NAME
+bitop - MAYN bit-manipulation and cryptography primitives tile
+.SH DESCRIPTION
+TILE_BITOP (0xD00..0xD07, resource class MAYN_RES_BITOP = 0x000D) is a
+single-cycle, 32-word accelerator tile implemented in both SystemVerilog
+RTL (rtl/mayn_bitop.sv) and the C emulators (emu/mod_bitop.c). Its
+32-word aperture fits inside a single Compact Portal (conventionally
+Portal 7, local address 0x0EE0..0x0EFF).
+.PP
+Up to 8 instances are supported (-K <n> in emulators, N_BITOP in RTL).
+The kernel discovers instances via System Control (0x380) and manages
+exclusive per-PID leases via SYS_RES_REQ(R_KIND_BITOP = 4) and
+SYS_RES_REL(R_KIND_BITOP, unit). Active lease counts are reported in
+hwinfo_t.busy_bitops via SYS_SYSINFO.
+.SH REGISTER MAP
+0x00  BITOP_A          (R/W) Operand A
+0x01  BITOP_B          (R/W) Operand B
+0x02  BITOP_C          (R/W) Operand C
+0x03  BITOP_CAPS       (R)   Capability mask (0x0F on 32b, 0x1F on 64b)
+0x04  BITOP_ROTL32     (R)   32-bit rotate left  ROTL32(A[31:0], B[4:0])
+0x05  BITOP_ROTR32     (R)   32-bit rotate right ROTR32(A[31:0], B[4:0])
+0x06  BITOP_ROTL       (R)   XLEN-wide rotate left
+0x07  BITOP_ROTR       (R)   XLEN-wide rotate right
+0x08  BITOP_BSWAP32    (R)   32-bit byte swap
+0x09  BITOP_BSWAP      (R)   XLEN-wide byte swap
+0x0A  BITOP_BITREV     (R)   XLEN-wide bit reverse
+0x0B  BITOP_CLZ        (R)   Count leading zeros  (XLEN if A == 0)
+0x0C  BITOP_CTZ        (R)   Count trailing zeros (XLEN if A == 0)
+0x0D  BITOP_POPCNT     (R)   Population count
+0x0E  BITOP_MULHU      (R)   Upper XLEN bits of unsigned A * B
+0x0F  BITOP_MULH       (R)   Upper XLEN bits of signed A * B
+0x10  BITOP_CLMUL      (R)   GF(2) carry-less multiply (low XLEN bits)
+0x11  BITOP_CLMULH     (R)   GF(2) carry-less multiply (high XLEN bits)
+0x12  BITOP_SHA256_SIG0 (R)  SHA-256 Sigma0(A[31:0])
+0x13  BITOP_SHA256_SIG1 (R)  SHA-256 Sigma1(A[31:0])
+0x14  BITOP_SHA256_SUM0 (R)  SHA-256 sigma0(A[31:0])
+0x15  BITOP_SHA256_SUM1 (R)  SHA-256 sigma1(A[31:0])
+0x16  BITOP_SHA256_CH  (R)   (A & B) ^ (~A & C)
+0x17  BITOP_SHA256_MAJ (R)   (A & B) ^ (A & C) ^ (B & C)
+0x18  BITOP_ANDN       (R)   A & ~B
+0x19  BITOP_CT_SEL     (R)   Constant-time select: (C != 0) ? A : B
+0x1A  BITOP_ADC_SUM    (R)   A + B + (C & 1)
+0x1B  BITOP_ADC_CARRY  (R)   Unsigned carry-out of A + B + (C & 1)
+0x1C  BITOP_AES_SBOX   (R)   4-byte parallel FIPS 197 SubBytes on A[31:0]
+0x1D  BITOP_AES_MIXCOL (R)   FIPS 197 MixColumns on A[31:0]
+.SH SEE ALSO
+crypto(3), tls(3), tiles(4), syscalls(2), hardware(3)

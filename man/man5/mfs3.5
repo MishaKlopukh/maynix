@@ -1,37 +1,33 @@
-MFS3(5)                    MAYNIX File Formats                     MFS3(5)
-
-NAME
-    mfs3 - MAYNIX block-allocated disk filesystem
-
-DESCRIPTION
-    MFS3 uses 256 32-bit words per block and supports 512 inodes. Its starting
-    LBA comes from boot information (normally 256); the default volume has
-    16,384 blocks.
-
+.TH MFS3 5
+.SH NAME
+mfs3 - MAYNIX block-allocated disk filesystem
+.SH DESCRIPTION
+MFS3 uses 256 32-bit words per block and supports 512 inodes. Its starting
+LBA comes from boot information (normally 256); the default volume has
+16,384 blocks.
+.PP
 ON-DISK LAYOUT (relative to filesystem start)
-    +0        Superblock: magic 0x4D465333, block count, bitmap LBA 1,
-              inode LBA 3, data LBA 35, maximum inode count 512.
-    +1..+2    Bitmap: 512 words, 32 allocation bits per word.
-    +3..+34   Inode table: 512 inodes of 16 words each.
-    +35..     Data and indirect blocks.
-
-    Inodes store used, type, parent, size, five direct blocks, a single
-    indirect block, a double-indirect block, metadata and four packed name
-    words. Names occupy at most 15 bytes plus a terminator. Files can address
-    (5 + 256 + 256*256)*256 words, subject to volume capacity and metadata.
-
-    mkdisk imports regular rootfs files in byte mode by default. An optional
-    rootfs/.mfsmeta file can set per-file defaults with lines of the form
-    "bytes /path" or "words /path". Executable host files are imported as
-    FT_BIN word files. open() can override a file's default with O_BYTES or
-    O_WORDS.
-
-CACHING & PERSISTENCE
-    The live inode table occupies SHRAM offsets 0x1000..0x1FFF. The
-    write-back LRU cache starts at offset 0x2000 and has 223 slots, reduced
-    to 96 when installed SHRAM is below 256Kw. Diskless systems use the
-    active cache capacity as a RAM filesystem. Run sync to flush dirty
-    data, bitmap and inode metadata to disk.
-
-SEE ALSO
-    open(2), mexe(5), boot(8), sysadmin(8)
++0        Superblock: magic 0x4D465333, block count, bitmap LBA 1,
+inode LBA 3, data LBA 35, maximum inode count 512.
++1..+2    Bitmap: 512 words, 32 allocation bits per word.
++3..+34   Inode table: 512 inodes of 16 words each.
++35..     Data and indirect blocks.
+.PP
+Inodes store used, type, parent, size, five direct blocks, a single
+indirect block, a double-indirect block, metadata and four packed name
+words. Names occupy at most 15 bytes plus a terminator. Files can address
+(5 + 256 + 256*256)*256 words, subject to volume capacity and metadata.
+.PP
+mkdisk imports regular rootfs files in byte mode by default. An optional
+rootfs/.mfsmeta file can set per-file defaults with lines of the form
+"bytes /path" or "words /path". Executable host files are imported as
+FT_BIN word files. open() can override a file's default with O_BYTES or
+.SH O_WORDS.
+.SH CACHING & PERSISTENCE
+The live inode table occupies SHRAM offsets 0x1000..0x1FFF. The
+write-back LRU cache starts at offset 0x2000 and has 223 slots, reduced
+to 96 when installed SHRAM is below 256Kw. Diskless systems use the
+active cache capacity as a RAM filesystem. Run sync to flush dirty
+data, bitmap and inode metadata to disk.
+.SH SEE ALSO
+open(2), mexe(5), boot(8), sysadmin(8)

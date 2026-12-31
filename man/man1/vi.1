@@ -1,42 +1,39 @@
-VI(1)                      MAYNIX General Commands                      VI(1)
-
-NAME
-    vi - MAYNIX modal visual text editor
-
-SYNOPSIS
-    vi [file]
-
-DESCRIPTION
-    vi is a lightweight modal text editor for editing files on MFS3 from the
-    serial console or WM terminal.
-
-MODES & KEYS
-    Normal mode (default; press ESC to return from Insert mode):
-        h / j / k / l    Move cursor left / down / up / right
-        i                Enter Insert mode at cursor
-        a                Append after cursor
-        o                Open new line below cursor and enter Insert mode
-        x                Delete character under cursor
-        dd               Delete current line
-        yy / p / P       Yank line / paste below / paste above
-        cc / D / C       Change line / delete to end / change to end
-        u                Undo
-        w / b / e        Word motions
-        0 / ^ / $        Start / first nonblank / end of line
-        gg / G           First / last line
-        / / ? / n / N    Forward/backward search and repeat
-        I / A / O        Insert at start / append at end / open line above
-        r / J            Replace character / join next line
-        :                Enter Command-line mode
-
-    Command-line mode:
-        :w               Write buffer to disk (MFS3)
-        :q               Quit editor
-        :wq              Write buffer and quit
-        :q!              Force quit without saving
-        :x               Write buffer and quit
-        :set nu          Enable line numbers
-        :set nonu        Disable line numbers
-
-SEE ALSO
-    wm(1), coreutils(1), mfs3(5)
+.TH VI 1
+.SH NAME
+vi - MAYNIX modal visual text editor
+.SH SYNOPSIS
+.nf
+vi [file]
+.fi
+.SH DESCRIPTION
+vi is a lightweight modal text editor for editing files on MFS3 from the
+serial console or WM terminal.
+.SH MODES & KEYS
+Normal mode (default; press ESC to return from Insert mode):
+h / j / k / l    Move cursor left / down / up / right
+i                Enter Insert mode at cursor
+a                Append after cursor
+o                Open new line below cursor and enter Insert mode
+x                Delete character under cursor
+dd               Delete current line
+yy / p / P       Yank line / paste below / paste above
+cc / D / C       Change line / delete to end / change to end
+u                Undo
+w / b / e        Word motions
+0 / ^ / $        Start / first nonblank / end of line
+gg / G           First / last line
+/ / ? / n / N    Forward/backward search and repeat
+I / A / O        Insert at start / append at end / open line above
+r / J            Replace character / join next line
+:                Enter Command-line mode
+.PP
+Command-line mode:
+:w               Write buffer to disk (MFS3)
+:q               Quit editor
+:wq              Write buffer and quit
+:q!              Force quit without saving
+:x               Write buffer and quit
+:set nu          Enable line numbers
+:set nonu        Disable line numbers
+.SH SEE ALSO
+wm(1), coreutils(1), mfs3(5)

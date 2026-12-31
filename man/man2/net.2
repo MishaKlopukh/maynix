@@ -1,51 +1,46 @@
-NET(2)                     MAYNIX System Calls                       NET(2)
-
-NAME
-    SYS_NET - multiplexed Ethernet, IPv4, ICMP, DNS, and socket syscall
-
-SYNOPSIS
-    #include <maynix/syscall.h>
-    int syscall(SYS_NET, int op, int a1, int a2);
-
-DESCRIPTION
-    SYS_NET (77) exposes the kernel networking stack (Ethernet II, ARP,
-    IPv4, ICMP, UDP, DNS, and TCP). Sockets are returned as standard file
-    descriptors (FD_SOCK = 9) and work with read(2), write(2), and close(2).
-
-OPCODES
-    NET_OP_INFO (0)      a1 = net_info_t *out. Fills NIC presence, link/
-                         loopback flags, MAC, IPv4 config, and counters.
-    NET_OP_SET_CFG (1)   a1 = int cfg[5] ({ip, netmask, gw, dns, loopback}).
-                         Zero IP fields keep existing values; loopback < 0
-                         leaves hardware loopback unchanged.
-    NET_OP_ARP_LIST (2)  a1 = net_arp_entry_t *out, a2 = max_entries.
-                         Returns count of copied ARP cache entries.
-    NET_OP_PING (3)      a1 = dst_ip, a2 = (seq & 0xFFFF) | (polls << 16).
-                         Returns RTT in cycles, or -1 on timeout/error.
-    NET_OP_SOCKET (4)    a1 = SOCK_DGRAM (1) or SOCK_STREAM (2).
-                         Returns a socket fd or -1.
-    NET_OP_BIND (5)      a1 = fd, a2 = local port.
-    NET_OP_LISTEN (6)    a1 = fd. Marks a TCP socket as listening.
-    NET_OP_ACCEPT (7)    a1 = net_req_t *rq (fd in; ip, port out).
-                         Returns accepted client socket fd or -1.
-    NET_OP_CONNECT (8)   a1 = net_req_t *rq (fd, ip, port).
-    NET_OP_SENDTO (9)    a1 = net_req_t *rq (fd, buf, len, ip, port).
-    NET_OP_RECVFROM (10) a1 = net_req_t *rq (fd, buf, len, flags=nonblock).
-                         Updates rq->ip and rq->port; returns byte count.
-    NET_OP_DNS (11)      a1 = const char *hostname, a2 = int *out_ip.
-                         Resolves dotted-quad, "localhost", or DNS A record.
-    NET_OP_POLL (12)     Drains pending RX frames through the protocol stack.
-    NET_OP_CLOSE (13)    a1 = fd. Closes the socket descriptor.
-
-STRUCTURES
-    net_info_t       present, link_up, loopback, mac_hi, mac_lo, ip,
-                     netmask, gateway, dns, tx_cnt, rx_cnt, drop_cnt
-    net_arp_entry_t  valid, ip, mac_hi, mac_lo
-    net_req_t        fd, ip, port, buf, len, flags
-
-FILES
-    /include/maynix/syscall.h
-    /include/libc/net.h
-
-SEE ALSO
-    syscalls(2), net(3), eth(4), ifconfig(1), ping(1), nettest(1)
+.TH NET 2
+.SH NAME
+SYS_NET - multiplexed Ethernet, IPv4, ICMP, DNS, and socket syscall
+.SH SYNOPSIS
+.nf
+#include <maynix/syscall.h>
+int syscall(SYS_NET, int op, int a1, int a2);
+.fi
+.SH DESCRIPTION
+SYS_NET (77) exposes the kernel networking stack (Ethernet II, ARP,
+IPv4, ICMP, UDP, DNS, and TCP). Sockets are returned as standard file
+descriptors (FD_SOCK = 9) and work with read(2), write(2), and close(2).
+.SH OPCODES
+NET_OP_INFO (0)      a1 = net_info_t *out. Fills NIC presence, link/
+loopback flags, MAC, IPv4 config, and counters.
+NET_OP_SET_CFG (1)   a1 = int cfg[5] ({ip, netmask, gw, dns, loopback}).
+Zero IP fields keep existing values; loopback < 0
+leaves hardware loopback unchanged.
+NET_OP_ARP_LIST (2)  a1 = net_arp_entry_t *out, a2 = max_entries.
+Returns count of copied ARP cache entries.
+NET_OP_PING (3)      a1 = dst_ip, a2 = (seq & 0xFFFF) | (polls << 16).
+Returns RTT in cycles, or -1 on timeout/error.
+NET_OP_SOCKET (4)    a1 = SOCK_DGRAM (1) or SOCK_STREAM (2).
+Returns a socket fd or -1.
+NET_OP_BIND (5)      a1 = fd, a2 = local port.
+NET_OP_LISTEN (6)    a1 = fd. Marks a TCP socket as listening.
+NET_OP_ACCEPT (7)    a1 = net_req_t *rq (fd in; ip, port out).
+Returns accepted client socket fd or -1.
+NET_OP_CONNECT (8)   a1 = net_req_t *rq (fd, ip, port).
+NET_OP_SENDTO (9)    a1 = net_req_t *rq (fd, buf, len, ip, port).
+NET_OP_RECVFROM (10) a1 = net_req_t *rq (fd, buf, len, flags=nonblock).
+Updates rq->ip and rq->port; returns byte count.
+NET_OP_DNS (11)      a1 = const char *hostname, a2 = int *out_ip.
+Resolves dotted-quad, "localhost", or DNS A record.
+NET_OP_POLL (12)     Drains pending RX frames through the protocol stack.
+NET_OP_CLOSE (13)    a1 = fd. Closes the socket descriptor.
+.SH STRUCTURES
+net_info_t       present, link_up, loopback, mac_hi, mac_lo, ip,
+netmask, gateway, dns, tx_cnt, rx_cnt, drop_cnt
+net_arp_entry_t  valid, ip, mac_hi, mac_lo
+net_req_t        fd, ip, port, buf, len, flags
+.SH FILES
+/include/maynix/syscall.h
+/include/libc/net.h
+.SH SEE ALSO
+syscalls(2), net(3), eth(4), ifconfig(1), ping(1), nettest(1)
