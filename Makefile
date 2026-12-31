@@ -57,6 +57,9 @@ $(BUILD) $(OBJ):
 $(BUILD)/mkdisk: tools/mkdisk.c | $(BUILD)
 	$(HOST_CC) -o $@ $<
 
+$(BUILD)/mfs3: tools/mfs3.c | $(BUILD)
+	$(HOST_CC) -o $@ $<
+
 $(BUILD)/ssh_provision: tools/ssh_provision.c libc/crypto.c include/libc/crypto.h | $(BUILD)
 	$(HOST_CC) -o $@ $<
 

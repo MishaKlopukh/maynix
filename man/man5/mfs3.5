@@ -4,21 +4,21 @@ NAME
     mfs3 - MAYNIX block-allocated disk filesystem
 
 DESCRIPTION
-    MFS3 uses 256-word blocks and 256 inodes. Its starting LBA comes from
-    boot information (default 256); the default volume has 16,384 blocks.
+    MFS3 uses 256 32-bit words per block and supports 512 inodes. Its starting
+    LBA comes from boot information (normally 256); the default volume has
+    16,384 blocks.
 
 ON-DISK LAYOUT (relative to filesystem start)
     +0        Superblock: magic 0x4D465333, block count, bitmap LBA 1,
-              inode LBA 3, data LBA 19, maximum inode count 256.
+              inode LBA 3, data LBA 35, maximum inode count 512.
     +1..+2    Bitmap: 512 words, 32 allocation bits per word.
-    +3..+18   Inode table: 256 inodes of 16 words each.
-    +19..     Data and indirect blocks.
+    +3..+34   Inode table: 512 inodes of 16 words each.
+    +35..     Data and indirect blocks.
 
     Inodes store used, type, parent, size, five direct blocks, a single
-    indirect block, a double-indirect block, entry_fn and four packed name
+    indirect block, a double-indirect block, metadata and four packed name
     words. Names occupy at most 15 bytes plus a terminator. Files can address
-    (5 + 256 + 256*256)*256 = 16,844,032 words, subject to volume capacity
-    and the blocks consumed by metadata.
+    (5 + 256 + 256*256)*256 words, subject to volume capacity and metadata.
 
     mkdisk imports regular rootfs files in byte mode by default. An optional
     rootfs/.mfsmeta file can set per-file defaults with lines of the form
