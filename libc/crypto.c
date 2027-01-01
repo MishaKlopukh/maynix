@@ -23,8 +23,10 @@
 #endif
 
 static unsigned int g_crypto_bitop_base = 0;
+#ifdef __MAYN__
 static int g_crypto_bitop_unit = -1;
 static int g_crypto_bitop_refs = 0;
+#endif
 
 void crypto_set_bitop_addr(unsigned int base_addr) {
     g_crypto_bitop_base = base_addr;
@@ -250,11 +252,20 @@ void crypto_sha256_init(crypto_sha256_ctx_t *ctx) {
 }
 
 void crypto_sha256_update(crypto_sha256_ctx_t *ctx, const unsigned char *data, int len) {
-    int i;
-    for (i = 0; i < len; i++) {
-        ctx->buf[ctx->buflen++] = (unsigned int)(data[i] & 0xFFu);
-        ctx->count_lo = c_u32(ctx->count_lo + 8u);
-        if (ctx->count_lo < 8u) ctx->count_hi = c_u32(ctx->count_hi + 1u);
+    int pos = 0, i;
+    unsigned int old_lo;
+    if (len <= 0) return;
+    old_lo = ctx->count_lo;
+    ctx->count_lo = c_u32(old_lo + ((unsigned int)len << 3));
+    ctx->count_hi = c_u32(ctx->count_hi + ((unsigned int)len >> 29) +
+                         (ctx->count_lo < old_lo));
+    while (pos < len) {
+        int chunk = 64 - (int)ctx->buflen;
+        if (chunk > len - pos) chunk = len - pos;
+        for (i = 0; i < chunk; i++)
+            ctx->buf[ctx->buflen + i] = (unsigned int)(data[pos + i] & 0xFFu);
+        ctx->buflen += chunk;
+        pos += chunk;
         if (ctx->buflen == 64) {
             crypto_sha256_compress(ctx, ctx->buf);
             ctx->buflen = 0;
@@ -394,9 +405,8 @@ void crypto_derive_secret(const unsigned char secret[32],
         c = c_u32(c + d); b = c_rotl32(b ^ c, 7);  \
     } while (0)
 
-void crypto_chacha20_block(const unsigned char key[32], unsigned int counter,
-                           const unsigned char nonce[12], unsigned char out[64]) {
-    unsigned int st[16], w[16];
+static void crypto_chacha20_init(const unsigned char key[32], unsigned int counter,
+                           const unsigned char nonce[12], unsigned int st[16]) {
     int i;
 
     st[0]  = 0x61707865u; st[1]  = 0x3320646eu;
@@ -406,7 +416,11 @@ void crypto_chacha20_block(const unsigned char key[32], unsigned int counter,
     st[13] = c_load_le32(nonce + 0);
     st[14] = c_load_le32(nonce + 4);
     st[15] = c_load_le32(nonce + 8);
+}
 
+static void crypto_chacha20_block_state(const unsigned int st[16], unsigned char out[64]) {
+    unsigned int w[16];
+    int i;
     for (i = 0; i < 16; i++) w[i] = st[i];
     for (i = 0; i < 10; i++) {
         C_CC_QR(w[0], w[4], w[8],  w[12]);
@@ -421,15 +435,26 @@ void crypto_chacha20_block(const unsigned char key[32], unsigned int counter,
     for (i = 0; i < 16; i++) c_store_le32(out + i * 4, c_u32(w[i] + st[i]));
 }
 
+void crypto_chacha20_block(const unsigned char key[32], unsigned int counter,
+                           const unsigned char nonce[12], unsigned char out[64]) {
+    unsigned int st[16];
+    crypto_chacha20_init(key, counter, nonce, st);
+    crypto_chacha20_block_state(st, out);
+}
+
 void crypto_chacha20_xor(const unsigned char key[32], unsigned int counter,
                          const unsigned char nonce[12],
                          const unsigned char *in, unsigned char *out, int len) {
     unsigned char ks[64];
+    unsigned int st[16];
     int pos = 0, i;
+    if (len <= 0) return;
+    crypto_chacha20_init(key, counter, nonce, st);
     while (pos < len) {
         int chunk = len - pos;
         if (chunk > 64) chunk = 64;
-        crypto_chacha20_block(key, counter++, nonce, ks);
+        crypto_chacha20_block_state(st, ks);
+        st[12] = c_u32(st[12] + 1u);
         for (i = 0; i < chunk; i++) {
             out[pos + i] = (unsigned char)((in[pos + i] ^ ks[i]) & 0xFFu);
         }
@@ -465,8 +490,9 @@ void crypto_poly1305_mac(const unsigned char key[32],
         u = 0;
         for (i = 0; i < 17; i++) { u += h[i] + c[i]; h[i] = u & 0xFFu; u >>= 8; }
         for (i = 0; i < 34; i++) prod[i] = 0;
+        /* The clamped key has only 16 nonzero byte limbs. */
         for (i = 0; i < 17; i++)
-            for (j = 0; j < 17; j++)
+            for (j = 0; j < 16; j++)
                 prod[i + j] += h[i] * r[j];
         u = 0;
         for (i = 0; i < 34; i++) { u += prod[i]; prod[i] = u & 0xFFu; u >>= 8; }

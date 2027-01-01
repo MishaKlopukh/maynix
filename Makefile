@@ -639,6 +639,11 @@ test-sh: all
 	@grep -q "sub32:4" $(BUILD)/sh32-test.log
 	@grep -q "MAYNIX halted" $(BUILD)/sh32-test.log
 
+.PHONY: bench-crypto
+bench-crypto: | $(BUILD)
+	$(HOST_CC) -o $(BUILD)/bench_crypto tests/bench_crypto.c libc/crypto.c
+	$(BUILD)/bench_crypto
+
 test-tls: | $(BUILD)
 	$(HOST_CC) -o $(BUILD)/test_tls tests/test_tls.c libc/tls.c
 	$(BUILD)/test_tls

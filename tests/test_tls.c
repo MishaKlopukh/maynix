@@ -220,7 +220,41 @@ static int mock_recv(void *ctx, unsigned char *data, int len) {
     return len;
 }
 
+/* Compare streaming boundaries and exercise the SHA-256 bit-count carry. */
+static void test_crypto_streaming(void) {
+    unsigned char data[257], expected[32], got[32];
+    unsigned char key[32] = {0}, nonce[12] = {0}, stream[257], block[64];
+    crypto_sha256_ctx_t ctx;
+    int n, split, i;
+    for (i = 0; i < 257; i++) data[i] = (unsigned char)i;
+    for (n = 0; n <= 257; n++) {
+        crypto_sha256(data, n, expected);
+        for (split = 0; split <= n; split++) {
+            crypto_sha256_init(&ctx);
+            crypto_sha256_update(&ctx, data, split);
+            crypto_sha256_update(&ctx, data + split, n - split);
+            crypto_sha256_final(&ctx, got);
+            assert(memcmp(got, expected, 32) == 0);
+        }
+    }
+    crypto_sha256_init(&ctx);
+    ctx.count_lo = 0xfffffff8u;
+    ctx.count_hi = 7;
+    crypto_sha256_update(&ctx, data, 2);
+    assert(ctx.count_lo == 8 && ctx.count_hi == 8);
+    crypto_chacha20_xor(key, 0xfffffffeu, nonce, data, stream, 257);
+    for (i = 0; i < 257; i++) {
+        if ((i & 63) == 0)
+            crypto_chacha20_block(key, (0xfffffffeu + (unsigned int)(i / 64)), nonce, block);
+        assert(stream[i] == (unsigned char)(data[i] ^ block[i & 63]));
+    }
+    crypto_chacha20_xor(key, 0xfffffffeu, nonce, stream, stream, 257);
+    assert(memcmp(stream, data, 257) == 0);
+    printf("PASS SHA256 streaming/carry and ChaCha20 counter wrap/in-place\n");
+}
+
 int main(void) {
+    test_crypto_streaming();
     /* 1. SHA-256 ("abc") */
     unsigned char out32[32];
     tls_sha256((const unsigned char *)"abc", 3, out32);

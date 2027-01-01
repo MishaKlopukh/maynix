@@ -1492,7 +1492,6 @@ void ksys_ap_enter(int ctx_idx) {
 
 void ksys_ap_exit(int ctx_idx, int mex2_slot) {
     int fd;
-    k_puts("[ap exit enter]\n");
     klock_acquire(KLOCK_SYS);
     for (fd = 0; fd < MAX_FDS; fd++) {
         ksys_close_task(0, fd);
@@ -1510,7 +1509,6 @@ void ksys_ap_exit(int ctx_idx, int mex2_slot) {
     }
     if (mex2_slot >= 0) mexe_free_slot(mex2_slot);
     if (ctx_idx >= 0) smp_ctx_free(ctx_idx);
-    k_puts("[ap exit done]\n");
 }
 
 static int mexe_max_slots(void);
