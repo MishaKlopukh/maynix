@@ -12,16 +12,16 @@
 
 static void put_hex2(int b) {
     static const char *hex = "0123456789abcdef";
-    u_putc(hex[(b >> 4) & 0xF]);
-    u_putc(hex[b & 0xF]);
+    putchar(hex[(b >> 4) & 0xF]);
+    putchar(hex[b & 0xF]);
 }
 
 static void put_mac(int hi, int lo) {
-    put_hex2((hi >> 8) & 0xFF); u_putc(':');
-    put_hex2(hi & 0xFF);        u_putc(':');
-    put_hex2((lo >> 24) & 0xFF); u_putc(':');
-    put_hex2((lo >> 16) & 0xFF); u_putc(':');
-    put_hex2((lo >> 8) & 0xFF);  u_putc(':');
+    put_hex2((hi >> 8) & 0xFF); putchar(':');
+    put_hex2(hi & 0xFF);        putchar(':');
+    put_hex2((lo >> 24) & 0xFF); putchar(':');
+    put_hex2((lo >> 16) & 0xFF); putchar(':');
+    put_hex2((lo >> 8) & 0xFF);  putchar(':');
     put_hex2(lo & 0xFF);
 }
 
@@ -60,11 +60,11 @@ int main(void) {
 
     net_info_t ni;
     if (net_info(&ni) < 0) {
-        u_puts("ifconfig: SYS_NET failed\n");
+        puts("ifconfig: SYS_NET failed\n");
         return 1;
     }
     if (!ni.present) {
-        u_puts("eth0: not present\n");
+        puts("eth0: not present\n");
         return 0;
     }
     char s_ip[20], s_mask[20], s_gw[20], s_dns[20];
@@ -73,13 +73,13 @@ int main(void) {
     net_fmt_ip(ni.gateway, s_gw);
     net_fmt_ip(ni.dns, s_dns);
 
-    u_puts("eth0: flags=");
-    u_puts(ni.link_up ? "<UP" : "<DOWN");
-    if (ni.loopback) u_puts(",LOOPBACK");
-    u_puts(">\n");
-    u_puts("  ether "); put_mac(ni.mac_hi, ni.mac_lo); u_putc('\n');
-    u_printf("  inet %s  netmask %s  gw %s  dns %s\n", s_ip, s_mask, s_gw, s_dns);
-    u_printf("  TX packets %d  RX packets %d  dropped %d\n", ni.tx_cnt, ni.rx_cnt, ni.drop_cnt);
+    puts("eth0: flags=");
+    puts(ni.link_up ? "<UP" : "<DOWN");
+    if (ni.loopback) puts(",LOOPBACK");
+    puts(">\n");
+    puts("  ether "); put_mac(ni.mac_hi, ni.mac_lo); putchar('\n');
+    printf("  inet %s  netmask %s  gw %s  dns %s\n", s_ip, s_mask, s_gw, s_dns);
+    printf("  TX packets %d  RX packets %d  dropped %d\n", ni.tx_cnt, ni.rx_cnt, ni.drop_cnt);
     return 0;
 }
 #endif
@@ -89,19 +89,19 @@ int main(void) {
     net_arp_entry_t ent[8];
     int n = net_arp_list(ent, 8);
     if (n <= 0) {
-        u_puts("arp: table empty\n");
+        puts("arp: table empty\n");
         return 0;
     }
-    u_puts("ADDRESS          HWADDRESS\n");
+    puts("ADDRESS          HWADDRESS\n");
     int i;
     char s_ip[20];
     for (i = 0; i < n; i++) {
         net_fmt_ip(ent[i].ip, s_ip);
-        u_puts(s_ip);
+        puts(s_ip);
         int len = strlen(s_ip);
-        while (len++ < 17) u_putc(' ');
+        while (len++ < 17) putchar(' ');
         put_mac(ent[i].mac_hi, ent[i].mac_lo);
-        u_putc('\n');
+        putchar('\n');
     }
     return 0;
 }
@@ -123,28 +123,28 @@ int main(void) {
         }
     }
     if (!host) {
-        u_puts("usage: ping [-c N] <host>\n");
+        puts("usage: ping [-c N] <host>\n");
         return 1;
     }
     int ip = 0;
     if (net_resolve(host, &ip) < 0) {
-        u_printf("ping: cannot resolve %s\n", host);
+        printf("ping: cannot resolve %s\n", host);
         return 1;
     }
     char s_ip[20];
     net_fmt_ip(ip, s_ip);
-    u_printf("PING %s (%s):\n", host, s_ip);
+    printf("PING %s (%s):\n", host, s_ip);
     int ok = 0;
     for (i = 1; i <= count; i++) {
         int rtt = net_ping(ip, i, 200);
         if (rtt >= 0) {
-            u_printf("reply from %s: icmp_seq=%d cycles=%d\n", s_ip, i, rtt);
+            printf("reply from %s: icmp_seq=%d cycles=%d\n", s_ip, i, rtt);
             ok++;
         } else {
-            u_printf("request timeout for icmp_seq=%d\n", i);
+            printf("request timeout for icmp_seq=%d\n", i);
         }
     }
-    u_printf("%d transmitted, %d received\n", count, ok);
+    printf("%d transmitted, %d received\n", count, ok);
     return ok > 0 ? 0 : 1;
 }
 #endif
@@ -163,21 +163,21 @@ int main(void) {
         else port = parse_int_arg(a);
     }
     if (!host || port <= 0) {
-        u_puts("usage: nc [-u] <host> <port>\n");
+        puts("usage: nc [-u] <host> <port>\n");
         return 1;
     }
     int ip = 0;
     if (net_resolve(host, &ip) < 0) {
-        u_printf("nc: cannot resolve %s\n", host);
+        printf("nc: cannot resolve %s\n", host);
         return 1;
     }
     int fd = m_socket(is_udp ? SOCK_DGRAM : SOCK_STREAM);
     if (fd < 0) {
-        u_puts("nc: socket failed\n");
+        puts("nc: socket failed\n");
         return 1;
     }
     if (m_connect(fd, ip, port) < 0) {
-        u_puts("nc: connect failed\n");
+        puts("nc: connect failed\n");
         close(fd);
         return 1;
     }
@@ -202,7 +202,7 @@ int main(void) {
 int main(void) {
     int ac = u_argc();
     if (ac < 2) {
-        u_puts("usage: httpget <host|url> [port] [path]\n");
+        puts("usage: httpget <host|url> [port] [path]\n");
         return 1;
     }
     char host_buf[128];
@@ -236,16 +236,16 @@ int main(void) {
 
     int ip = 0;
     if (net_resolve(host, &ip) < 0) {
-        u_printf("httpget: cannot resolve %s\n", host);
+        printf("httpget: cannot resolve %s\n", host);
         return 1;
     }
     int fd = m_socket(SOCK_STREAM);
     if (fd < 0) {
-        u_puts("httpget: socket failed\n");
+        puts("httpget: socket failed\n");
         return 1;
     }
     if (m_connect(fd, ip, port) < 0) {
-        u_printf("httpget: connect %s:%d failed\n", host, port);
+        printf("httpget: connect %s:%d failed\n", host, port);
         close(fd);
         return 1;
     }
@@ -262,7 +262,7 @@ int main(void) {
         int r = read(fd, buf, 255);
         if (r <= 0) break;
         buf[r] = 0;
-        u_puts(buf);
+        puts(buf);
         total += r;
     }
     close(fd);
@@ -283,10 +283,10 @@ int main(void) {
 
     net_info_t ni;
     if (net_info(&ni) < 0 || !ni.present) {
-        u_puts("nettest: FAIL eth0 not present\n");
+        puts("nettest: FAIL eth0 not present\n");
         return 1;
     }
-    u_puts("nettest: eth0 present "); put_mac(ni.mac_hi, ni.mac_lo); u_putc('\n');
+    puts("nettest: eth0 present "); put_mac(ni.mac_hi, ni.mac_lo); putchar('\n');
 
     if (lb_mode) {
         /* Hardware L2 loopback self-test (for Verilator RTL) */
@@ -300,39 +300,39 @@ int main(void) {
         net_info(&ni);
         net_set_cfg(0, 0, 0, 0, 0);
         if (ni.tx_cnt > before_tx && ni.rx_cnt > before_rx) {
-            u_printf("nettest: HW loopback tx=%d rx=%d OK\n",
+            printf("nettest: HW loopback tx=%d rx=%d OK\n",
                      ni.tx_cnt - before_tx, ni.rx_cnt - before_rx);
-            u_puts("nettest: ALL PASS\n");
+            puts("nettest: ALL PASS\n");
             return 0;
         }
-        u_printf("nettest: FAIL loopback tx=%d rx=%d\n", ni.tx_cnt, ni.rx_cnt);
+        printf("nettest: FAIL loopback tx=%d rx=%d\n", ni.tx_cnt, ni.rx_cnt);
         return 1;
     }
 
     int fails = 0;
     /* 1. Local loopback ping */
     if (net_ping(make_ip4(127, 0, 0, 1), 1, 50) >= 0) {
-        u_puts("nettest: [1] loopback ping 127.0.0.1 OK\n");
+        puts("nettest: [1] loopback ping 127.0.0.1 OK\n");
     } else {
-        u_puts("nettest: [1] FAIL loopback ping\n");
+        puts("nettest: [1] FAIL loopback ping\n");
         fails++;
     }
 
     /* 2. Gateway ARP + ICMP ping */
     int gw = make_ip4(10, 0, 2, 2);
     if (net_ping(gw, 2, 200) >= 0) {
-        u_puts("nettest: [2] gateway ping 10.0.2.2 OK\n");
+        puts("nettest: [2] gateway ping 10.0.2.2 OK\n");
     } else {
-        u_puts("nettest: [2] FAIL gateway ping\n");
+        puts("nettest: [2] FAIL gateway ping\n");
         fails++;
     }
 
     /* 3. DNS resolution */
     int dns_ip = 0;
     if (net_resolve("gateway", &dns_ip) == 0 && ((dns_ip ^ gw) & 0xFFFFFFFF) == 0) {
-        u_puts("nettest: [3] DNS gateway -> 10.0.2.2 OK\n");
+        puts("nettest: [3] DNS gateway -> 10.0.2.2 OK\n");
     } else {
-        u_puts("nettest: [3] FAIL DNS gateway\n");
+        puts("nettest: [3] FAIL DNS gateway\n");
         fails++;
     }
 
@@ -347,14 +347,14 @@ int main(void) {
         int rn = m_recvfrom(ufd, rbuf, 63, &sip, &sport, 0);
         rbuf[rn > 0 ? rn : 0] = 0;
         if (rn == 8 && strcmp(rbuf, msg) == 0) {
-            u_puts("nettest: [4] UDP echo 10.0.2.3:7 OK\n");
+            puts("nettest: [4] UDP echo 10.0.2.3:7 OK\n");
         } else {
-            u_printf("nettest: [4] FAIL UDP echo rn=%d\n", rn);
+            printf("nettest: [4] FAIL UDP echo rn=%d\n", rn);
             fails++;
         }
         close(ufd);
     } else {
-        u_puts("nettest: [4] FAIL UDP socket\n");
+        puts("nettest: [4] FAIL UDP socket\n");
         fails++;
     }
 
@@ -367,14 +367,14 @@ int main(void) {
         int rn = read(tfd, rbuf, 63);
         rbuf[rn > 0 ? rn : 0] = 0;
         if (rn == 8 && strcmp(rbuf, tmsg) == 0) {
-            u_puts("nettest: [5] TCP echo 10.0.2.3:7 OK\n");
+            puts("nettest: [5] TCP echo 10.0.2.3:7 OK\n");
         } else {
-            u_printf("nettest: [5] FAIL TCP echo rn=%d\n", rn);
+            printf("nettest: [5] FAIL TCP echo rn=%d\n", rn);
             fails++;
         }
         close(tfd);
     } else {
-        u_puts("nettest: [5] FAIL TCP connect 10.0.2.3:7\n");
+        puts("nettest: [5] FAIL TCP connect 10.0.2.3:7\n");
         if (tfd >= 0) close(tfd);
         fails++;
     }
@@ -395,23 +395,23 @@ int main(void) {
         }
         hbuf[total] = 0;
         if (strstr(hbuf, "200 OK") && strstr(hbuf, "Hello from MAYN")) {
-            u_puts("nettest: [6] HTTP GET 10.0.2.3:80 OK\n");
+            puts("nettest: [6] HTTP GET 10.0.2.3:80 OK\n");
         } else {
-            u_printf("nettest: [6] FAIL HTTP GET len=%d\n", total);
+            printf("nettest: [6] FAIL HTTP GET len=%d\n", total);
             fails++;
         }
         close(hfd);
     } else {
-        u_puts("nettest: [6] FAIL HTTP connect 10.0.2.3:80\n");
+        puts("nettest: [6] FAIL HTTP connect 10.0.2.3:80\n");
         if (hfd >= 0) close(hfd);
         fails++;
     }
 
     if (fails == 0) {
-        u_puts("nettest: ALL PASS\n");
+        puts("nettest: ALL PASS\n");
         return 0;
     }
-    u_printf("nettest: %d FAILED\n", fails);
+    printf("nettest: %d FAILED\n", fails);
     return 1;
 }
 #endif

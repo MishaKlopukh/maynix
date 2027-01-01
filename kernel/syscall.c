@@ -574,24 +574,24 @@ static int ksys_open(const char *path, int flags) {
     if (!path) return -1;
     if ((flags & O_BYTES) && (flags & O_WORDS)) return -1;
     int ts = cur_task_slot();
-    if (k_strcmp(path, "/dev/stdin") == 0)  return ksys_dup(STDIN_FILENO);
-    if (k_strcmp(path, "/dev/stdout") == 0) return ksys_dup(STDOUT_FILENO);
-    if (k_strcmp(path, "/dev/stderr") == 0) return ksys_dup(STDERR_FILENO);
-    if (k_strcmp(path, "/dev/null") == 0) {
+    if (strcmp(path, "/dev/stdin") == 0)  return ksys_dup(STDIN_FILENO);
+    if (strcmp(path, "/dev/stdout") == 0) return ksys_dup(STDOUT_FILENO);
+    if (strcmp(path, "/dev/stderr") == 0) return ksys_dup(STDERR_FILENO);
+    if (strcmp(path, "/dev/null") == 0) {
         int fd = fd_alloc_task(ts, 3);
         if (fd < 0) return -1;
         int idx = fd_idx(ts, fd);
         g_fd_type[idx] = FD_NULL; g_fd_ino[idx] = 0; g_fd_pos[idx] = 0; g_fd_flags[idx] = flags; g_fd_pipe[idx] = 0;
         return fd;
     }
-    if (k_strcmp(path, "/dev/console") == 0) {
+    if (strcmp(path, "/dev/console") == 0) {
         int fd = fd_alloc_task(ts, 3);
         if (fd < 0) return -1;
         int idx = fd_idx(ts, fd);
         g_fd_type[idx] = FD_CONSOLE; g_fd_ino[idx] = 0; g_fd_pos[idx] = 0; g_fd_flags[idx] = flags; g_fd_pipe[idx] = 0;
         return fd;
     }
-    if (k_strcmp(path, "/dev/tty") == 0) {
+    if (strcmp(path, "/dev/tty") == 0) {
         if (g_fd_type[fd_idx(ts, STDIN_FILENO)] == FD_PTY_S) return ksys_dup(STDIN_FILENO);
         int fd = fd_alloc_task(ts, 3);
         if (fd < 0) return -1;
@@ -1122,7 +1122,7 @@ static int ksys_resolve_bin(const char *path) {
     if (!path || !path[0]) return -1;
     int ino = mfs_resolve(cur_cwd(), path);
     if (ino > 0 && g_inodes[ino].type == FT_BIN) return ino;
-    if (k_strchr(path, '/') >= 0) return ino;
+    if (strchr(path, '/') >= 0) return ino;
     const char *path_env = kenv_get("PATH");
     if (!path_env || !path_env[0]) path_env = "/bin";
     char cand[64];
@@ -1889,7 +1889,7 @@ static int ksys_spawn(const char *path, char **argv, int flags) {
     }
 
     /* Extract basename for job name */
-    int slash = k_strrchr(sp, '/');
+    int slash = strrchr(sp, '/');
     const char *base = (slash >= 0) ? (sp + slash + 1) : sp;
 
     if (flags & SPAWN_BG) {
@@ -2231,7 +2231,7 @@ static int ksys_proc_info(int idx, procinfo_t *out) {
         out->core = 0;
         out->state = 2; /* RUN */
         out->rc = 0;
-        k_strncpy(out->name, "init", 16);
+        strncpy(out->name, "init", 16);
         out->prio = proc_get_prio(0);
         out->res = 0;
         out->ticks = proc_get_ticks(0);
@@ -2247,7 +2247,7 @@ static int ksys_proc_info(int idx, procinfo_t *out) {
                 out->core = 0;
                 out->state = 2;
                 out->rc = 0;
-                k_strncpy(out->name, mex2_name_ptr(i), 16);
+                strncpy(out->name, mex2_name_ptr(i), 16);
                 out->prio = 1;
                 out->res = 0;
                 out->ticks = hw_cycles() >> 10;
@@ -2274,7 +2274,7 @@ static int ksys_proc_info(int idx, procinfo_t *out) {
                 else if (st_p == PROC_BLOCKED)  out->state = 6;
                 else                            out->state = 3;
                 out->rc = 0;
-                k_strncpy(out->name, pname, 16);
+                strncpy(out->name, pname, 16);
                 out->prio = proc_get_prio(i);
                 out->res = 0;
                 out->ticks = proc_get_ticks(i);
@@ -2298,7 +2298,7 @@ static int ksys_proc_info(int idx, procinfo_t *out) {
                 int ms = peek(base + 5) & 0xFFFF;
                 char *nm = (ms >= 0 && ms < MEX2_MAX_SLOTS) ? mex2_name_ptr(ms) : (char *)0;
                 if (nm && nm[0]) {
-                    k_strncpy(out->name, nm, 16);
+                    strncpy(out->name, nm, 16);
                 } else {
                     int k;
                     for (k = 0; k < 5; k++) out->name[k] = peek(base + 11 + k);
@@ -2591,7 +2591,7 @@ int ksys_dispatch(int num, int a0, int a1, int a2) {
     if (num == SYS_SYSINFO) {
         hwinfo_t *dst = (hwinfo_t *)a0;
         if (!dst) return -1;
-        k_memcpy(dst, &g_hw, sizeof(hwinfo_t));
+        memcpy(dst, &g_hw, sizeof(hwinfo_t));
         dst->mfs_total_blks = g_mfs_total_blks;
         dst->mfs_used_blks  = mfs_used_blks_get();
         dst->busy_divs      = res_count_busy(R_KIND_DIV);
@@ -2600,7 +2600,6 @@ int ksys_dispatch(int num, int a0, int a1, int a2) {
         dst->busy_dmas      = res_count_busy(R_KIND_DMA);
         dst->busy_bitops    = res_count_busy(R_KIND_BITOP);
         dst->boot_stage     = g_boot_stage;
-        dst->boot_tiles     = g_boot_tiles;
         dst->boot_mfs_lba   = g_boot_mfs_lba;
         dst->boot_cycles    = g_boot_cycles;
         dst->mfs_disk_mode  = g_mfs_disk_mode;
@@ -2635,8 +2634,16 @@ int ksys_dispatch(int num, int a0, int a1, int a2) {
         kirq_restore(q);
         return npos;
     }
-    if (num == SYS_RES_REQ) { int q = kirq_save(); int r = res_acquire_unit(a0, g_cur_pid + 1); kirq_restore(q); return r; }
-    if (num == SYS_RES_REL) { int q = kirq_save(); res_release_unit(a0, a1, g_cur_pid + 1); kirq_restore(q); return 0; }
+    if (num == SYS_RES_REQ) { int q = kirq_save(); int r = res_acquire(a0, a1, ((hw_core_id() != 0) ? smp_cur_pid() : g_cur_pid) + 1); kirq_restore(q); return r; }
+    if (num == SYS_RES_REL) { int q = kirq_save(); int r = res_release(a0, ((hw_core_id() != 0) ? smp_cur_pid() : g_cur_pid) + 1); kirq_restore(q); return r; }
+    if (num == SYS_RES_LIST) {
+        hw_resource_t *dst = (hw_resource_t *)a0;
+        int i, n = a1;
+        if (n < 0 || (n > 0 && !dst)) return -1;
+        if (n > g_hw_resource_count) n = g_hw_resource_count;
+        for (i = 0; i < n; i++) dst[i] = g_hw_resources[i];
+        return g_hw_resource_count;
+    }
     if (num == SYS_SH_EXEC) { return ksys_sh_exec((const char *)a0); }
     if (num == SYS_GETENV)  { int q = kirq_save(); int r = (int)kenv_get((const char *)a0); kirq_restore(q); return r; }
     if (num == SYS_SETENV)  { int q = kirq_save(); int r = kenv_set((const char *)a0, (const char *)a1, a2); kirq_restore(q); return r; }
@@ -2877,7 +2884,7 @@ char *kenv_get(const char *name) {
     int s;
     for (s = 0; s < ENV_MAX_SLOTS; s++) {
         char *kp = kenv_key_ptr(s);
-        if (kp[0] && k_strcmp(kp, name) == 0) return kenv_val_ptr(s);
+        if (kp[0] && strcmp(kp, name) == 0) return kenv_val_ptr(s);
     }
     return (char *)0;
 }
@@ -2888,15 +2895,15 @@ int kenv_set(const char *name, const char *val, int overwrite) {
     for (s = 0; s < ENV_MAX_SLOTS; s++) {
         char *kp = kenv_key_ptr(s);
         if (kp[0] == 0) { if (free_s < 0) free_s = s; }
-        else if (k_strcmp(kp, name) == 0) {
+        else if (strcmp(kp, name) == 0) {
             if (!overwrite) return 0;
-            k_strncpy(kenv_val_ptr(s), val, ENV_VAL_CAP);
+            strncpy(kenv_val_ptr(s), val, ENV_VAL_CAP);
             return 0;
         }
     }
     if (free_s < 0) return -1;
-    k_strncpy(kenv_key_ptr(free_s), name, ENV_KEY_CAP);
-    k_strncpy(kenv_val_ptr(free_s), val, ENV_VAL_CAP);
+    strncpy(kenv_key_ptr(free_s), name, ENV_KEY_CAP);
+    strncpy(kenv_val_ptr(free_s), val, ENV_VAL_CAP);
     return 0;
 }
 
@@ -2905,7 +2912,7 @@ int kenv_unset(const char *name) {
     int s;
     for (s = 0; s < ENV_MAX_SLOTS; s++) {
         char *kp = kenv_key_ptr(s);
-        if (kp[0] && k_strcmp(kp, name) == 0) { kp[0] = 0; return 0; }
+        if (kp[0] && strcmp(kp, name) == 0) { kp[0] = 0; return 0; }
     }
     return -1;
 }
@@ -3162,10 +3169,10 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
         }
         mex2_own_set(slot, own);
         mex2_pid_set(slot, hw_core_id() * 100 + g_next_mex2_pid++);
-        k_strncpy(mex2_name_ptr(slot), exec_name, 16);
+        strncpy(mex2_name_ptr(slot), exec_name, 16);
         klock_release(KLOCK_SYS);
         int saved_tile[3], saved_off[3], w;
-        int res_owner = 1000 + hw_core_id() * 16 + slot;
+        int res_owner = 0x10000000 + hw_core_id() * 16 + slot;
         for (w = USER_WIN_A; w <= GFX_WIN; w++) {
             saved_tile[w - USER_WIN_A] = g_win_tile[w];
             saved_off[w - USER_WIN_A] = g_win_off[w];
@@ -3253,7 +3260,7 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
             return -1;
         }
         int saved_tile[3], saved_off[3], w;
-        int res_owner = 1000 + hw_core_id() * 16 + g_mex2_depth;
+        int res_owner = 0x10000000 + hw_core_id() * 16 + g_mex2_depth;
         for (w = USER_WIN_A; w <= GFX_WIN; w++) {
             saved_tile[w - USER_WIN_A] = g_win_tile[w];
             saved_off[w - USER_WIN_A] = g_win_off[w];
@@ -3424,7 +3431,7 @@ int mexe_load_slot(int ino, int slot, int *out_entry) {
     vmm_map_win(USER_WIN_A, prev_tile, prev_off);
     klock_acquire(KLOCK_SYS);
     mex2_pid_set(slot, hw_core_id() * 100 + g_next_mex2_pid++);
-    k_strncpy(mex2_name_ptr(slot), nm, 16);
+    strncpy(mex2_name_ptr(slot), nm, 16);
     if (slot < mexe_first_concurrent_slot() && slot + 1 > g_mex2_depth) g_mex2_depth = slot + 1;
     klock_release(KLOCK_SYS);
     kirq_restore(irq);

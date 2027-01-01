@@ -98,8 +98,8 @@ static void calc_draw(int wid) {
 
 int main(void) {
     int demo = 0;
-    if (sys_argc() > 1) {
-        char *a1 = (char *)sys_argv(1);
+    if (u_argc() > 1) {
+        char *a1 = (char *)u_argv(1);
         if (a1 && a1[0] == '-' && a1[1] == 'd') demo = 1;
     }
     g_acc = 0; g_cur = 0; g_op = 0; g_fresh = 1; g_hist_n = 0;

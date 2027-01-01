@@ -529,6 +529,15 @@ int main(int argc, char **argv) {
         fprintf(stderr, "mkdisk: stage2 binary too short (%zu words <= 0x%X)\n", s2_total, STAGE2_ORG);
         return 1;
     }
+    /* Stage 2 occupies LRAM from STAGE2_ORG upward while loading, and
+     * deliberately skips those words. Reject images it would truncate. */
+    if (k_total > STAGE2_ORG) {
+        fprintf(stderr, "mkdisk: kernel (%zu words) exceeds stage-2 load limit (%d)\n",
+                k_total, STAGE2_ORG);
+        free(s2_all);
+        free(k_all);
+        return 1;
+    }
     size_t s2_words = s2_total - STAGE2_ORG;
     size_t s2_secs  = (s2_words + SECTOR_WORDS - 1) / SECTOR_WORDS;
     size_t k_secs   = (k_total  + SECTOR_WORDS - 1) / SECTOR_WORDS;

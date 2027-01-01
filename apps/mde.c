@@ -290,8 +290,8 @@ static void m_draw(void) {
 
 int main(void) {
     int demo = 0;
-    if (sys_argc() > 1) {
-        char *a = (char *)sys_argv(1);
+    if (u_argc() > 1) {
+        char *a = (char *)u_argv(1);
         if (a && a[0] == '-' && a[1] == 'd') demo = 1;
     }
 
@@ -304,10 +304,10 @@ int main(void) {
     if (demo) {
         g_menu_open = 1;
         m_draw();
-        puts("mde: "); putint(g_w); putchar('x'); putint(g_h);
-        puts(" panel="); putint(g_npanel);
-        puts(" menu="); putint(g_nmenu);
-        puts(" autodiscover="); putint(g_autodiscover);
+        puts("mde: "); u_putint(g_w); putchar('x'); u_putint(g_h);
+        puts(" panel="); u_putint(g_npanel);
+        puts(" menu="); u_putint(g_nmenu);
+        puts(" autodiscover="); u_putint(g_autodiscover);
         putchar('\n');
         return 0;
     }

@@ -16,17 +16,4 @@ static int ispunct(int c) { return isprint(c) && !isalnum(c) && c != ' '; }
 static int toupper(int c) { return islower(c) ? (c - 32) : c; }
 static int tolower(int c) { return isupper(c) ? (c + 32) : c; }
 
-/* Legacy aliases */
-#define u_isspace  isspace
-#define u_isdigit  isdigit
-#define u_isupper  isupper
-#define u_islower  islower
-#define u_isalpha  isalpha
-#define u_isalnum  isalnum
-#define u_isxdigit isxdigit
-#define u_isprint  isprint
-#define u_ispunct  ispunct
-#define u_toupper  toupper
-#define u_tolower  tolower
-
 #endif

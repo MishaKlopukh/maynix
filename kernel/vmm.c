@@ -63,6 +63,16 @@ void vmm_init(void) {
     for (i = VMM_USER_FIRST; i < VMM_NUM_BANKS; i++) g_bank_owner[i] = 0;
 }
 
+/* Bootstrap maps SHRAM before discovery; replace device mappings afterward. */
+void vmm_map_discovered(void) {
+    int tile = res_tile(MAYN_RES_MBOX, 0);
+    if (tile >= 0) vmm_map_win(MBOX0_WIN, tile, 0);
+    tile = res_tile(MAYN_RES_STORAGE, 0);
+    if (tile >= 0) vmm_map_win(BLK_WIN, tile, 0);
+    tile = res_tile(MAYN_RES_DISPLAY, 0);
+    if (tile >= 0) vmm_map_win(GFX_WIN, tile, 0);
+}
+
 void vmm_init_shram(void) {
     if (g_hw.shram_words < 0x140000) return;
     int i;
@@ -128,6 +138,7 @@ int vmm_bank_sh_off(int bank_id) {
 }
 
 int vmm_map_user_bank(int slot, int bank_id) {
+    if (slot < 0 || slot > 1) return 0;
     if (bank_id < VMM_USER_FIRST || bank_id >= VMM_NUM_BANKS ||
         vmm_bank_owner_get(bank_id) == 0 || vmm_bank_sh_off(bank_id) < 0) return 0;
     int win = (slot == 0) ? USER_WIN_A : USER_WIN_B;
@@ -136,11 +147,15 @@ int vmm_map_user_bank(int slot, int bank_id) {
 }
 
 int vmm_map_user_bank_owned(int slot, int bank_id, int owner_pid) {
+    if (slot < 0 || slot > 1) return 0;
     if (bank_id < VMM_USER_FIRST || bank_id >= VMM_NUM_BANKS) return 0;
     int o = vmm_bank_owner_get(bank_id);
     if (o == 0 || vmm_bank_sh_off(bank_id) < 0) return 0;
     if (owner_pid != 0 && o != owner_pid && o != VMM_OWNER_SHM) return 0;
     int win = (slot == 0) ? USER_WIN_A : USER_WIN_B;
-    vmm_map_win(win, TILE_SHRAM, vmm_bank_sh_off(bank_id));
+    /* Additional safety: validate that bank is actually usable */
+    int offset = vmm_bank_sh_off(bank_id);
+    if (offset >= g_hw.shram_words) return 0;
+    vmm_map_win(win, TILE_SHRAM, offset);
     return (slot == 0) ? USER_WIN_A_BASE : USER_WIN_B_BASE;
 }

@@ -12,21 +12,21 @@ static int start_shell(char *arg) {
 
 int main(void) {
     if (getpid() != 0) {
-        u_puts("init: must be started by the kernel\n");
+        puts("init: must be started by the kernel\n");
         return 1;
     }
     int status;
     int rc_pid = start_shell("/etc/rc");
-    if (rc_pid < 0) u_puts("init: cannot start /etc/rc\n");
+    if (rc_pid < 0) puts("init: cannot start /etc/rc\n");
     else {
         int pid;
         do { pid = waitpid(rc_pid, &status, 0); } while (pid == -4);
-        if (pid == rc_pid) u_puts("init: /etc/rc completed\n");
+        if (pid == rc_pid) puts("init: /etc/rc completed\n");
     }
     for (;;) {
         int shell = start_shell("-i");
         if (shell < 0) {
-            u_puts("init: cannot start console shell\n");
+            puts("init: cannot start console shell\n");
             usleep(1000000);
             continue;
         }

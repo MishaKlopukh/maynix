@@ -10,131 +10,31 @@
 #include "../include/libc/string.h"
 #include "../include/libc/net.h"
 
-int syscall(int num, int a0, int a1, int a2) {
-    /* Invoke kernel ksys_dispatch(num, a0, a1, a2) via SHRAM ABI vector */
-    asm("    PUSH #FP+5");
-    asm("    PUSH #FP+4");
-    asm("    PUSH #FP+3");
-    asm("    PUSH #FP+2");
-#ifdef __MAYN64__
-    asm("    #0x1000000000011 ~> IP");
-#else
-    asm("    #0x100011 ~> IP");
-#endif
-    asm("    SP+4 ~> SP");
-    asm("    #FP ~> SP");
-    asm("    POP FP");
-    asm("    POP RP");
-    asm("    RET");
-    return num + a0 + a1 + a2; /* unreachable */
-}
 
-int open(const char *path, int flags)           { return syscall(SYS_OPEN, (int)path, flags, 0); }
-int close(int fd)                               { return syscall(SYS_CLOSE, fd, 0, 0); }
-int read(int fd, char *buf, int len)             { return syscall(SYS_READ, fd, (int)buf, len); }
-int write(int fd, const char *buf, int len)     { return syscall(SYS_WRITE, fd, (int)buf, len); }
-int lseek(int fd, int off, int whence)          { return syscall(SYS_LSEEK, fd, off, whence); }
-int dup(int oldfd)                              { return syscall(SYS_DUP, oldfd, 0, 0); }
-int dup2(int oldfd, int newfd)                  { return syscall(SYS_DUP2, oldfd, newfd, 0); }
-int pipe(int *fds)                              { return syscall(SYS_PIPE, (int)fds, 0, 0); }
-int unlink(const char *path)                    { return syscall(SYS_UNLINK, (int)path, 0, 0); }
-int mkdir(const char *path)                     { return syscall(SYS_MKDIR, (int)path, 0, 0); }
-int chdir(const char *path)                     { return syscall(SYS_CHDIR, (int)path, 0, 0); }
-int rename(const char *o, const char *n)        { return syscall(SYS_RENAME, (int)o, (int)n, 0); }
-int stat(const char *path, mstat_t *st)         { return syscall(SYS_STAT, (int)path, (int)st, 0); }
-int lstat(const char *path, mstat_t *st)        { return syscall(SYS_LSTAT, (int)path, (int)st, 0); }
-int symlink(const char *target, const char *linkpath) {
-    return syscall(SYS_SYMLINK, (int)target, (int)linkpath, 0);
-}
-int readlink(const char *path, char *buf, int cap) {
-    return syscall(SYS_READLINK, (int)path, (int)buf, cap);
-}
-int chmod(const char *path, int mode)           { return syscall(SYS_CHMOD, (int)path, mode, 0); }
-int chown(const char *path, int uid, int gid)   { return syscall(SYS_CHOWN, (int)path, uid, gid); }
-int ftruncate(int fd, int length)               { return syscall(SYS_FTRUNCATE, fd, length, 0); }
-int mkfifo(const char *path)                    { return syscall(SYS_MKFIFO, (int)path, 0, 0); }
-int fsctl(int op, int a1, int a2)               { return syscall(SYS_FSCTL, op, a1, a2); }
-int sched_yield(void)                           { return syscall(SYS_YIELD, 0, 0, 0); }
-int setpriority(int pid, int prio)              { return syscall(SYS_NICE, pid, prio, 0); }
-int signal(int sig, int handler)                { return syscall(SYS_SIGNAL, sig, handler, 0); }
-int sigprocmask(int how, int mask)              { return syscall(SYS_SIGMASK, how, mask, 0); }
-int shm_open(int key)                           { return syscall(SYS_SHM, SHM_OP_OPEN, key, 0); }
-int shm_attach(int shm_id, int slot)            { return syscall(SYS_SHM, SHM_OP_ATTACH, shm_id, slot); }
-int shm_detach(int shm_id)                      { return syscall(SYS_SHM, SHM_OP_DETACH, shm_id, 0); }
-int shm_unlink(int key)                         { return syscall(SYS_SHM, SHM_OP_UNLINK, key, 0); }
-int readdir_at(const char *dir, int idx, char *name_out, mstat_t *st_out) {
-    int pack = ((int)dir);
-    if (st_out) {
-        int r = syscall(SYS_READDIR, pack, idx, (int)name_out);
-        if (r >= 0) {
-            st_out->type = r & 7;
-            st_out->size = (r >> 3) & 0xFFFF;
-            st_out->ino  = (r >> 19) & 0xFFF;
-        }
-        return r;
-    }
-    return syscall(SYS_READDIR, pack, idx, (int)name_out);
-}
-int getcwd(char *buf, int cap)                  { return syscall(SYS_GETCWD, (int)buf, cap, 0); }
-int getpid(void)                                { return syscall(SYS_GETPID, 0, 0, 0); }
-int getuid(void)                                { return syscall(SYS_GETUID, 0, 0, 0); }
-int setuid(int uid)                             { return syscall(SYS_SETUID, uid, 0, 0); }
-int getgid(void)                                { return syscall(SYS_GETGID, 0, 0, 0); }
-int setgid(int gid)                             { return syscall(SYS_SETGID, gid, 0, 0); }
-int sync(void)                                  { return syscall(SYS_SYNC, 0, 0, 0); }
-int spawn(const char *p, char **av, int fl)     { return syscall(SYS_SPAWN, (int)p, (int)av, fl); }
-int waitpid(int pid, int *st, int opt)          { return syscall(SYS_WAITPID, pid, (int)st, opt); }
-int kill(int pid, int sig)                      { return syscall(SYS_KILL, pid, sig, 0); }
-int proc_info(int idx, procinfo_t *out)         { return syscall(SYS_PROC_INFO, idx, (int)out, 0); }
-int sys_halt(void)                              { return syscall(SYS_HALT, 0, 0, 0); }
-int mount_fs(void)                              { return syscall(SYS_MOUNT, 0, 0, 0); }
-int isatty(int fd)                              { return syscall(SYS_ISATTY, fd, 0, 0); }
-int tty_ctl(int op, int arg)                    { return syscall(SYS_TTY_CTL, op, arg, 0); }
-int openpty(int *fds)                           { return syscall(SYS_PTY, PTY_OP_OPEN, (int)fds, 0); }
-int pty_set_size(int fd, int cols, int rows) {
-    return syscall(SYS_PTY, PTY_OP_SET_SZ, fd, ((rows & 0xFFFF) << 16) | (cols & 0xFFFF));
-}
-int pty_get_size(int fd)                        { return syscall(SYS_PTY, PTY_OP_GET_SZ, fd, 0); }
-int pty_avail(int fd)                           { return syscall(SYS_PTY, PTY_OP_AVAIL, fd, 0); }
-int pty_eof(int fd)                             { return syscall(SYS_PTY, PTY_OP_EOF, fd, 0); }
-void exit(int code)                             { syscall(SYS_EXIT, code, 0, 0); }
-int hwinfo(hwinfo_t *info)                      { return syscall(SYS_SYSINFO, (int)info, 0, 0); }
-int bank_alloc(void)                            { return syscall(SYS_BANK_ALLOC, 0, 0, 0); }
-int bank_free(int b)                            { return syscall(SYS_BANK_FREE, b, 0, 0); }
-int bank_map(int slot, int b)                   { return syscall(SYS_BANK_MAP, slot, b, 0); }
-int res_req(int kind)                           { return syscall(SYS_RES_REQ, kind, 0, 0); }
-void res_rel(int kind, int unit_idx)            { syscall(SYS_RES_REL, kind, unit_idx, 0); }
-int kstat(int op, int a1, int a2)               { return syscall(SYS_KSTAT, op, a1, a2); }
-int dma_bank_fill(int bank_id, int words, int val) {
-    return syscall(SYS_DMA, DMA_OP_BANK_FILL, ((bank_id & 0xFFFF) << 16) | (words & 0xFFFF), val);
-}
-int dma_bank_copy(int src_bank, int dst_bank, int words) {
-    return syscall(SYS_DMA, DMA_OP_BANK_COPY, ((dst_bank & 0xFFFF) << 16) | (words & 0xFFFF), src_bank);
-}
-int fpu_op(int op, int a, int b)                { return syscall(SYS_FPU, op, a, b); }
-int thread_spawn(const char *name, int entry_addr) {
-    return syscall(SYS_THREAD, THREAD_OP_SPAWN, (int)name, entry_addr);
-}
-int thread_run(int period, int *stats_out) {
-    return syscall(SYS_THREAD, THREAD_OP_RUN, period, (int)stats_out);
-}
-int smp_job_spawn(void *req)                    { return syscall(SYS_SMP_JOB, SMP_JOB_SPAWN, (int)req, 0); }
-int smp_job_wait(int slot, int *out_rc_cid)     { return syscall(SYS_SMP_JOB, SMP_JOB_WAIT, slot, (int)out_rc_cid); }
+
+#ifndef MAYNIX_LIB_SELECT
+#define MAYNIX_LIB_ENV 1
+#define MAYNIX_LIB_STDIO 1
+#define MAYNIX_LIB_PRINTF 1
+#define MAYNIX_LIB_FORMAT 1
+#define MAYNIX_LIB_FILE 1
+#define MAYNIX_LIB_STDLIB 1
+#define MAYNIX_LIB_HEAP 1
+#define MAYNIX_LIB_NET 1
+#endif
+
+#ifdef MAYNIX_LIB_ENV
+
 char *getenv(const char *name)                  { return (char *)syscall(SYS_GETENV, (int)name, 0, 0); }
 int setenv(const char *n, const char *v, int o) { return syscall(SYS_SETENV, (int)n, (int)v, o); }
 int unsetenv(const char *name)                  { return syscall(SYS_UNSETENV, (int)name, 0, 0); }
 int env_at(int idx, char *buf, int cap)         { return syscall(SYS_ENV_AT, idx, (int)buf, cap); }
 
-int u_ticks(void)                               { return syscall(SYS_TICKS, 0, 0, 0); }
-int u_sdiv(int a, int b)                        { return syscall(SYS_SDIV, a, b, 0); }
-int u_smod(int a, int b)                        { return syscall(SYS_SMOD, a, b, 0); }
-int u_argc(void)                                { return syscall(SYS_ARGC, 0, 0, 0); }
-char *u_argv(int i)                             { return (char *)syscall(SYS_ARGV, i, 0, 0); }
 
-int usleep(int cycles) {
-    return syscall(SYS_SLEEP, cycles, 0, 0);
-}
 
+#endif
+
+#ifdef MAYNIX_LIB_STDIO
 void putchar(int c)         { syscall(SYS_PUTC, c, 0, 0); }
 void puts(const char *s)    { syscall(SYS_PUTS, (int)s, 0, 0); }
 void u_putint(int n)        { syscall(SYS_PUTINT, n, 0, 0); }
@@ -148,6 +48,9 @@ void u_puthex(int v, int nibs) {
     }
 }
 
+#endif
+
+#ifdef MAYNIX_LIB_PRINTF
 int printf(const char *fmt, ...) {
     int *ap = (int *)&fmt + 1;
     int fi = 0, ai = 0, count = 0;
@@ -171,6 +74,9 @@ int printf(const char *fmt, ...) {
     return count;
 }
 
+#endif
+
+#ifdef MAYNIX_LIB_FILE
 int u_read_file(const char *path, char *buf, int cap) {
     int fd = open(path, O_RDONLY);
     if (fd < 0) return -1;
@@ -189,6 +95,9 @@ int u_write_file(const char *path, const char *buf, int len) {
     return n;
 }
 
+#endif
+
+#ifdef MAYNIX_LIB_STDLIB
 int atoi(const char *s) {
     return k_atoi(s);
 }
@@ -246,6 +155,9 @@ int  rand(void) {
     return (g_u_rng >> 8) & 0x7FFF;
 }
 
+#endif
+
+#ifdef MAYNIX_LIB_HEAP
 /* Userspace O(1) explicit free-list + boundary-tag coalescing heap:
  *   - Prefers in-slot MHEP descriptor written by kernel/syscall.c for MEX2.
  *   - Falls back to full-size SHRAM banks (64Kw MAYN64 / 16Kw MAYN32) with
@@ -518,6 +430,9 @@ void free(void *ptr) {
     uheap_fl_insert(p);
 }
 
+#endif
+
+#ifdef MAYNIX_LIB_FORMAT
 int dprintf(int fd, const char *fmt, ...) {
     if (fd < 0 || !fmt) return -1;
     char buf[256];
@@ -592,6 +507,9 @@ int snprintf(char *buf, int cap, const char *fmt, ...) {
     return pos;
 }
 
+#endif
+
+#ifdef MAYNIX_LIB_NET
 int net_info(net_info_t *out) {
     return syscall(SYS_NET, NET_OP_INFO, (int)out, 0);
 }
@@ -630,9 +548,6 @@ int m_sock_cloexec(int fd) {
     return syscall(SYS_NET, NET_OP_CLOEXEC, fd, 0);
 }
 
-int getrandom(char *buf, int len) {
-    return syscall(SYS_GETRANDOM, (int)buf, len, 0);
-}
 
 int m_socket(int type) {
     return syscall(SYS_NET, NET_OP_SOCKET, type, 0);
@@ -743,3 +658,5 @@ void net_fmt_ip(int ip, char *buf) {
     }
     buf[pos] = 0;
 }
+
+#endif

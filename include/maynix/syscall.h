@@ -103,6 +103,7 @@
 #define SYS_NET        77
 #define SYS_DEBUG      78
 #define SYS_GETRANDOM  79
+#define SYS_RES_LIST   80
 
 /* Network opcodes (SYS_NET) */
 #define NET_OP_INFO      0

@@ -12,9 +12,7 @@
 #include "crypto.c"
 
 #ifdef __MAYN__
-#ifndef MAYNIX_MEXE_SYS_H
 #include "../include/libc/unistd.h"
-#endif
 #include "../include/maynix/hw.h"
 #else
 #include <unistd.h>

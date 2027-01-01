@@ -8,7 +8,7 @@ static int g_eth_present;
 static void eth_map(int *pt, int *po) {
     *pt = g_win_tile[SCRATCH_WIN];
     *po = g_win_off[SCRATCH_WIN];
-    vmm_map_win(SCRATCH_WIN, TILE_ETH, 0);
+    vmm_map_win(SCRATCH_WIN, res_tile(MAYN_RES_NET, 0), 0);
 }
 
 static void eth_unmap(int pt, int po) {

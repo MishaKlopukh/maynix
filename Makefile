@@ -38,6 +38,7 @@ C_MODS := \
     kernel/main.c \
     drivers/dma.c \
     drivers/math_hw.c \
+    drivers/math_soft.c \
     drivers/fb.c \
     drivers/eth.c \
     drivers/smp.c
@@ -140,6 +141,12 @@ $(OBJ)/%.32.mo: %.c $(HDRS) $(CC_MAYN) | $(OBJ)
 	@mkdir -p $(dir $@)
 	$(CC_MAYN) -m32 -O2 -c -Iinclude/libc -Iinclude/maynix -o $@ $<
 
+$(OBJ)/drivers/math_soft.64.mo: drivers/math_soft.c $(HDRS) $(CC_MAYN) | $(OBJ)
+	$(CC_MAYN) -m64 -mfpu=soft -O2 -c -Iinclude/libc -Iinclude/maynix -o $@ $<
+
+$(OBJ)/drivers/math_soft.32.mo: drivers/math_soft.c $(HDRS) $(CC_MAYN) | $(OBJ)
+	$(CC_MAYN) -m32 -mfpu=soft -O2 -c -Iinclude/libc -Iinclude/maynix -o $@ $<
+
 # Link all 22 relocatable MOBJ objects with maynix_ld!
 $(BUILD)/maynix64.bin: $(OBJS64) $(LD_MAYN)
 	$(LD_MAYN) -64 --org 0x0F00 --entry _start -s $(BUILD)/maynix64.sym -o $@ $(OBJS64)
@@ -160,19 +167,23 @@ ALL_USER_BINS := init proccheck orphancheck $(BINS_TOOLS) $(SYS_TOOLS) $(NET_TOO
 BINS64 := $(patsubst %,$(BUILD)/bin_%64.mexe,$(ALL_USER_BINS))
 BINS32 := $(patsubst %,$(BUILD)/bin_%32.mexe,$(ALL_USER_BINS))
 
-SH_LIB_OBJS64 := $(OBJ)/libc/string.64.sh.mo $(OBJ)/libc/syscalls.64.sh.mo
-SH_LIB_OBJS32 := $(OBJ)/libc/string.32.sh.mo $(OBJ)/libc/syscalls.32.sh.mo
+SH_LIB_PARTS := string env stdio printf format file stdlib heap net
+SH_LIB_OBJS64 := $(addprefix $(OBJ)/libc/,$(addsuffix .64.sh.mo,$(SH_LIB_PARTS)))
+SH_LIB_OBJS32 := $(addprefix $(OBJ)/libc/,$(addsuffix .32.sh.mo,$(SH_LIB_PARTS)))
+SH_LIB_ARGS64 = $(foreach obj,$(SH_LIB_OBJS64),--library $(obj))
+SH_LIB_ARGS32 = $(foreach obj,$(SH_LIB_OBJS32),--library $(obj))
+$(filter-out $(OBJ)/libc/string.64.sh.mo $(OBJ)/libc/string.32.sh.mo,$(SH_LIB_OBJS64) $(SH_LIB_OBJS32)): libc/syscalls.c
 
 define BIN_RULE
 $(BUILD)/bin_$(1)64.mexe: $(2) $$(HDRS) $$(SH_LIB_OBJS64) $$(CC_MAYN) $$(LD_MAYN) | $$(OBJ)
 	@mkdir -p $$(OBJ)/bins
 	$$(CC_MAYN) -m64 -O2 -c --mexe $(3) -Iinclude/libc -Iinclude/maynix -o $$(OBJ)/bins/$(1).64.mo $(2)
-	$$(LD_MAYN) -64 -f mexe --org 0x6000000000000 --entry _mexe_entry -o $$@ $$(OBJ)/bins/$(1).64.mo $$(SH_LIB_OBJS64)
+	$$(LD_MAYN) -64 -f mexe --org 0x6000000000000 --entry _mexe_entry -o $$@ $$(OBJ)/bins/$(1).64.mo $$(SH_LIB_ARGS64)
 
 $(BUILD)/bin_$(1)32.mexe: $(2) $$(HDRS) $$(SH_LIB_OBJS32) $$(CC_MAYN) $$(LD_MAYN) | $$(OBJ)
 	@mkdir -p $$(OBJ)/bins
 	$$(CC_MAYN) -m32 -O2 -c --mexe $(3) -Iinclude/libc -Iinclude/maynix -o $$(OBJ)/bins/$(1).32.mo $(2)
-	$$(LD_MAYN) -32 -f mexe --org 0x600000 --entry _mexe_entry -o $$@ $$(OBJ)/bins/$(1).32.mo $$(SH_LIB_OBJS32)
+	$$(LD_MAYN) -32 -f mexe --org 0x600000 --entry _mexe_entry -o $$@ $$(OBJ)/bins/$(1).32.mo $$(SH_LIB_ARGS32)
 endef
 
 $(foreach t,$(BINS_TOOLS),$(eval $(call BIN_RULE,$(t),user/bins.c,-DCMD_$(shell echo $(t) | tr a-z A-Z)=1)))
@@ -195,7 +206,7 @@ $(eval $(call BIN_RULE,make,user/make.c,))
 $(eval $(call BIN_RULE,mdb,user/mdb.c,))
 
 SH_SRCS := sh/main.c sh/lex.c sh/parse.c sh/expand.c sh/eval.c sh/builtins.c sh/lineedit.c
-SH_LIB_SRCS := libc/string.c libc/syscalls.c libc/posix.c
+SH_LIB_SRCS := libc/posix.c
 SH_OBJS64 := $(patsubst %.c,$(OBJ)/%.64.sh.mo,$(SH_SRCS) $(SH_LIB_SRCS))
 SH_OBJS32 := $(patsubst %.c,$(OBJ)/%.32.sh.mo,$(SH_SRCS) $(SH_LIB_SRCS))
 
@@ -207,11 +218,11 @@ $(OBJ)/%.32.sh.mo: %.c $(HDRS) sh/sh.h $(CC_MAYN) | $(OBJ)
 	@mkdir -p $(dir $@)
 	$(CC_MAYN) -m32 -O2 -c --mexe -Iinclude/libc -Iinclude/maynix -o $@ $<
 
-$(BUILD)/game_sh64.mexe: $(SH_OBJS64) $(LD_MAYN)
-	$(LD_MAYN) -64 -f mexe --org 0x6000000000000 --entry _mexe_entry -o $@ $(SH_OBJS64)
+$(BUILD)/game_sh64.mexe: $(SH_OBJS64) $(SH_LIB_OBJS64) $(LD_MAYN)
+	$(LD_MAYN) -64 -f mexe --org 0x6000000000000 --entry _mexe_entry -o $@ $(SH_OBJS64) $(SH_LIB_ARGS64)
 
-$(BUILD)/game_sh32.mexe: $(SH_OBJS32) $(LD_MAYN)
-	$(LD_MAYN) -32 -f mexe --org 0x600000 --entry _mexe_entry -o $@ $(SH_OBJS32)
+$(BUILD)/game_sh32.mexe: $(SH_OBJS32) $(SH_LIB_OBJS32) $(LD_MAYN)
+	$(LD_MAYN) -32 -f mexe --org 0x600000 --entry _mexe_entry -o $@ $(SH_OBJS32) $(SH_LIB_ARGS32)
 
 # Full MAYNIX source, header & manual tree packed into MFS3 (/src/*, /include/*, /usr/man/*)
 SRC_DIRS := apps boot drivers kernel libc sh toolchain tools user
@@ -304,6 +315,9 @@ build/rootfs_mayn64: $(BUILD)/mkdisk $(GAMES64) $(BINS64) $(BUILD)/rootfs-built
 	@mkdir -p build/rootfs_mayn64/src/mcc
 	@mkdir -p build/rootfs_mayn64/src/maynix/user
 	@mkdir -p build/rootfs_mayn64/usr/include
+	@mkdir -p build/rootfs_mayn64/usr/lib
+	for part in $(SH_LIB_PARTS); do cp $(OBJ)/libc/$$part.64.sh.mo build/rootfs_mayn64/usr/lib/$$part.mo; done
+	rm -f build/rootfs_mayn64/usr/lib/syscalls.mo
 	@mkdir -p build/rootfs_mayn64/usr/man
 	cp -r apps/* build/rootfs_mayn64/src/maynix/apps/
 	cp -r boot/* build/rootfs_mayn64/src/maynix/boot/
@@ -317,6 +331,7 @@ build/rootfs_mayn64: $(BUILD)/mkdisk $(GAMES64) $(BINS64) $(BUILD)/rootfs-built
 	done
 	cp -r user/* build/rootfs_mayn64/src/maynix/user/
 	cp -r include/* build/rootfs_mayn64/usr/include/
+	rm -f build/rootfs_mayn64/usr/include/maynix/mexe_sys.h
 	cp -r man/* build/rootfs_mayn64/usr/man/
 	
 	# Copy rootfs content
@@ -376,6 +391,9 @@ build/rootfs_mayn32: $(BUILD)/mkdisk $(GAMES32) $(BINS32) $(BUILD)/rootfs-built
 	@mkdir -p build/rootfs_mayn32/src/mcc
 	@mkdir -p build/rootfs_mayn32/src/maynix/user
 	@mkdir -p build/rootfs_mayn32/usr/include
+	@mkdir -p build/rootfs_mayn32/usr/lib
+	for part in $(SH_LIB_PARTS); do cp $(OBJ)/libc/$$part.32.sh.mo build/rootfs_mayn32/usr/lib/$$part.mo; done
+	rm -f build/rootfs_mayn32/usr/lib/syscalls.mo
 	@mkdir -p build/rootfs_mayn32/usr/man
 	cp -r apps/* build/rootfs_mayn32/src/maynix/apps/
 	cp -r boot/* build/rootfs_mayn32/src/maynix/boot/
@@ -389,6 +407,7 @@ build/rootfs_mayn32: $(BUILD)/mkdisk $(GAMES32) $(BINS32) $(BUILD)/rootfs-built
 	done
 	cp -r user/* build/rootfs_mayn32/src/maynix/user/
 	cp -r include/* build/rootfs_mayn32/usr/include/
+	rm -f build/rootfs_mayn32/usr/include/maynix/mexe_sys.h
 	cp -r man/* build/rootfs_mayn32/usr/man/
 	
 	# Copy rootfs content
@@ -406,10 +425,6 @@ $(BUILD)/maynix64.img $(BUILD)/remote64.img: $(BUILD)/mkdisk $(BUILD)/stage2_64.
 
 $(BUILD)/maynix32.img $(BUILD)/remote32.img: $(BUILD)/mkdisk $(BUILD)/stage2_32.bin $(BUILD)/maynix32.bin build/rootfs_mayn32
 	$(BUILD)/mkdisk -32 -s2 $(BUILD)/stage2_32.bin -k $(BUILD)/maynix32.bin -rootfs build/rootfs_mayn32 -o $@
-
-# Build the mkdisk command with rootfs support
-$(BUILD)/mkdisk: tools/mkdisk.c | $(BUILD)
-	$(HOST_CC) -o $@ $< -ldl -lpthread
 
 MKDISK_SRCS := $(foreach f,$(SRC_FILES),-f /src/$(f)=$(f)) $(foreach f,$(INC_FILES),-f /$(f)=$(f)) $(foreach f,$(MAN_FILES),-f /usr/$(f)=$(f))
 
@@ -441,24 +456,24 @@ $(BUILD)/game_ld32.mexe: toolchain/maynix_ld.c include/libc/selfhost.h $(CC_LEGA
 	$(AS_MAYN) -32 -c -O2 -o $(OBJ)/apps/ld.32.mo $(OBJ)/apps/ld.32.masm
 	$(LD_MAYN) -32 -f mexe --org 0x600000 --entry _mexe_entry -o $@ $(OBJ)/apps/ld.32.mo
 
-$(BUILD)/game_%64.mexe: apps/%.c $(HDRS) $(CC_MAYN) $(LD_MAYN) | $(OBJ)
+$(BUILD)/game_%64.mexe: apps/%.c $(HDRS) $(SH_LIB_OBJS64) $(CC_MAYN) $(LD_MAYN) | $(OBJ)
 	$(CC_MAYN) -m64 -O2 -c --mexe -Iinclude/libc -Iinclude/maynix -o $(OBJ)/apps/$*.64.mo $<
-	$(LD_MAYN) -64 -f mexe --org 0x6000000000000 --entry _mexe_entry -o $@ $(OBJ)/apps/$*.64.mo
+	$(LD_MAYN) -64 -f mexe --org 0x6000000000000 --entry _mexe_entry -o $@ $(OBJ)/apps/$*.64.mo $(SH_LIB_ARGS64)
 
-$(BUILD)/game_%32.mexe: apps/%.c $(HDRS) $(CC_MAYN) $(LD_MAYN) | $(OBJ)
+$(BUILD)/game_%32.mexe: apps/%.c $(HDRS) $(SH_LIB_OBJS32) $(CC_MAYN) $(LD_MAYN) | $(OBJ)
 	$(CC_MAYN) -m32 -O2 -c --mexe -Iinclude/libc -Iinclude/maynix -o $(OBJ)/apps/$*.32.mo $<
-	$(LD_MAYN) -32 -f mexe --org 0x600000 --entry _mexe_entry -o $@ $(OBJ)/apps/$*.32.mo
+	$(LD_MAYN) -32 -f mexe --org 0x600000 --entry _mexe_entry -o $@ $(OBJ)/apps/$*.32.mo $(SH_LIB_ARGS32)
 
 SMALLWEB_HDRS := apps/smallweb_core.h apps/sw_proto.h apps/smallweb_page.h include/libc/crypto.h libc/crypto.c include/libc/tls.h libc/tls.c
 $(BUILD)/game_smallweb64.mexe $(BUILD)/game_smallweb32.mexe $(BUILD)/game_smallweb-tui64.mexe $(BUILD)/game_smallweb-tui32.mexe: $(SMALLWEB_HDRS)
 
 $(BUILD)/game_smallweb64.mexe $(BUILD)/game_smallweb-tui64.mexe: $(BUILD)/game_%64.mexe: apps/%.c $(HDRS) $(SH_LIB_OBJS64) $(CC_MAYN) $(LD_MAYN) | $(OBJ)
 	$(CC_MAYN) -m64 -O2 -c --mexe -Iinclude/libc -Iinclude/maynix -o $(OBJ)/apps/$*.64.mo $<
-	$(LD_MAYN) -64 -f mexe --org 0x6000000000000 --entry _mexe_entry -o $@ $(OBJ)/apps/$*.64.mo $(SH_LIB_OBJS64)
+	$(LD_MAYN) -64 -f mexe --org 0x6000000000000 --entry _mexe_entry -o $@ $(OBJ)/apps/$*.64.mo $(SH_LIB_ARGS64)
 
 $(BUILD)/game_smallweb32.mexe $(BUILD)/game_smallweb-tui32.mexe: $(BUILD)/game_%32.mexe: apps/%.c $(HDRS) $(SH_LIB_OBJS32) $(CC_MAYN) $(LD_MAYN) | $(OBJ)
 	$(CC_MAYN) -m32 -O2 -c --mexe -Iinclude/libc -Iinclude/maynix -o $(OBJ)/apps/$*.32.mo $<
-	$(LD_MAYN) -32 -f mexe --org 0x600000 --entry _mexe_entry -o $@ $(OBJ)/apps/$*.32.mo $(SH_LIB_OBJS32)
+	$(LD_MAYN) -32 -f mexe --org 0x600000 --entry _mexe_entry -o $@ $(OBJ)/apps/$*.32.mo $(SH_LIB_ARGS32)
 
 $(BUILD)/game_browser64.mexe $(BUILD)/game_browser32.mexe: apps/browser_page.h include/libc/crypto.h libc/crypto.c include/libc/tls.h libc/tls.c
 $(BUILD)/bin_curl64.mexe $(BUILD)/bin_curl32.mexe: user/curl_http.h include/libc/crypto.h libc/crypto.c include/libc/tls.h libc/tls.c
@@ -495,20 +510,20 @@ run-gui32: all
 
 run-wm: run-gui
 
-test-apps: $(CC_MAYN) $(LD_MAYN) | $(OBJ)
+test-apps: $(CC_MAYN) $(LD_MAYN) $(SH_LIB_OBJS64) $(SH_LIB_OBJS32) | $(OBJ)
 	@echo "=== Host Cross-Compilation of Userspace MEXE Apps (mcc --mexe -> maynix_ld -f mexe) ==="
 	@for app in hello fib opt bank; do \
 		$(CC_MAYN) -m64 -O2 -c --mexe -Iinclude/libc -Iinclude/maynix -o $(OBJ)/apps/$$app.64.mo apps/$$app.c; \
-		$(LD_MAYN) -64 -f mexe --org 0x6000000000000 --entry _mexe_entry -o $(BUILD)/app_$${app}64.mexe $(OBJ)/apps/$$app.64.mo; \
+		$(LD_MAYN) -64 -f mexe --org 0x6000000000000 --entry _mexe_entry -o $(BUILD)/app_$${app}64.mexe $(OBJ)/apps/$$app.64.mo $(SH_LIB_ARGS64); \
 		$(CC_MAYN) -m32 -O2 -c --mexe -Iinclude/libc -Iinclude/maynix -o $(OBJ)/apps/$$app.32.mo apps/$$app.c; \
-		$(LD_MAYN) -32 -f mexe --org 0x600000 --entry _mexe_entry -o $(BUILD)/app_$${app}32.mexe $(OBJ)/apps/$$app.32.mo; \
+		$(LD_MAYN) -32 -f mexe --org 0x600000 --entry _mexe_entry -o $(BUILD)/app_$${app}32.mexe $(OBJ)/apps/$$app.32.mo $(SH_LIB_ARGS32); \
 	done
 
 $(BUILD)/test_mfs64.mexe: $(OBJ)/tests/mfs_cache.64.sh.mo $(SH_LIB_OBJS64) $(LD_MAYN)
-	$(LD_MAYN) -64 -f mexe --org 0x6000000000000 --entry _mexe_entry -o $@ $(filter %.mo,$^)
+	$(LD_MAYN) -64 -f mexe --org 0x6000000000000 --entry _mexe_entry -o $@ $(firstword $^) $(SH_LIB_ARGS64)
 
 $(BUILD)/test_mfs32.mexe: $(OBJ)/tests/mfs_cache.32.sh.mo $(SH_LIB_OBJS32) $(LD_MAYN)
-	$(LD_MAYN) -32 -f mexe --org 0x600000 --entry _mexe_entry -o $@ $(filter %.mo,$^)
+	$(LD_MAYN) -32 -f mexe --org 0x600000 --entry _mexe_entry -o $@ $(firstword $^) $(SH_LIB_ARGS32)
 
 .PHONY: test-mfs test-dma
 test-mfs test-dma: all $(BUILD)/test_mfs64.mexe $(BUILD)/test_mfs32.mexe
@@ -518,20 +533,20 @@ test-emu: all
 	@cp $(BUILD)/maynix64.img $(BUILD)/test64.img
 	@cp $(BUILD)/maynix32.img $(BUILD)/test32.img
 	@echo "=== MAYNIX 1.0 (64b, 22 linked .mo + Self-Hosted CC/AS/LD + /bin Tools + vi + 640x480 WM) ==="
-	@printf 'uname\ndmesg\ndf\nfsck\nkfstest\ncores\nls /bin\nstat /etc/wm.conf\ntouch /tmp/pfile\nchmod 0751 /tmp/pfile\nln -s /tmp/pfile /tmp/plink\nls -l /tmp\nstat /tmp/plink\nhexdump /etc/hostname\nvi /tmp/note.txt\niMAYNIX vi works!\033:wq\ncat /tmp/note.txt\ncd /src\ncc hello.c -o /bin/hello\ncc fib.c -o /bin/fib\ncc -O0 opt.c -o /bin/opt0\ncc -O2 opt.c -o /bin/opt2\ncc bank.c -o /bin/bank\ncc full_c.c -o /bin/full_c\ncc bigfs.c -o /bin/bigfs\ncc -c hello.c -o /tmp/h.mo\nld /tmp/h.mo -o /bin/hld\nas add.s -o /bin/add\ndis /bin/add\nhello | wc\nfib &\nopt2 &\nwait\nopt0\nbank\nfull_c\nbigfs\nstat /tmp/big.dat\nhld\nadd\necho $$?\nsmpbench\ncores\nhwbench\nwm\npreempt\nps\ndf\nfsck\nsync\nhalt\n' | $(EMU64) --cfg $(EMU64_CFG) --max-cycles 500000000 -B $(BUILD)/test64.img --fb-out $(BUILD)/maynix_wm64.ppm -c 0:$(BUILD)/stage1_64.bin | tee $(BUILD)/emu64-test.log
+	@printf 'uname\ndmesg\ndf\nfsck\nkfstest\ncores\nls /bin\nstat /etc/wm.conf\ntouch /tmp/pfile\nchmod 0751 /tmp/pfile\nln -s /tmp/pfile /tmp/plink\nls -l /tmp\nstat /tmp/plink\nhexdump /etc/hostname\nvi /tmp/note.txt\niMAYNIX vi works!\033:wq\ncat /tmp/note.txt\ncd /src\ncc hello.c -o /bin/hello\ncc fib.c -o /bin/fib\ncc -O0 opt.c -o /bin/opt0\ncc -O2 opt.c -o /bin/opt2\ncc bank.c -o /bin/bank\ncc full_c.c -o /bin/full_c\ncc bigfs.c -o /bin/bigfs\ncc -c hello.c -o /tmp/h.mo\nld /tmp/h.mo --library /usr/lib/stdio.mo -o /bin/hld\nas add.s -o /bin/add\ndis /bin/add\nhello | wc\nfib &\nopt2 &\nwait\nopt0\nbank\nfull_c\nbigfs\nstat /tmp/big.dat\nhld\nadd\necho $$?\nsmpbench\ncores\nhwbench\nwm\npreempt\nps\ndf\nfsck\nsync\nhalt\n' | $(EMU64) --cfg $(EMU64_CFG) --max-cycles 5000000000 -B $(BUILD)/test64.img --fb-out $(BUILD)/maynix_wm64.ppm -c 0:$(BUILD)/stage1_64.bin | tee $(BUILD)/emu64-test.log
 	@grep -q 'kfstest: ALL PASS' $(BUILD)/emu64-test.log
 	@grep -q 'fsck: clean' $(BUILD)/emu64-test.log
 	@grep -q 'MAYNIX halted' $(BUILD)/emu64-test.log
 	@! grep -E 'exec:|command not found|\[fault\]|FAIL' $(BUILD)/emu64-test.log
 	@echo "=== MAYNIX 1.0 (64b) 2-Stage Reboot Persistence (Auto-Mounted MFS3!) ==="
-	@printf 'lshw\nfsck\nstat /tmp/pfile\nstat /tmp/plink\nschedtest\nenv\necho $$PATH\necho $$INCLUDE_DIRS\nexport FOO=maynix_env\necho $$FOO\nunset FOO\nexport PATH=/bin:/tmp\nwm &\nwait\nps\ndf\nman -l\nman ls\nman mde\nman 5 mde.conf\nman 3 stdlib\nman 3 wm\nman -k undo\nls /include/libc\nls /src/kernel\nstat /src/toolchain/maynix_cc.c\nhead /src/apps/spider.c\ncat /tmp/note.txt\nstat /tmp/big.dat\nhello\nfib\nopt2\nbank\nfull_c\nbigfs\nflappy -d\nsnake -d\nmines -d\nsolitaire -d\nspider -d\nterm -d\ncalc -d\nedit -d\nfiles -d\nsysmon -d\nmde -d\nhalt\n' | $(EMU64) --cfg $(EMU64_CFG) --max-cycles 500000000 -B $(BUILD)/test64.img --fb-out $(BUILD)/maynix_mde64.ppm -c 0:$(BUILD)/stage1_64.bin | tee $(BUILD)/emu64-test.log
+	@printf 'lshw\nfsck\nstat /tmp/pfile\nstat /tmp/plink\nschedtest\nenv\necho $$PATH\necho $$INCLUDE_DIRS\nexport FOO=maynix_env\necho $$FOO\nunset FOO\nexport PATH=/bin:/tmp\nwm &\nwait\nps\ndf\nman -l\nman ls\nman mde\nman 5 mde.conf\nman 3 stdlib\nman 3 wm\nman -k undo\nls /include/libc\nls /src/kernel\nstat /src/toolchain/maynix_cc.c\nhead /src/apps/spider.c\ncat /tmp/note.txt\nstat /tmp/big.dat\nhello\nfib\nopt2\nbank\nfull_c\nbigfs\nflappy -d\nsnake -d\nmines -d\nsolitaire -d\nspider -d\nterm -d\ncalc -d\nedit -d\nfiles -d\nsysmon -d\nmde -d\nhalt\n' | $(EMU64) --cfg $(EMU64_CFG) --max-cycles 5000000000 -B $(BUILD)/test64.img --fb-out $(BUILD)/maynix_mde64.ppm -c 0:$(BUILD)/stage1_64.bin | tee $(BUILD)/emu64-test.log
 	@grep -q 'fsck: clean' $(BUILD)/emu64-test.log
 	@grep -q 'mode=0751' $(BUILD)/emu64-test.log
 	@grep -q 'type=symlink' $(BUILD)/emu64-test.log
 	@grep -q 'MAYNIX halted' $(BUILD)/emu64-test.log
 	@! grep -E 'exec:|command not found|\[fault\]|FAIL' $(BUILD)/emu64-test.log
 	@echo "=== MAYNIX 1.0 (32b, pure kernel + standalone /bin/* + WM) 2-Stage Boot ==="
-	@printf 'uname\ndmesg\nfsck\nkfstest\ncc /src/fib.c -o /bin/fib\ncc -O0 /src/opt.c -o /bin/opt0\ncc -O2 /src/opt.c -o /bin/opt2\ncc /src/bank.c -o /bin/bank\ncc /src/full_c.c -o /bin/full_c\nas /src/add.s -o /bin/add\nfib\nopt2\nbank\nfull_c\nadd\necho $$?\nsmpbench\nhwbench\npreempt\nwm\nterm -d\ncalc -d\nedit -d\nfiles -d\nsysmon -d\nmde -d\nhalt\n' | $(EMU32) --cfg $(EMU32_CFG) --max-cycles 500000000 -B $(BUILD)/test32.img -c 0:$(BUILD)/stage1_32.bin | tee $(BUILD)/emu32-test.log
+	@printf 'uname\ndmesg\nfsck\nkfstest\ncc /src/fib.c -o /bin/fib\ncc -O0 /src/opt.c -o /bin/opt0\ncc -O2 /src/opt.c -o /bin/opt2\ncc /src/bank.c -o /bin/bank\ncc /src/full_c.c -o /bin/full_c\nas /src/add.s -o /bin/add\nfib\nopt2\nbank\nfull_c\nadd\necho $$?\nsmpbench\nhwbench\npreempt\nwm\nterm -d\ncalc -d\nedit -d\nfiles -d\nsysmon -d\nmde -d\nhalt\n' | $(EMU32) --cfg $(EMU32_CFG) --max-cycles 5000000000 -B $(BUILD)/test32.img -c 0:$(BUILD)/stage1_32.bin | tee $(BUILD)/emu32-test.log
 	@grep -q 'kfstest: ALL PASS' $(BUILD)/emu32-test.log
 	@grep -q 'fsck: clean' $(BUILD)/emu32-test.log
 

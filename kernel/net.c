@@ -701,7 +701,7 @@ static int parse_ipv4_str(const char *s, int *out_ip) {
 int net_dns_resolve(const char *hostname, int *out_ip) {
     if (!hostname || !hostname[0] || !out_ip) return -1;
     if (parse_ipv4_str(hostname, out_ip)) return 0;
-    if (k_strcmp(hostname, "localhost") == 0) {
+    if (strcmp(hostname, "localhost") == 0) {
         *out_ip = make_ip(127, 0, 0, 1);
         return 0;
     }

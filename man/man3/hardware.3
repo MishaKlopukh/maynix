@@ -5,8 +5,9 @@ hardware - hardware queries, DMA, arithmetic and scheduling helpers
 .nf
 #include <libc/unistd.h>
 int hwinfo(hwinfo_t *info);
-int res_req(int kind);
-void res_rel(int kind, int unit_idx);
+int res_req(int class_id, int capabilities);
+int res_list(hw_resource_t *descriptors, int capacity);
+int res_rel(int tile);
 int kstat(int op, int a1, int a2);
 int dma_bank_fill(int bank_id, int words, int value);
 int dma_bank_copy(int src_bank, int dst_bank, int words);
@@ -21,8 +22,8 @@ int u_smod(int a, int b);
 .fi
 .SH DESCRIPTION
 hwinfo fills hwinfo_t with detected hardware and usage information.
-res_req acquires a unit from a hardware resource pool; res_rel releases
-its unit index. kstat multiplexes KSTAT_* operations: CORE_INFO writes
+res_req acquires a tile resource; res_rel releases its tile ID.
+kstat multiplexes KSTAT_* operations: CORE_INFO writes
 state/job count to the buffer in a2 for core a1; MEM_INFO writes
 meminfo_t to a1; PREEMPT_ACTIVE queries scheduling; IRQ_MASK and
 IRQ_UNMASK control interrupts.
@@ -44,3 +45,13 @@ divider for quotient and remainder. Consult return values for failures.
 Operation codes and structures are in maynix/syscall.h and hwinfo.h.
 .SH SEE ALSO
 lshw(1), sysadmin(8), syscalls(2), vmm(2), tiles(4)
+
+.SH TILE RESOURCES
+res_list copies up to capacity hardware descriptors and returns the total available count.
+Each descriptor contains class_id, instance, tile, caps, capacity and policy.
+res_req finds a resource of the requested class whose capabilities include all
+requested bits, and returns its tile ID, or -1 if unavailable. Exclusive
+resources are leased to the caller; shared and system resources may be acquired
+by multiple callers, with a separate reference count for each caller. Each
+successful acquisition must be released. The shared lease table holds at most
+40 distinct caller and descriptor pairs; process exit releases all references.

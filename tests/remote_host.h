@@ -22,8 +22,7 @@ static int host_argc;
 static char **host_argv;
 static int u_argc(void) { return host_argc; }
 static char *u_argv(int n) { return host_argv[n]; }
-#define u_puts(s) fputs((s), stdout)
-#define u_printf printf
+#define puts(s) fputs((s), stdout)
 static unsigned int u_ticks(void) {
     struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
     return (unsigned int)((unsigned long long)t.tv_sec * 10000000ull + t.tv_nsec / 100);

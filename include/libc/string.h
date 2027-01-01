@@ -17,22 +17,6 @@ void  memmove(void *dst, const void *src, int n);
 void  memset(void *dst, int val, int n);
 int   memcmp(const void *a, const void *b, int n);
 
-/* Legacy internal kernel aliases */
-#define k_strlen  strlen
-#define k_strcmp  strcmp
-#define k_strncmp strncmp
-#define k_strcpy  strcpy
-#define k_strncpy strncpy
-#define k_strcat  strcat
-#define k_strncat strncat
-#define k_strchr  strchr
-#define k_strrchr strrchr
-#define k_strstr  strstr
-#define k_memcpy  memcpy
-#define k_memmove memmove
-#define k_memset  memset
-#define k_memcmp  memcmp
-
 int   k_isspace(int c);
 int   k_isdigit(int c);
 int   k_isalpha(int c);

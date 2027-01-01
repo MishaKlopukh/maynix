@@ -26,7 +26,7 @@ static void fl_scan(void) {
     int idx = 0;
     while (g_count < MAX_ENT) {
         char nm[20];
-        int meta = sys_readdir((int)g_dir, idx, (int)nm);
+        int meta = syscall(SYS_READDIR, (int)g_dir, idx, (int)nm);
         if (meta < 0) break;
         s_cpy(&g_names[g_count * 20], nm, 20);
         g_types[g_count] = meta & 7;
@@ -110,8 +110,8 @@ static void fl_draw(int wid) {
 int main(void) {
     int demo = 0;
     s_cpy(g_dir, "/", 64);
-    if (sys_argc() > 1) {
-        char *a1 = (char *)sys_argv(1);
+    if (u_argc() > 1) {
+        char *a1 = (char *)u_argv(1);
         if (a1 && a1[0] == '-' && a1[1] == 'd') demo = 1;
         else if (a1) s_cpy(g_dir, a1, 64);
     }

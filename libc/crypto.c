@@ -5,7 +5,7 @@
  * on MAYN64 and host C99. MAYN32 does not require wide compiler types.
  *
  * When running under MAYNIX, crypto_hw_acquire() requests an exclusive
- * TILE_BITOP (0xD00..0xD07) unit from the kernel via SYS_RES_REQ(R_KIND_BITOP),
+ * TILE_BITOP (0xD00..0xD07) unit from the kernel via SYS_RES_REQ(MAYN_RES_BITOP),
  * maps it to Portal 7 (PORTAL_BITOP), and accelerates SHA-256, ChaCha20,
  * AES-128, and CLMUL. If no unit is available, it falls back seamlessly to
  * software.
@@ -19,9 +19,7 @@
 #include "../include/maynix/hw.h"
 #include "../include/maynix/hwinfo.h"
 #include "../include/maynix/syscall.h"
-#ifndef MAYNIX_MEXE_SYS_H
 #include "../include/libc/unistd.h"
-#endif
 #endif
 
 static unsigned int g_crypto_bitop_base = 0;
@@ -43,13 +41,9 @@ int crypto_hw_acquire(void) {
         return g_crypto_bitop_base != 0;
     }
     int unit = -1;
-#ifdef MAYNIX_MEXE_SYS_H
-    unit = _mexe_sys(SYS_RES_REQ, R_KIND_BITOP, 0, 0);
-#else
-    unit = syscall(SYS_RES_REQ, R_KIND_BITOP, 0, 0);
-#endif
-    if (unit >= 0 && unit < 8) {
-        unsigned int tile = (unsigned int)(TILE_BITOP + unit);
+    unit = res_req(MAYN_RES_BITOP, 0);
+    if (unit >= 0) {
+        unsigned int tile = (unsigned int)(unit);
         unsigned int cfg = 0x80000000u | ((tile & 0xFFFu) << 16);
         *(volatile unsigned int *)MMIO_PORTAL_IDX = PORTAL_BITOP;
         *(volatile unsigned int *)MMIO_PORTAL_CFG = cfg;
@@ -71,11 +65,7 @@ void crypto_hw_release(void) {
     if (g_crypto_bitop_refs == 0 && g_crypto_bitop_unit >= 0) {
         *(volatile unsigned int *)MMIO_PORTAL_IDX = PORTAL_BITOP;
         *(volatile unsigned int *)MMIO_PORTAL_CFG = 0;
-#ifdef MAYNIX_MEXE_SYS_H
-        _mexe_sys(SYS_RES_REL, R_KIND_BITOP, g_crypto_bitop_unit, 0);
-#else
-        syscall(SYS_RES_REL, R_KIND_BITOP, g_crypto_bitop_unit, 0);
-#endif
+        res_rel(g_crypto_bitop_unit);
         g_crypto_bitop_base = 0;
         g_crypto_bitop_unit = -1;
     }

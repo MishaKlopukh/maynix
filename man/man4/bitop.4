@@ -10,8 +10,8 @@ Portal 7, local address 0x0EE0..0x0EFF).
 .PP
 Up to 8 instances are supported (-K <n> in emulators, N_BITOP in RTL).
 The kernel discovers instances via System Control (0x380) and manages
-exclusive per-PID leases via SYS_RES_REQ(R_KIND_BITOP = 4) and
-SYS_RES_REL(R_KIND_BITOP, unit). Active lease counts are reported in
+exclusive per-PID leases via SYS_RES_REQ(MAYN_RES_BITOP, 0) and
+SYS_RES_REL(tile). Active lease counts are reported in
 hwinfo_t.busy_bitops via SYS_SYSINFO.
 .SH REGISTER MAP
 0x00  BITOP_A          (R/W) Operand A

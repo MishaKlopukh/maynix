@@ -41,8 +41,9 @@ int   hwinfo(hwinfo_t *info);
 int   bank_alloc(void);
 int   bank_free(int b);
 int   bank_map(int slot, int b);
-int   res_req(int kind);
-void  res_rel(int kind, int unit_idx);
+int   res_req(int class_id, int capabilities);
+int   res_list(hw_resource_t *descriptors, int capacity);
+int   res_rel(int tile);
 .fi
 .SH DESCRIPTION
 Standard POSIX system call wrappers routed through the MAYNIX kernel

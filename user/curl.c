@@ -49,7 +49,7 @@ static void err_line_pref(const char *pref, const char *data, int len) {
 }
 
 static void print_usage(void) {
-    u_puts(
+    puts(
         "Usage: curl [options] <url>\n"
         "Options:\n"
         "  -A, --user-agent <str>  Send User-Agent header\n"
@@ -77,7 +77,7 @@ static void print_usage(void) {
 }
 
 static void print_version(void) {
-    u_puts("curl 1.0 (MAYNIX; HTTP/1.1 TLS/1.3 ChaCha20-Poly1305 X25519)\n");
+    puts("curl 1.0 (MAYNIX; HTTP/1.1 TLS/1.3 ChaCha20-Poly1305 X25519)\n");
 }
 
 static int parse_nonneg_int(const char *s, int *out) {

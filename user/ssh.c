@@ -263,18 +263,18 @@ int main(void) {
         else if (!strcmp(a, "-v")) ssh_verbose = 1;
         else { port = -1; break; }
     }
-    if (port < 0) { u_puts("usage: sshd [-1] [-p port] [-h key] [-a authorized-pin] [-P password-record]\n"); return 1; }
+    if (port < 0) { puts("usage: sshd [-1] [-p port] [-h key] [-a authorized-pin] [-P password-record]\n"); return 1; }
     have_password = ssh_read_hex(pass, password_record, 64, 1) == 0;
     have_authorized = ssh_read_hex(auth, authorized_pin, 32, 1) == 0;
     if ((!have_password && !have_authorized) || ssh_load_key(key) < 0) {
-        u_puts("sshd: provision a host key and credentials (root-owned mode 0600) first\n"); return 1;
+        puts("sshd: provision a host key and credentials (root-owned mode 0600) first\n"); return 1;
     }
-    if (ssh_random(ss.pin, 32) < 0) { u_puts("sshd: no healthy cryptographic RNG\n"); ssh_wipe(&ss, sizeof(ss)); return 1; }
+    if (ssh_random(ss.pin, 32) < 0) { puts("sshd: no healthy cryptographic RNG\n"); ssh_wipe(&ss, sizeof(ss)); return 1; }
     listener = m_socket(SOCK_STREAM);
     if (listener < 0) return 1;
     m_sock_cloexec(listener);
-    if (m_bind(listener, port) < 0 || m_listen(listener) < 0) { close(listener); u_puts("sshd: listen failed\n"); return 1; }
-    u_printf("sshd: listening on %d\n", port);
+    if (m_bind(listener, port) < 0 || m_listen(listener) < 0) { close(listener); puts("sshd: listen failed\n"); return 1; }
+    printf("sshd: listening on %d\n", port);
     do {
         fd = -1;
         while (fd < 0) {
@@ -287,7 +287,7 @@ int main(void) {
         int session_ok = ssh_load_key(key) == 0 && ssh_handshake() == 0;
         ssh_wipe(ss.host_d, 256); ssh_wipe(ss.host_crt, 640);
         if (!session_ok || ssh_server_auth() < 0 || ssh_server_session() < 0) {
-            u_printf("sshd: session ended during %s\n", ssh_stage); rc = 1;
+            printf("sshd: session ended during %s\n", ssh_stage); rc = 1;
         }
         crypto_hw_release(); close(fd); ssh_wipe(&ss, sizeof(ss));
     } while (!once);
@@ -297,15 +297,15 @@ int main(void) {
 static int ssh_client_closed;
 static int ssh_password(char *out) {
     int n = 0; char c;
-    if (!isatty(0)) { u_puts("ssh: use -i identity for redirected input\n"); return -1; }
-    u_puts("Password: "); tty_ctl(1, 1);
+    if (!isatty(0)) { puts("ssh: use -i identity for redirected input\n"); return -1; }
+    puts("Password: "); tty_ctl(1, 1);
     while (read(0, &c, 1) == 1) {
         if (c == 13 || c == 10) break;
         if (c == 3 || c == 4) { n = -1; break; }
         if ((c == 8 || c == 127) && n > 0) n--;
         else if ((c & 255) >= 32 && n < 128) out[n++] = c;
     }
-    tty_ctl(1, 0); u_puts("\n"); return n;
+    tty_ctl(1, 0); puts("\n"); return n;
 }
 static int ssh_client_auth(const char *user, const char *identity) {
     ssh_buf_t b, sigbuf, signedbuf;
@@ -445,13 +445,13 @@ int main(void) {
         else { port = -1; break; }
     }
     if (!host || !fingerprint || port < 0 || strlen(user) > 64 || ssh_unhex(fingerprint, ss.pin, 32) < 0) {
-        u_puts("usage: ssh -F host-SHA256-hex [-i identity] [-l user] [-p port] host ['command']\n"); return 1;
+        puts("usage: ssh -F host-SHA256-hex [-i identity] [-l user] [-p port] host ['command']\n"); return 1;
     }
-    if (ssh_random(ss.private_key, 32) < 0) { u_puts("ssh: no healthy cryptographic RNG\n"); return 1; }
-    if (net_resolve(host, &ip) < 0) { u_puts("ssh: cannot resolve host\n"); return 1; }
+    if (ssh_random(ss.private_key, 32) < 0) { puts("ssh: no healthy cryptographic RNG\n"); return 1; }
+    if (net_resolve(host, &ip) < 0) { puts("ssh: cannot resolve host\n"); return 1; }
     fd = m_socket(SOCK_STREAM);
     if (fd < 0) return 1;
-    if (m_connect(fd, ip, port) < 0) { close(fd); u_puts("ssh: connect failed\n"); return 1; }
+    if (m_connect(fd, ip, port) < 0) { close(fd); puts("ssh: connect failed\n"); return 1; }
     ss.fd = fd; crypto_hw_acquire();
     if (ssh_handshake() == 0 && ssh_client_auth(user, identity) == 0) rc = ssh_client_session(command);
     if (rc == 255 && !ssh_client_closed) dprintf(2, "ssh: failed during %s\n", ssh_stage);

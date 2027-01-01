@@ -1,6 +1,7 @@
 /* MAYNIX Userspace App: opt.c (-O0 vs -O2 optimizer benchmark) */
 #ifdef __MCC__
-#include <mexe_sys.h>
+#include <unistd.h>
+#include <stdio.h>
 #endif
 #define N 8
 int g_arr[8];
@@ -14,7 +15,7 @@ int main() {
     for (i = 0; i < N; i++) {
         s += g_arr[i];
     }
-    putint(s);
-    putc(10);
+    u_putint(s);
+    putchar(10);
     return s;
 }

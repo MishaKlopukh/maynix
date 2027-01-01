@@ -84,12 +84,12 @@ byte-limb loop and does not require wide compiler types.
 .PP
 crypto_hw_acquire() is refcounted. On MAYNIX it requests an exclusive
 BITOP/crypto tile (0xD00..0xD07, class 0x000D) from the kernel via
-SYS_RES_REQ(R_KIND_BITOP), maps it to compact Portal 7 (PORTAL_BITOP),
+SYS_RES_REQ(MAYN_RES_BITOP, 0), maps it to compact Portal 7 (PORTAL_BITOP),
 and returns 1. If no unit is present or all units are busy, it returns
 0 and all primitives fall back transparently to software.
 .PP
 crypto_hw_release() decrements the lease refcount; when it reaches 0 it
-unmaps Portal 7 and releases the unit via SYS_RES_REL(R_KIND_BITOP).
+unmaps Portal 7 and releases the unit via SYS_RES_REL(tile).
 Leased units are also reclaimed automatically when a process exits.
 Bare-metal callers may override the register base directly using
 crypto_set_bitop_addr().

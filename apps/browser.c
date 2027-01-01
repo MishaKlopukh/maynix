@@ -55,13 +55,13 @@ static int browser_fetch(const char *url) {
             browser_status("Invalid host"); return -1;
         }
     }
-    if (_mexe_sys(SYS_NET, NET_OP_DNS, (int)host, (int)&ip) < 0) {
+    if (syscall(SYS_NET, NET_OP_DNS, (int)host, (int)&ip) < 0) {
         browser_status("Cannot resolve host"); return -1;
     }
-    fd = _mexe_sys(SYS_NET, NET_OP_SOCKET, SOCK_STREAM, 0);
+    fd = syscall(SYS_NET, NET_OP_SOCKET, SOCK_STREAM, 0);
     if (fd < 0) { browser_status("Cannot open socket"); return -1; }
     rq.fd = fd; rq.ip = ip; rq.port = port; rq.buf = 0; rq.len = 0; rq.flags = 0;
-    if (_mexe_sys(SYS_NET, NET_OP_CONNECT, (int)&rq, 0) < 0) {
+    if (syscall(SYS_NET, NET_OP_CONNECT, (int)&rq, 0) < 0) {
         close(fd); browser_status("Connection failed"); return -1;
     }
     if (use_tls) {
@@ -259,8 +259,8 @@ static void browser_history(int delta) {
 int main(void) {
     int demo = 0, i;
     const char *initial = "about:home";
-    for (i = 1; i < sys_argc(); i++) {
-        const char *arg = (const char *)sys_argv(i);
+    for (i = 1; i < u_argc(); i++) {
+        const char *arg = (const char *)u_argv(i);
         if (br_eq(arg, "-d")) demo = 1;
         else initial = arg;
     }
@@ -269,8 +269,8 @@ int main(void) {
     browser_open(initial, 1);
     browser_draw();
     if (demo) {
-        puts("browser: "); puts(g_status); puts(" chars="); putint(br_length);
-        puts(" links="); putint(br_nlinks); puts("\n");
+        puts("browser: "); puts(g_status); puts(" chars="); u_putint(br_length);
+        puts(" links="); u_putint(br_nlinks); puts("\n");
         if (g_hist_count) { puts("browser: page text:\n"); puts(br_text); puts("\n"); }
         wm_destroy(g_wid);
         return g_hist_count ? 0 : 1;

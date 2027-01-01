@@ -47,6 +47,7 @@ int main(void) {
 
     vmm_init();
     res_init();
+    vmm_map_discovered();
     vmm_init_shram();
     io_reset();
     ksys_init();

@@ -473,8 +473,8 @@ static void sol_handle_click(int mx, int my) {
 
 int main(void) {
     int demo = 0;
-    if (sys_argc() > 1) {
-        char *a1 = (char *)sys_argv(1);
+    if (u_argc() > 1) {
+        char *a1 = (char *)u_argv(1);
         if (a1 && a1[0] == '-' && a1[1] == 'd') demo = 1;
     }
 

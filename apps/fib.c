@@ -1,6 +1,7 @@
 /* MAYNIX Userspace App: fib.c (recursive multi-function) */
 #ifdef __MCC__
-#include <mexe_sys.h>
+#include <unistd.h>
+#include <stdio.h>
 #endif
 int fib(int n) {
     if (n < 2) return n;
@@ -9,7 +10,7 @@ int fib(int n) {
 
 int main() {
     int r = fib(10);
-    putint(r);
-    putc(10);
+    u_putint(r);
+    putchar(10);
     return r;
 }

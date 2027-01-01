@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 cat > build/mdb-commands.txt <<'COMMANDS'
-printf '%s\n' '#include <mexe_sys.h>' 'int fib(int n) { if (n < 2) return n; return fib(n-1)+fib(n-2); }' 'int main(void) {' ' int fd = open("/tmp/native-proof", 13);' ' if (fd < 0) return 90;' ' write(fd, "native-file-ok\n", 15); close(fd);' ' puts("mdb-program-ok\n"); return fib(10)-13;' '}' > /tmp/mdbtest.c
+printf '%s\n' '#include <unistd.h>' '#include <stdio.h>' 'int fib(int n) { if (n < 2) return n; return fib(n-1)+fib(n-2); }' 'int main(void) {' ' int fd = open("/tmp/native-proof", 13);' ' if (fd < 0) return 90;' ' write(fd, "native-file-ok\n", 15); close(fd);' ' puts("mdb-program-ok\n"); return fib(10)-13;' '}' > /tmp/mdbtest.c
 cc /tmp/mdbtest.c -o /tmp/mdbtest
 mdb /tmp/mdbtest
 b +68

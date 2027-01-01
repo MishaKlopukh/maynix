@@ -10,13 +10,13 @@ static int dma_start(int cmd, int src_tile, int src, int dst_tile, int dst, int 
     if (len <= 0) return -1;
     int caps = cmd == DMA_COPY ? DMA_CAP_COPY : DMA_CAP_FILL;
     if (src_tile < TILE_SHRAM || dst_tile < TILE_SHRAM) caps |= DMA_CAP_LRAM;
-    int unit = res_acquire_dma(caps, DMA_OWNER);
+    int unit = res_acquire(MAYN_RES_DMA, caps, DMA_OWNER);
     if (unit < 0) return -1;
     int saved = portal_cfg_get(PORTAL_DMA);
-    portal_map(PORTAL_DMA, TILE_DMA + unit, 0);
+    portal_map(PORTAL_DMA, unit, 0);
     if (peek(DMA_PORTAL_BASE + DMA_BUSY)) {
         portal_cfg_set(PORTAL_DMA, saved);
-        res_release_unit(R_KIND_DMA, unit, DMA_OWNER);
+        res_release(unit, DMA_OWNER);
         return -1;
     }
     poke(DMA_PORTAL_BASE + DMA_SRC_TILE, src_tile);
@@ -35,12 +35,12 @@ int drv_dma_start_copy(int src_tile, int src_off, int dst_tile, int dst_off, int
 
 void drv_dma_finish(int unit) {
     int saved = portal_cfg_get(PORTAL_DMA);
-    portal_map(PORTAL_DMA, TILE_DMA + unit, 0);
+    portal_map(PORTAL_DMA, unit, 0);
     while (peek(DMA_PORTAL_BASE + DMA_BUSY)) {}
     poke(DMA_PORTAL_BASE + DMA_SRC_TILE, TILE_SHRAM);
     poke(DMA_PORTAL_BASE + DMA_DST_TILE, TILE_SHRAM);
     portal_cfg_set(PORTAL_DMA, saved);
-    res_release_unit(R_KIND_DMA, unit, DMA_OWNER);
+    res_release(unit, DMA_OWNER);
 }
 
 int drv_dma_fill(int dst_shram_off, int len, int val) {

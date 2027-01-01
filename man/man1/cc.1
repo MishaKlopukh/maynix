@@ -37,11 +37,10 @@ Native cc defaults to the running architecture and executable mode.
 The host mcc driver emits an object rather than invoking the linker.
 .SH FLOATING POINT
 Both float and double are 1-word IEEE-754 single-precision (binary32).
--mfpu=portal inlines Portal 6 (TILE_FPU, 0x700) instructions and records
+-mfpu=portal uses the Portal 6 mapping provisioned by the loader and records
 an MXR2 hardware requirement. -mfpu=soft emits pure-integer IEEE-754
 software helpers with no hardware requirement. -mfpu=auto (default)
-scans System Control (0x380, magic MSYS) descriptors via Portal 6 at
-runtime without touching unmapped tiles, using TILE_FPU when present
-and falling back seamlessly to software IEEE-754 otherwise.
+acquires an available FPU at runtime and falls back to software IEEE-754
+when no FPU is available.
 .SH SEE ALSO
 as(1), ld(1), dis(1), mexe(5), tiles(4)

@@ -190,8 +190,8 @@ static void ed_key(int k) {
 int main(void) {
     int demo = 0;
     const char *path = "/etc/wm.conf";
-    if (sys_argc() > 1) {
-        char *a1 = (char *)sys_argv(1);
+    if (u_argc() > 1) {
+        char *a1 = (char *)u_argv(1);
         if (a1 && a1[0] == '-' && a1[1] == 'd') demo = 1;
         else if (a1) path = a1;
     }

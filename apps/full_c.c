@@ -1,6 +1,7 @@
 /* MAYNIX Userspace App: full_c.c (preprocessor, struct, ptr, enum, sizeof, switch, do-while, ?:) */
 #ifdef __MCC__
-#include <mexe_sys.h>
+#include <unistd.h>
+#include <stdio.h>
 #endif
 #include "/etc/defs.h"
 typedef struct {
@@ -28,7 +29,7 @@ int main() {
             r = 0;
     }
     r = (r > 20 && 1) ? r : 0;
-    putint(r);
-    putc(10);
+    u_putint(r);
+    putchar(10);
     return r;
 }

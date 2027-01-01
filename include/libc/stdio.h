@@ -17,11 +17,4 @@ void u_puthex(int v, int nibs);
 int  u_read_file(const char *path, char *buf, int cap);
 int  u_write_file(const char *path, const char *buf, int len);
 
-/* Legacy aliases */
-#define u_putc     putchar
-#define u_puts     puts
-#define u_getc     getchar
-#define u_printf   printf
-#define u_snprintf snprintf
-
 #endif

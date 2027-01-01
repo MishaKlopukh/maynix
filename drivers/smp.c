@@ -188,7 +188,7 @@ void smp_ap_main(void) {
                 poke(base + 0, SMP_TASK_RUNNING);
                 poke(base + 7, cid);
                 res_unlock();
-                if (res_acquire_mask(rmask, pid, &c_div, &c_fpu, &c_xalu) == 0) {
+                if (res_acquire_mask(rmask, pid + 1, &c_div, &c_fpu, &c_xalu) == 0) {
                     claimed = i;
                     best_prio = pr;
                     break;
@@ -274,7 +274,7 @@ void smp_ap_main(void) {
             }
         }
 
-        res_release_pid(pid);
+        res_release_pid(pid + 1);
         int dt = hw_cycles() - t0;
         poke(base + 6, rc);
         poke(base + 8, dt);

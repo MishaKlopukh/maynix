@@ -26,7 +26,7 @@ static const char *ssh_stage = "initialization";
 static int ssh_verbose;
 static void ssh_set_stage(const char *stage) {
     ssh_stage = stage;
-    if (ssh_verbose) u_printf("%s: %s\n", ss.server ? "sshd" : "ssh", stage);
+    if (ssh_verbose) printf("%s: %s\n", ss.server ? "sshd" : "ssh", stage);
 }
 
 static void sb_init(ssh_buf_t *b, unsigned char *p, int cap) {

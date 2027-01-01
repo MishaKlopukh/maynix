@@ -18,6 +18,8 @@ and SWI64_DST relocations.
 -f bin|mexe     Select raw words or an executable header.
 -o path         Set the output path.
 -s path         Write a symbol listing.
+--library path  Include this object only if it defines an unresolved symbol.
+                Library objects are rescanned for transitive dependencies.
 @file           Read whitespace-separated object paths from a file.
 .PP
 Native ld defaults to executable output at USER_WIN_A_BASE with entry

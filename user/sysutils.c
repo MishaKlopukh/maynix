@@ -15,11 +15,11 @@
 int main(void) {
     hwinfo_t hw;
     if (hwinfo(&hw) < 0) return 1;
-    u_puts("MAYNIX 1.0 ");
-    u_puts((hw.arch_bits == 64) ? "mayn64" : "mayn32");
-    u_puts(" smp="); u_putint(hw.n_cores);
-    u_puts(" stage="); u_putint(hw.boot_stage);
-    u_putc('\n');
+    puts("MAYNIX 1.0 ");
+    puts((hw.arch_bits == 64) ? "mayn64" : "mayn32");
+    puts(" smp="); u_putint(hw.n_cores);
+    puts(" stage="); u_putint(hw.boot_stage);
+    putchar('\n');
     return 0;
 }
 #endif
@@ -28,13 +28,12 @@ int main(void) {
 int main(void) {
     hwinfo_t hw;
     if (hwinfo(&hw) < 0) return 1;
-    u_puts("MAYNIX 1.0 boot_stage="); u_putint(hw.boot_stage);
-    u_puts(" arch="); u_puts((hw.arch_bits == 64) ? "64" : "32");
-    u_puts(" smp="); u_putint(hw.n_cores);
-    u_puts(" tiles="); u_putint(hw.boot_tiles);
-    u_puts(" mfs_lba="); u_putint(hw.boot_mfs_lba);
-    u_puts(" boot_cyc="); u_putint(hw.boot_cycles);
-    u_putc('\n');
+    puts("MAYNIX 1.0 boot_stage="); u_putint(hw.boot_stage);
+    puts(" arch="); puts((hw.arch_bits == 64) ? "64" : "32");
+    puts(" smp="); u_putint(hw.n_cores);
+    puts(" mfs_lba="); u_putint(hw.boot_mfs_lba);
+    puts(" boot_cyc="); u_putint(hw.boot_cycles);
+    putchar('\n');
     return 0;
 }
 #endif
@@ -43,10 +42,10 @@ int main(void) {
 int main(void) {
     hwinfo_t hw;
     if (hwinfo(&hw) < 0) return 1;
-    u_puts(hw.mfs_disk_mode ? "MFS3 (Block Disk + LRU cache): " : "MFS3 (SHRAM ramdisk): ");
-    u_puts("inodes="); u_putint(hw.mfs_used_inodes); u_putc('/'); u_putint(hw.mfs_max_inodes);
-    u_puts(" blocks="); u_putint(hw.mfs_used_blks); u_putc('/'); u_putint(hw.mfs_total_blks);
-    u_puts(" ("); u_putint(hw.mfs_total_blks * 256 / 1024); u_puts("Kw)\n");
+    puts(hw.mfs_disk_mode ? "MFS3 (Block Disk + LRU cache): " : "MFS3 (SHRAM ramdisk): ");
+    puts("inodes="); u_putint(hw.mfs_used_inodes); putchar('/'); u_putint(hw.mfs_max_inodes);
+    puts(" blocks="); u_putint(hw.mfs_used_blks); putchar('/'); u_putint(hw.mfs_total_blks);
+    puts(" ("); u_putint(hw.mfs_total_blks * 256 / 1024); puts("Kw)\n");
     return 0;
 }
 #endif
@@ -55,31 +54,29 @@ int main(void) {
 int main(void) {
     hwinfo_t hw;
     if (hwinfo(&hw) < 0) return 1;
-    u_puts("user_banks="); u_putint(hw.user_banks_free); u_putc('/');
-    u_putint(hw.user_banks_total); u_puts(" (");
-    u_putint(hw.user_banks_free * (hw.user_bank_words >> 10)); u_puts("Kw free, ");
-    u_putint(hw.user_bank_words >> 10); u_puts("Kw/bank)\n");
+    puts("user_banks="); u_putint(hw.user_banks_free); putchar('/');
+    u_putint(hw.user_banks_total); puts(" (");
+    u_putint(hw.user_banks_free * (hw.user_bank_words >> 10)); puts("Kw free, ");
+    u_putint(hw.user_bank_words >> 10); puts("Kw/bank)\n");
     return 0;
 }
 #endif
 
 #ifdef CMD_LSTILES
 int main(void) {
-    hwinfo_t hw;
-    if (hwinfo(&hw) < 0) return 1;
-    int t = hw.boot_tiles;
-    u_puts("TILES (mask="); u_putint(t); u_puts("): ");
-    if (t & 1)   u_puts("SHRAM ");
-    if (t & 2)   u_puts("BLK ");
-    if (t & 4)   u_puts("DMA ");
-    if (t & 8)   u_puts("DIV ");
-    if (t & 16)  u_puts("FPU ");
-    if (t & 32)  u_puts("FB ");
-    if (t & 64)  u_puts("PS2 ");
-    if (hw.has_eth) u_puts("ETH ");
-    if (hw.n_bitops > 0) u_puts("BITOP ");
-    if (t & 128) u_puts("CCTRL");
-    u_putc('\n');
+    hw_resource_t desc[64];
+    int i, n = res_list(desc, 64);
+    if (n < 0) return 1;
+    if (n > 64) n = 64;
+    puts("CLASS INSTANCE TILE CAPS CAPACITY POLICY\n");
+    for (i = 0; i < n; i++) {
+        u_putint(desc[i].class_id); putchar(' ');
+        u_putint(desc[i].instance); putchar(' ');
+        u_putint(desc[i].tile); putchar(' ');
+        u_putint(desc[i].caps); putchar(' ');
+        u_putint(desc[i].capacity); putchar(' ');
+        u_putint(desc[i].policy); putchar('\n');
+    }
     return 0;
 }
 #endif
@@ -89,23 +86,23 @@ int main(void) {
     meminfo_t mi;
     if (kstat(KSTAT_MEM_INFO, (int)&mi, 0) < 0) return 1;
     int i;
-    u_puts("WIN  TILE  OFFSET  PINNED\n");
+    puts("WIN  TILE  OFFSET  PINNED\n");
     for (i = 0; i < 8; i++) {
-        u_puts("  "); u_putint(i); u_puts("  ");
-        u_putint(mi.win_tile[i]); u_puts("   ");
-        u_putint(mi.win_off[i]); u_puts("     ");
-        u_puts(mi.win_pinned[i] ? "YES\n" : "NO\n");
+        puts("  "); u_putint(i); puts("  ");
+        u_putint(mi.win_tile[i]); puts("   ");
+        u_putint(mi.win_off[i]); puts("     ");
+        puts(mi.win_pinned[i] ? "YES\n" : "NO\n");
     }
-    u_puts("BANKS ("); u_putint(mi.num_banks); u_putc('x');
-    u_putint(mi.bank_words >> 10); u_puts("Kw): ");
+    puts("BANKS ("); u_putint(mi.num_banks); putchar('x');
+    u_putint(mi.bank_words >> 10); puts("Kw): ");
     for (i = 0; i < mi.num_banks && i < 64; i++) {
         int o = mi.bank_owner[i];
-        if (o == -2) u_putc('K');
-        else if (o == -1) u_putc('F');
-        else if (o == 0) u_putc('.');
-        else u_putc('U');
+        if (o == -2) putchar('K');
+        else if (o == -1) putchar('F');
+        else if (o == 0) putchar('.');
+        else putchar('U');
     }
-    u_puts(" (K=kern F=mfs .=free U=user)\n");
+    puts(" (K=kern F=mfs .=free U=user)\n");
     return 0;
 }
 #endif
@@ -115,21 +112,21 @@ int main(void) {
     hwinfo_t hw;
     if (hwinfo(&hw) < 0) return 1;
     int nc = hw.n_cores, c;
-    u_puts("CORE  ROLE  STATE      JOBS\n");
+    puts("CORE  ROLE  STATE      JOBS\n");
     for (c = 0; c < nc; c++) {
         int ci[2];
         ci[0] = 0; ci[1] = 0;
         kstat(KSTAT_CORE_INFO, c, (int)ci);
         int st = ci[0];
-        u_puts("   "); u_putint(c); u_puts("  ");
-        u_puts(c == 0 ? "BSP   " : "AP    ");
-        if (st == 1)      u_puts("RUNNING    ");
-        else if (st == 2) u_puts("IDLE       ");
-        else if (st == 3) u_puts("RUNNING    ");
-        else if (st == 5) u_puts("HALTED     ");
-        else              u_puts("OFFLINE    ");
+        puts("   "); u_putint(c); puts("  ");
+        puts(c == 0 ? "BSP   " : "AP    ");
+        if (st == 1)      puts("RUNNING    ");
+        else if (st == 2) puts("IDLE       ");
+        else if (st == 3) puts("RUNNING    ");
+        else if (st == 5) puts("HALTED     ");
+        else              puts("OFFLINE    ");
         u_putint(ci[1]);
-        u_putc('\n');
+        putchar('\n');
     }
     return 0;
 }
@@ -139,21 +136,21 @@ int main(void) {
 int main(void) {
     procinfo_t pi;
     int idx = 0;
-    u_puts("PID  CORE  PRI  RES  STATE   RC    TICKS   NAME\n");
+    puts("PID  CORE  PRI  RES  STATE   RC    TICKS   NAME\n");
     while (proc_info(idx, &pi) == 0) {
-        u_puts("  "); u_putint(pi.pid); u_puts("     ");
-        u_putint(pi.core); u_puts("    ");
-        u_putint(pi.prio); u_puts("    ");
-        u_putint(pi.res); u_puts("  ");
-        if (pi.state == 1)      u_puts("READY   ");
-        else if (pi.state == 2) u_puts("RUN     ");
-        else if (pi.state == 4) u_puts("SLEEP   ");
-        else if (pi.state == 5) u_puts("STOP    ");
-        else if (pi.state == 6) u_puts("BLOCK   ");
-        else                    u_puts("ZOMB    ");
-        u_putint(pi.rc); u_puts("     ");
-        u_putint(pi.ticks); u_puts("      ");
-        u_puts(pi.name); u_putc('\n');
+        puts("  "); u_putint(pi.pid); puts("     ");
+        u_putint(pi.core); puts("    ");
+        u_putint(pi.prio); puts("    ");
+        u_putint(pi.res); puts("  ");
+        if (pi.state == 1)      puts("READY   ");
+        else if (pi.state == 2) puts("RUN     ");
+        else if (pi.state == 4) puts("SLEEP   ");
+        else if (pi.state == 5) puts("STOP    ");
+        else if (pi.state == 6) puts("BLOCK   ");
+        else                    puts("ZOMB    ");
+        u_putint(pi.rc); puts("     ");
+        u_putint(pi.ticks); puts("      ");
+        puts(pi.name); putchar('\n');
         idx++;
     }
     return 0;
@@ -163,32 +160,36 @@ int main(void) {
 #ifdef CMD_HWBENCH
 int main(void) {
     int t0, t1;
-    int b1 = bank_alloc();
-    int b2 = bank_alloc();
-    if (b1 < 0 || b2 < 0) {
+    hwinfo_t hw;
+    int have_dma = hwinfo(&hw) == 0 && hw.has_dma > 0;
+    int b1 = have_dma ? bank_alloc() : -1;
+    int b2 = have_dma ? bank_alloc() : -1;
+    if (!have_dma) {
+        puts("DMA bank-copy (64w): SKIP (no DMA controller)\n");
+    } else if (b1 < 0 || b2 < 0) {
         if (b1 >= 0) bank_free(b1);
         if (b2 >= 0) bank_free(b2);
-        u_puts("DMA bank-copy (64w): SKIP (insufficient user banks)\n");
+        puts("DMA bank-copy (64w): SKIP (insufficient user banks)\n");
     } else {
         t0 = u_ticks();
-        dma_bank_fill(b1, 64, 0xCAFE);
-        dma_bank_copy(b1, b2, 64);
+        int fill_rc = dma_bank_fill(b1, 64, 0xCAFE);
+        int copy_rc = fill_rc == 0 ? dma_bank_copy(b1, b2, 64) : -1;
         t1 = u_ticks();
         /* ALWAYS map into slot 1 (USER_WIN_B) — slot 0 holds our own code! */
         int p2 = bank_map(1, b2);
-        int dma_ok = (p2 != 0 && *(int *)(p2) == 0xCAFE && *(int *)(p2 + 63) == 0xCAFE);
+        int dma_ok = (fill_rc == 0 && copy_rc == 0 && p2 != 0 && *(int *)(p2) == 0xCAFE && *(int *)(p2 + 63) == 0xCAFE);
         bank_free(b1);
         bank_free(b2);
-        u_puts("DMA bank-copy (64w): "); u_puts(dma_ok ? "OK" : "FAIL");
-        u_puts(" ("); u_putint(t1 - t0); u_puts(" cyc)\n");
+        puts("DMA bank-copy (64w): "); puts(dma_ok ? "OK" : "FAIL");
+        puts(" ("); u_putint(t1 - t0); puts(" cyc)\n");
     }
 
     t0 = u_ticks();
     int q = u_sdiv(1000, 23);
     int r = u_smod(1000, 23);
     t1 = u_ticks();
-    u_puts("DIV (1000/23): q="); u_putint(q); u_puts(" r="); u_putint(r);
-    u_puts(" ("); u_putint(t1 - t0); u_puts(" cyc)\n");
+    puts("DIV (1000/23): q="); u_putint(q); puts(" r="); u_putint(r);
+    puts(" ("); u_putint(t1 - t0); puts(" cyc)\n");
 
     t0 = u_ticks();
     int fa = fpu_op(FPU_OP_ITOF, 10, 0);
@@ -201,8 +202,8 @@ int main(void) {
                              fd),
                       0);
     t1 = u_ticks();
-    u_puts("FPU ((10+4)*6/2): "); u_putint(fres);
-    u_puts(" ("); u_putint(t1 - t0); u_puts(" cyc)\n");
+    puts("FPU ((10+4)*6/2): "); u_putint(fres);
+    puts(" ("); u_putint(t1 - t0); puts(" cyc)\n");
     return 0;
 }
 #endif
@@ -240,12 +241,12 @@ int main(void) {
     int stats[2];
     stats[0] = 0; stats[1] = 0;
     thread_run(400, stats);
-    u_puts("preempt: A="); u_putint(g_mx_a);
-    u_puts(" B="); u_putint(g_mx_b);
-    u_puts(" interleaves="); u_putint(g_mx_interleaves);
-    u_puts(" switches="); u_putint(stats[0]);
-    u_puts(" irqs="); u_putint(stats[1]);
-    u_putc('\n');
+    puts("preempt: A="); u_putint(g_mx_a);
+    puts(" B="); u_putint(g_mx_b);
+    puts(" interleaves="); u_putint(g_mx_interleaves);
+    puts(" switches="); u_putint(stats[0]);
+    puts(" irqs="); u_putint(stats[1]);
+    putchar('\n');
     return 0;
 }
 #endif
@@ -277,9 +278,9 @@ int main(void) {
         if (out[1] >= 0 && out[1] < 16) cmask |= (1 << out[1]);
     }
     int t1 = u_ticks();
-    u_puts("SMP parallel tasks (6 C jobs): sum="); u_putint(sum);
-    u_puts(" core_mask="); u_putint(cmask);
-    u_puts(" ("); u_putint(t1 - t0); u_puts(" cyc)\n");
+    puts("SMP parallel tasks (6 C jobs): sum="); u_putint(sum);
+    puts(" core_mask="); u_putint(cmask);
+    puts(" ("); u_putint(t1 - t0); puts(" cyc)\n");
     return 0;
 }
 #endif
@@ -331,10 +332,10 @@ int main(void) {
     }
     int t1 = u_ticks();
     hwinfo(&hw);
-    u_puts("schedtest (6 prio+DIV+FPU jobs): sum="); u_putint(sum);
-    u_puts(" core_mask="); u_putint(cmask);
-    u_puts(" leaked="); u_putint(hw.busy_divs + hw.busy_fpus);
-    u_puts(" ("); u_putint(t1 - t0); u_puts(" cyc)\n");
+    puts("schedtest (6 prio+DIV+FPU jobs): sum="); u_putint(sum);
+    puts(" core_mask="); u_putint(cmask);
+    puts(" leaked="); u_putint(hw.busy_divs + hw.busy_fpus);
+    puts(" ("); u_putint(t1 - t0); puts(" cyc)\n");
     return 0;
 }
 #endif
@@ -353,10 +354,10 @@ static int g_kfs_yield_done;
 
 static void kfs_check(const char *name, int ok) {
     if (!ok) {
-        u_puts("kfstest: FAIL "); u_puts(name); u_putc('\n');
+        puts("kfstest: FAIL "); puts(name); putchar('\n');
         g_kfs_fail++;
     } else {
-        u_puts("kfstest: PASS "); u_puts(name); u_putc('\n');
+        puts("kfstest: PASS "); puts(name); putchar('\n');
     }
 }
 
@@ -463,7 +464,7 @@ int main(void) {
     unlink("/tmp/kfs_loop_a");
     unlink("/tmp/kfs_loop_b");
     unlink("/tmp/kfs_sym");
-    kfs_check("symlink_loop", sl == 0 && rl > 0 && k_strcmp(lbuf, "/tmp/kfs_perm") == 0 &&
+    kfs_check("symlink_loop", sl == 0 && rl > 0 && strcmp(lbuf, "/tmp/kfs_perm") == 0 &&
               lr == 0 && lst.type == FT_SYMLINK && fr == 0 && fst.type == FT_FILE && loop_r < 0);
 
     /* 4. sparse hole + ftruncate */
@@ -605,10 +606,10 @@ int main(void) {
               hw1.user_banks_free == hw0.user_banks_free);
 
     if (g_kfs_fail == 0) {
-        u_puts("kfstest: ALL PASS\n");
+        puts("kfstest: ALL PASS\n");
         return 0;
     }
-    u_printf("kfstest: %d FAILED\n", g_kfs_fail);
+    printf("kfstest: %d FAILED\n", g_kfs_fail);
     return 1;
 }
 #endif

@@ -38,7 +38,7 @@ typedef struct {
     int class_id, instance, tile, caps, capacity, policy;
 } hw_resource_t;
 
-/* Resource request bitmask for tasks & SYS_RES_REQ */
+/* Resource request bitmask for SMP tasks */
 #define RES_NONE    0
 #define RES_DIV     1
 #define RES_FPU     2
@@ -47,7 +47,7 @@ typedef struct {
 #define RES_BANK    16
 #define RES_BITOP   32
 
-/* Resource kinds for res_count_busy() / SYS_RES_REQ */
+/* Legacy resource kinds for res_count_busy() */
 #define R_KIND_DIV   0
 #define R_KIND_FPU   1
 #define R_KIND_XALU  2
@@ -80,7 +80,6 @@ typedef struct {
     int busy_dmas;
     int busy_bitops;
     int boot_stage;
-    int boot_tiles;
     int boot_mfs_lba;
     int boot_cycles;
     int mfs_disk_mode;

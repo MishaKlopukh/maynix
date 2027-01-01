@@ -1,14 +1,17 @@
 #include "fb.h"
 #include "../kernel/vmm.h"
+#include "../kernel/res.h"
 
 static void fb_ensure_map(void) {
-    if (g_win_tile[GFX_WIN] != TILE_FB || g_win_off[GFX_WIN] != 0)
-        vmm_map_win(GFX_WIN, TILE_FB, 0);
+    int tile = res_tile(MAYN_RES_DISPLAY, 0);
+    if (tile >= 0 && (g_win_tile[GFX_WIN] != tile || g_win_off[GFX_WIN] != 0))
+        vmm_map_win(GFX_WIN, tile, 0);
 }
 
 static void ps2_ensure_map(void) {
-    if (g_win_tile[GFX_WIN] != TILE_PS2 || g_win_off[GFX_WIN] != 0)
-        vmm_map_win(GFX_WIN, TILE_PS2, 0);
+    int tile = res_tile(MAYN_RES_INPUT, 0);
+    if (tile >= 0 && (g_win_tile[GFX_WIN] != tile || g_win_off[GFX_WIN] != 0))
+        vmm_map_win(GFX_WIN, tile, 0);
 }
 
 static int fb_s16(int v) {

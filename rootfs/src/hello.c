@@ -1,4 +1,5 @@
 #ifdef __MCC__
-#include <mexe_sys.h>
+#include <unistd.h>
+#include <stdio.h>
 #endif
 int main(){puts("Hello from MAYNIX!\n");return 0;}

@@ -101,7 +101,7 @@ static void vi_clamp_col(void);
 
 static void vi_restore_undo(void) {
     if (!g_undo_valid) {
-        k_strncpy(g_msg, "Already at oldest change", 64);
+        strncpy(g_msg, "Already at oldest change", 64);
         return;
     }
     int i, r = 0, c = 0;
@@ -122,11 +122,11 @@ static void vi_restore_undo(void) {
     g_col = g_undo_col;
     vi_clamp_col();
     g_dirty = 1;
-    k_strncpy(g_msg, "Undid last change", 64);
+    strncpy(g_msg, "Undid last change", 64);
 }
 
 static void vi_clamp_col(void) {
-    int len = k_strlen(vi_line(g_row));
+    int len = strlen(vi_line(g_row));
     int maxc = (g_mode == MODE_INSERT) ? len : (len > 0 ? len - 1 : 0);
     if (g_col > maxc) g_col = maxc;
     if (g_col < 0) g_col = 0;
@@ -146,10 +146,10 @@ static void vi_load(const char *path) {
         g_path[0] = 0;
         return;
     }
-    k_strncpy(g_path, path, 64);
+    strncpy(g_path, path, 64);
     int n = u_read_file(path, g_raw, VI_RAW_CAP - 1);
     if (n <= 0) {
-        k_strncpy(g_msg, "[New File]", 64);
+        strncpy(g_msg, "[New File]", 64);
         return;
     }
     int r = 0, c = 0;
@@ -166,12 +166,12 @@ static void vi_load(const char *path) {
     g_nlines = (c > 0 || r == 0) ? (r + 1) : r;
     if (g_nlines < 1) g_nlines = 1;
     if (g_nlines > VI_MAX_LINES) g_nlines = VI_MAX_LINES;
-    k_strncpy(g_msg, "loaded", 64);
+    strncpy(g_msg, "loaded", 64);
 }
 
 static int vi_save(const char *path) {
     if (!path || !path[0]) {
-        k_strncpy(g_msg, "E: no filename", 64);
+        strncpy(g_msg, "E: no filename", 64);
         return -1;
     }
     int pos = 0, r, c;
@@ -184,18 +184,18 @@ static int vi_save(const char *path) {
     }
     g_raw[pos] = 0;
     if (u_write_file(path, g_raw, pos) < 0) {
-        k_strncpy(g_msg, "E: write failed", 64);
+        strncpy(g_msg, "E: write failed", 64);
         return -1;
     }
-    k_strncpy(g_path, path, 64);
+    strncpy(g_path, path, 64);
     g_dirty = 0;
-    k_strncpy(g_msg, "written", 64);
+    strncpy(g_msg, "written", 64);
     return 0;
 }
 
 static void vi_insert_char(int ch) {
     char *ln = vi_line(g_row);
-    int len = k_strlen(ln);
+    int len = strlen(ln);
     if (len >= VI_LINE_CAP - 1) return;
     int i;
     for (i = len; i >= g_col; i--) ln[i + 1] = ln[i];
@@ -205,7 +205,7 @@ static void vi_insert_char(int ch) {
 
 static void vi_delete_char(int col) {
     char *ln = vi_line(g_row);
-    int len = k_strlen(ln);
+    int len = strlen(ln);
     if (col < 0 || col >= len) return;
     int i;
     for (i = col; i < len; i++) ln[i] = ln[i + 1];
@@ -216,10 +216,10 @@ static void vi_split_line(void) {
     if (g_nlines >= VI_MAX_LINES) return;
     int r;
     for (r = g_nlines; r > g_row + 1; r--) {
-        k_strncpy(vi_line(r), vi_line(r - 1), VI_LINE_CAP);
+        strncpy(vi_line(r), vi_line(r - 1), VI_LINE_CAP);
     }
     char *cur = vi_line(g_row);
-    k_strncpy(vi_line(g_row + 1), &cur[g_col], VI_LINE_CAP);
+    strncpy(vi_line(g_row + 1), &cur[g_col], VI_LINE_CAP);
     cur[g_col] = 0;
     g_nlines++;
     g_row++;
@@ -231,8 +231,8 @@ static void vi_join_line(int r) {
     if (r < 0 || r + 1 >= g_nlines) return;
     char *a = vi_line(r);
     char *b = vi_line(r + 1);
-    int alen = k_strlen(a);
-    int blen = k_strlen(b);
+    int alen = strlen(a);
+    int blen = strlen(b);
     if (alen + blen >= VI_LINE_CAP - 1) {
         blen = VI_LINE_CAP - 1 - alen;
     }
@@ -240,14 +240,14 @@ static void vi_join_line(int r) {
     for (i = 0; i < blen; i++) a[alen + i] = b[i];
     a[alen + blen] = 0;
     for (i = r + 1; i < g_nlines - 1; i++) {
-        k_strncpy(vi_line(i), vi_line(i + 1), VI_LINE_CAP);
+        strncpy(vi_line(i), vi_line(i + 1), VI_LINE_CAP);
     }
     g_nlines--;
     g_dirty = 1;
 }
 
 static void vi_delete_line(void) {
-    k_strncpy(g_yank, vi_line(g_row), VI_LINE_CAP);
+    strncpy(g_yank, vi_line(g_row), VI_LINE_CAP);
     g_has_yank = 1;
     if (g_nlines <= 1) {
         vi_line(0)[0] = 0;
@@ -258,7 +258,7 @@ static void vi_delete_line(void) {
     }
     int r;
     for (r = g_row; r < g_nlines - 1; r++) {
-        k_strncpy(vi_line(r), vi_line(r + 1), VI_LINE_CAP);
+        strncpy(vi_line(r), vi_line(r + 1), VI_LINE_CAP);
     }
     g_nlines--;
     if (g_row >= g_nlines) g_row = g_nlines - 1;
@@ -267,12 +267,12 @@ static void vi_delete_line(void) {
 }
 
 static int vi_is_word_char(int ch) {
-    return u_isalnum(ch) || ch == '_';
+    return isalnum(ch) || ch == '_';
 }
 
 static void vi_move_word_next(void) {
     char *ln = vi_line(g_row);
-    int len = k_strlen(ln);
+    int len = strlen(ln);
     if (g_col < len) {
         if (vi_is_word_char(ln[g_col])) {
             while (g_col < len && vi_is_word_char(ln[g_col])) g_col++;
@@ -295,7 +295,7 @@ static void vi_move_word_prev(void) {
     if (g_col == 0) {
         if (g_row > 0) {
             g_row--;
-            g_col = k_strlen(vi_line(g_row));
+            g_col = strlen(vi_line(g_row));
         }
         vi_clamp_col();
         return;
@@ -314,13 +314,13 @@ static void vi_move_word_prev(void) {
 
 static void vi_move_word_end(void) {
     char *ln = vi_line(g_row);
-    int len = k_strlen(ln);
+    int len = strlen(ln);
     if (g_col + 1 >= len) {
         if (g_row + 1 < g_nlines) {
             g_row++;
             g_col = 0;
             ln = vi_line(g_row);
-            len = k_strlen(ln);
+            len = strlen(ln);
         } else {
             return;
         }
@@ -341,7 +341,7 @@ static void vi_move_word_end(void) {
 
 static void vi_do_search(int dir) {
     if (!g_search[0]) {
-        k_strncpy(g_msg, "E: no search pattern", 64);
+        strncpy(g_msg, "E: no search pattern", 64);
         return;
     }
     int r = g_row;
@@ -349,12 +349,12 @@ static void vi_do_search(int dir) {
     int steps;
     for (steps = 0; steps < g_nlines; steps++) {
         char *ln = vi_line(r);
-        int len = k_strlen(ln);
-        int patlen = k_strlen(g_search);
+        int len = strlen(ln);
+        int patlen = strlen(g_search);
         if (dir > 0) {
             int i;
             for (i = (c < 0 ? 0 : c); i <= len - patlen; i++) {
-                if (k_strncmp(&ln[i], g_search, patlen) == 0) {
+                if (strncmp(&ln[i], g_search, patlen) == 0) {
                     g_row = r;
                     g_col = i;
                     vi_clamp_col();
@@ -367,7 +367,7 @@ static void vi_do_search(int dir) {
             int i;
             int start = (c >= len) ? len - patlen : c;
             for (i = start; i >= 0; i--) {
-                if (k_strncmp(&ln[i], g_search, patlen) == 0) {
+                if (strncmp(&ln[i], g_search, patlen) == 0) {
                     g_row = r;
                     g_col = i;
                     vi_clamp_col();
@@ -375,10 +375,10 @@ static void vi_do_search(int dir) {
                 }
             }
             r = (r - 1 + g_nlines) % g_nlines;
-            c = k_strlen(vi_line(r));
+            c = strlen(vi_line(r));
         }
     }
-    k_strncpy(g_msg, "Pattern not found", 64);
+    strncpy(g_msg, "Pattern not found", 64);
 }
 
 static void vi_out_flush(void) {
@@ -474,7 +474,7 @@ static void vi_render(void) {
                 printed = 4;
             }
             char *ln = vi_line(r);
-            int len = k_strlen(ln);
+            int len = strlen(ln);
             int c;
             for (c = 0; c < text_cols; c++) {
                 int idx = g_left_col + c;
@@ -544,7 +544,7 @@ static int vi_raw_getc(void) {
         g_unget = -1;
         return ch;
     }
-    return u_getc();
+    return getchar();
 }
 
 static int vi_read_key(int use_tty) {
@@ -618,11 +618,11 @@ static int vi_parse_int(const char *s) {
 }
 
 int main(void) {
-    int vi_bank = u_bank_alloc();
+    int vi_bank = bank_alloc();
     if (vi_bank < 0) return 1;
-    int vi_base = u_bank_map(1, vi_bank);
+    int vi_base = bank_map(1, vi_bank);
     if (vi_base == 0) {
-        u_bank_free(vi_bank);
+        bank_free(vi_bank);
         return 1;
     }
     g_lines    = (char *)vi_base;
@@ -667,9 +667,9 @@ int main(void) {
 
         if (g_mode == MODE_NORMAL) {
             if (prev_r) {
-                if (u_isprint(c)) {
+                if (isprint(c)) {
                     char *ln = vi_line(g_row);
-                    if (g_col < k_strlen(ln)) {
+                    if (g_col < strlen(ln)) {
                         vi_save_undo();
                         ln[g_col] = c;
                         g_dirty = 1;
@@ -724,7 +724,7 @@ int main(void) {
                 vi_clamp_col();
                 prev_d = prev_g = prev_y = prev_c = count = 0;
             } else if (c == '$' || c == VI_KEY_END) {
-                g_col = k_strlen(vi_line(g_row));
+                g_col = strlen(vi_line(g_row));
                 vi_clamp_col();
                 prev_d = prev_g = prev_y = prev_c = count = 0;
             } else if (c == 'w') {
@@ -798,7 +798,7 @@ int main(void) {
                 g_prev_rows = -1;
                 prev_d = prev_g = prev_y = prev_c = count = 0;
             } else if (c == 3) { /* Ctrl-C */
-                k_strncpy(g_msg, "Type :q! to quit", 64);
+                strncpy(g_msg, "Type :q! to quit", 64);
                 prev_d = prev_g = prev_y = prev_c = count = 0;
             } else if (c == 'i') {
                 vi_save_undo();
@@ -818,12 +818,12 @@ int main(void) {
                 prev_d = prev_g = prev_y = prev_c = count = 0;
             } else if (c == 'A') {
                 vi_save_undo();
-                g_col = k_strlen(vi_line(g_row));
+                g_col = strlen(vi_line(g_row));
                 g_mode = MODE_INSERT;
                 prev_d = prev_g = prev_y = prev_c = count = 0;
             } else if (c == 'o') {
                 vi_save_undo();
-                g_col = k_strlen(vi_line(g_row));
+                g_col = strlen(vi_line(g_row));
                 vi_split_line();
                 g_mode = MODE_INSERT;
                 prev_d = prev_g = prev_y = prev_c = count = 0;
@@ -856,7 +856,7 @@ int main(void) {
             } else if (c == 'J') {
                 if (g_row + 1 < g_nlines) {
                     vi_save_undo();
-                    g_col = k_strlen(vi_line(g_row));
+                    g_col = strlen(vi_line(g_row));
                     vi_join_line(g_row);
                     vi_clamp_col();
                 }
@@ -886,9 +886,9 @@ int main(void) {
                 prev_g = prev_y = prev_c = 0;
             } else if (c == 'y') {
                 if (prev_y) {
-                    k_strncpy(g_yank, vi_line(g_row), VI_LINE_CAP);
+                    strncpy(g_yank, vi_line(g_row), VI_LINE_CAP);
                     g_has_yank = 1;
-                    k_strncpy(g_msg, "1 line yanked", 64);
+                    strncpy(g_msg, "1 line yanked", 64);
                     prev_y = 0;
                     count = 0;
                 } else {
@@ -914,9 +914,9 @@ int main(void) {
                     int ins = (c == 'p') ? (g_row + 1) : g_row;
                     int r;
                     for (r = g_nlines; r > ins; r--) {
-                        k_strncpy(vi_line(r), vi_line(r - 1), VI_LINE_CAP);
+                        strncpy(vi_line(r), vi_line(r - 1), VI_LINE_CAP);
                     }
-                    k_strncpy(vi_line(ins), g_yank, VI_LINE_CAP);
+                    strncpy(vi_line(ins), g_yank, VI_LINE_CAP);
                     g_nlines++;
                     g_row = ins;
                     g_col = 0;
@@ -965,9 +965,9 @@ int main(void) {
             } else if (c == VI_KEY_HOME) {
                 g_col = 0;
             } else if (c == VI_KEY_END) {
-                g_col = k_strlen(vi_line(g_row));
+                g_col = strlen(vi_line(g_row));
             } else if (c == VI_KEY_DEL) {
-                int len = k_strlen(vi_line(g_row));
+                int len = strlen(vi_line(g_row));
                 if (g_col < len) vi_delete_char(g_col);
                 else if (g_row + 1 < g_nlines) vi_join_line(g_row);
             } else if (c == '\n' || c == '\r') {
@@ -977,7 +977,7 @@ int main(void) {
                     g_col--;
                     vi_delete_char(g_col);
                 } else if (g_row > 0) {
-                    int prev_len = k_strlen(vi_line(g_row - 1));
+                    int prev_len = strlen(vi_line(g_row - 1));
                     vi_join_line(g_row - 1);
                     g_row--;
                     g_col = prev_len;
@@ -986,7 +986,7 @@ int main(void) {
                 int spaces = 4 - (g_col % 4);
                 int i;
                 for (i = 0; i < spaces; i++) vi_insert_char(' ');
-            } else if (u_isprint(c)) {
+            } else if (isprint(c)) {
                 vi_insert_char(c);
             }
         } else if (g_mode == MODE_SEARCH) {
@@ -995,11 +995,11 @@ int main(void) {
             } else if (c == '\n' || c == '\r') {
                 g_cmd[g_cmd_len] = 0;
                 g_mode = MODE_NORMAL;
-                if (g_cmd_len > 0) k_strncpy(g_search, g_cmd, 64);
+                if (g_cmd_len > 0) strncpy(g_search, g_cmd, 64);
                 vi_do_search(g_search_dir);
             } else if (c == 8 || c == 127) {
                 if (g_cmd_len > 0) g_cmd[--g_cmd_len] = 0;
-            } else if (u_isprint(c) && g_cmd_len < 63) {
+            } else if (isprint(c) && g_cmd_len < 63) {
                 g_cmd[g_cmd_len++] = c;
                 g_cmd[g_cmd_len] = 0;
             }
@@ -1009,25 +1009,25 @@ int main(void) {
             } else if (c == '\n' || c == '\r') {
                 g_cmd[g_cmd_len] = 0;
                 g_mode = MODE_NORMAL;
-                if (k_strcmp(g_cmd, "q!") == 0) {
+                if (strcmp(g_cmd, "q!") == 0) {
                     break;
-                } else if (k_strcmp(g_cmd, "q") == 0) {
+                } else if (strcmp(g_cmd, "q") == 0) {
                     if (g_dirty) {
-                        k_strncpy(g_msg, "E: unsaved changes (use :q!)", 64);
+                        strncpy(g_msg, "E: unsaved changes (use :q!)", 64);
                     } else {
                         break;
                     }
-                } else if (k_strcmp(g_cmd, "w") == 0) {
+                } else if (strcmp(g_cmd, "w") == 0) {
                     vi_save(g_path);
-                } else if (k_strncmp(g_cmd, "w ", 2) == 0) {
+                } else if (strncmp(g_cmd, "w ", 2) == 0) {
                     vi_save(&g_cmd[2]);
-                } else if (k_strcmp(g_cmd, "wq") == 0 || k_strcmp(g_cmd, "x") == 0) {
+                } else if (strcmp(g_cmd, "wq") == 0 || strcmp(g_cmd, "x") == 0) {
                     if (vi_save(g_path) == 0) break;
-                } else if (k_strncmp(g_cmd, "e ", 2) == 0) {
+                } else if (strncmp(g_cmd, "e ", 2) == 0) {
                     vi_load(&g_cmd[2]);
-                } else if (k_strcmp(g_cmd, "set nu") == 0) {
+                } else if (strcmp(g_cmd, "set nu") == 0) {
                     g_show_nu = 1;
-                } else if (k_strcmp(g_cmd, "set nonu") == 0) {
+                } else if (strcmp(g_cmd, "set nonu") == 0) {
                     g_show_nu = 0;
                 } else if (g_cmd[0] >= '0' && g_cmd[0] <= '9') {
                     int ln = vi_parse_int(g_cmd);
@@ -1037,11 +1037,11 @@ int main(void) {
                         vi_clamp_col();
                     }
                 } else if (g_cmd[0]) {
-                    k_strncpy(g_msg, "E: unknown command", 64);
+                    strncpy(g_msg, "E: unknown command", 64);
                 }
             } else if (c == 8 || c == 127) {
                 if (g_cmd_len > 0) g_cmd[--g_cmd_len] = 0;
-            } else if (u_isprint(c) && g_cmd_len < 63) {
+            } else if (isprint(c) && g_cmd_len < 63) {
                 g_cmd[g_cmd_len++] = c;
                 g_cmd[g_cmd_len] = 0;
             }
@@ -1053,9 +1053,9 @@ int main(void) {
         vi_out_flush();
         tty_ctl(1, 0);
     } else {
-        u_printf("\x1b[2J\x1b[H\x1b[?25h");
+        printf("\x1b[2J\x1b[H\x1b[?25h");
     }
-    u_printf("vi: %s (%d lines) %s\n", g_path, g_nlines, g_msg);
-    u_bank_free(vi_bank);
+    printf("vi: %s (%d lines) %s\n", g_path, g_nlines, g_msg);
+    bank_free(vi_bank);
     return 0;
 }

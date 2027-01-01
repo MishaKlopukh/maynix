@@ -34,6 +34,7 @@ extern int g_bank_owner[VMM_NUM_BANKS];
 
 void vmm_map_win(int win, int tile, int offset);
 void vmm_init(void);
+void vmm_map_discovered(void);
 void vmm_init_shram(void);
 int  vmm_bank_owner_get(int bank_id);
 int  vmm_bank_alloc(int owner_pid);

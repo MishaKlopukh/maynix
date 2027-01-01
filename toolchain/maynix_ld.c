@@ -89,10 +89,21 @@ static int64_t sign_extend(uint64_t v, int is64) {
 }
 #else
 #ifdef __MAYN_MEX2__
+/* Native-created objects contain one machine word per file cell. Objects
+ * installed from the host contain big-endian bytes, one byte per cell. */
+static int ld_input_bytes;
 static uint64_t read_be(FILE *f, int is64) {
-    (void)is64;
-    uint64_t v = 0;
-    if (fread(&v, 1, 1, f) != 1) return 0;
+    uint64_t v = 0, cell = 0;
+    int i, n = is64 ? 8 : 4;
+    if (fread(&cell, 1, 1, f) != 1) return 0;
+    if (ld_input_bytes < 0) ld_input_bytes = cell != MOBJ_MAGIC;
+    if (!ld_input_bytes) return cell;
+    v = cell & 255;
+    for (i = 1; i < n; i++) {
+        cell = 0;
+        if (fread(&cell, 1, 1, f) != 1) return 0;
+        v = (v << 8) | (cell & 255);
+    }
     return v;
 }
 
@@ -141,6 +152,43 @@ static void read_name8(FILE *f, int is64, char *out) {
     out[32] = 0;
 }
 
+#ifndef MAYN_SHRAM_DAEMON
+/* Determine whether an optional object defines an unresolved symbol. */
+static int library_needed(const char *path, int is64, const sym_t *syms,
+                          const int *buckets, const reloc_t *relocs, size_t nrelocs) {
+    FILE *f = fopen(path, "rb");
+    uint64_t magic, arch, ncode, nsyms, nr, ver, i;
+    int needed = 0;
+    if (!f) { perror(path); return -1; }
+#ifdef __MAYN_MEX2__
+    ld_input_bytes = -1;
+#endif
+    magic = read_be(f, is64); arch = read_be(f, is64);
+    ncode = read_be(f, is64); nsyms = read_be(f, is64);
+    nr = read_be(f, is64); ver = read_be(f, is64);
+    (void)nr;
+    if (magic != MOBJ_MAGIC || (int)arch != (is64 ? 64 : 32) ||
+        (ver & 0xff) != 2 || ncode > MAX_WORDS || nsyms > MAX_SYMS) {
+        fprintf(stderr, "maynix_ld: invalid library object '%s'\n", path);
+        fclose(f); return -1;
+    }
+    for (i = 0; i < ncode; i++) (void)read_be(f, is64);
+    for (i = 0; i < nsyms; i++) {
+        char name[LD_NAME_LEN];
+        int defined = 0, j;
+        size_t r;
+        read_name8(f, is64, name); (void)read_be(f, is64);
+        for (j = buckets[ld_sym_hash(name)]; j >= 0; j = syms[j].next_hash)
+            if (strcmp(syms[j].name, name) == 0) { defined = 1; break; }
+        if (defined) continue;
+        for (r = 0; r < nrelocs; r++)
+            if (strcmp(relocs[r].name, name) == 0) { needed = 1; break; }
+    }
+    fclose(f);
+    return needed;
+}
+#endif
+
 static uint64_t patch_reloc_word(uint64_t cur, uint64_t target, int rtype, int is64) {
     if (rtype == RELOC_ABS_WORD) {
         if (is64) return target;
@@ -186,6 +234,11 @@ int main(int argc, char **argv) {
     const char *sym_path = NULL;
     const char *inputs[MAX_INPUTS];
     int n_inputs = 0;
+#ifndef MAYN_SHRAM_DAEMON
+    const char *libraries[MAX_INPUTS];
+    int library_used[MAX_INPUTS];
+    int n_libraries = 0;
+#endif
     int resource_reqs[MEXE_RES_MAX_REQS * MEXE_RES_REQ_WORDS];
     int n_resource_reqs = 0;
 
@@ -258,6 +311,11 @@ int main(int argc, char **argv) {
         }
         else if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) out_path = argv[++i];
         else if (strcmp(argv[i], "-s") == 0 && i + 1 < argc) sym_path = argv[++i];
+        else if (strcmp(argv[i], "--library") == 0 && i + 1 < argc) {
+            if (n_libraries >= MAX_INPUTS) { fprintf(stderr, "maynix_ld: too many library objects\n"); return 1; }
+            libraries[n_libraries] = argv[++i];
+            library_used[n_libraries++] = 0;
+        }
         else if (strcmp(argv[i], "--require") == 0 && i + 1 < argc) {
 #ifndef __MAYN__
             int *r;
@@ -326,6 +384,9 @@ int main(int argc, char **argv) {
 #else
         FILE *f = fopen(inputs[fidx], "rb");
         if (!f) { perror(inputs[fidx]); return 1; }
+#endif
+#ifdef __MAYN_MEX2__
+        ld_input_bytes = -1;
 #endif
         uint64_t magic = read_be(f, is64);
         if (magic != MOBJ_MAGIC) {
@@ -432,6 +493,21 @@ int main(int argc, char **argv) {
         }
 #ifndef MAYN_SHRAM_DAEMON
         fclose(f);
+        if (!err && fidx + 1 == n_inputs) {
+            int lib;
+            for (lib = 0; lib < n_libraries; lib++) {
+                int needed;
+                if (library_used[lib]) continue;
+                needed = library_needed(libraries[lib], is64, syms, sym_buckets, relocs, n_relocs);
+                if (needed < 0) { err = 1; break; }
+                if (needed) {
+                    if (n_inputs >= MAX_INPUTS) { fprintf(stderr, "maynix_ld: too many inputs\n"); err = 1; break; }
+                    library_used[lib] = 1;
+                    inputs[n_inputs++] = libraries[lib];
+                    break;
+                }
+            }
+        }
 #endif
     }
 

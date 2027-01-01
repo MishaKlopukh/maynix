@@ -55,16 +55,16 @@ int main(void) {
         else { port = -1; break; }
     }
     if (port < 0 || !unsafe) {
-        u_puts("usage: telnetd -U [-1] [-p port]\n-U explicitly enables an unauthenticated plaintext shell.\n");
+        puts("usage: telnetd -U [-1] [-p port]\n-U explicitly enables an unauthenticated plaintext shell.\n");
         return 1;
     }
     listener = m_socket(SOCK_STREAM);
     if (listener < 0) return 1;
     m_sock_cloexec(listener);
     if (m_bind(listener, port) < 0 || m_listen(listener) < 0) {
-        u_puts("telnetd: listen failed\n"); close(listener); return 1;
+        puts("telnetd: listen failed\n"); close(listener); return 1;
     }
-    u_printf("telnetd: listening on %d (unauthenticated)\n", port);
+    printf("telnetd: listening on %d (unauthenticated)\n", port);
     do {
         int master, pid, status = 0, done = 0;
         char buf[256];
@@ -110,19 +110,19 @@ int main(void) {
     int fd, ip, port = 23, rc = 0, raw = 0;
     char c;
     if (u_argc() < 2 || u_argc() > 3) {
-        u_puts("usage: telnet host [port]\nCtrl-] disconnects.\n"); return 1;
+        puts("usage: telnet host [port]\nCtrl-] disconnects.\n"); return 1;
     }
     if (u_argc() == 3) port = remote_port(u_argv(2));
     if (port < 0 || net_resolve(u_argv(1), &ip) < 0) {
-        u_puts("telnet: invalid host or port\n"); return 1;
+        puts("telnet: invalid host or port\n"); return 1;
     }
     fd = m_socket(SOCK_STREAM);
     if (fd < 0) return 1;
     if (m_connect(fd, ip, port) < 0) {
-        u_puts("telnet: connect failed\n"); close(fd); return 1;
+        puts("telnet: connect failed\n"); close(fd); return 1;
     }
     tn_init(&tn, 0);
-    u_puts("Connected. Ctrl-] disconnects.\n");
+    puts("Connected. Ctrl-] disconnects.\n");
     if (isatty(0)) { tty_ctl(1, 1); raw = 1; }
     while (1) {
         if (tn_receive(fd, 1, -1) < 0) break;

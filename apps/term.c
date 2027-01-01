@@ -970,9 +970,9 @@ static int drain_pty(int max_bytes) {
 
 int main(void) {
     int demo = 0;
-    int argc = sys_argc();
+    int argc = u_argc();
     if (argc > 1) {
-        char *a1 = (char *)sys_argv(1);
+        char *a1 = (char *)u_argv(1);
         if (a1 && a1[0] == '-' && a1[1] == 'd' && a1[2] == 0) demo = 1;
     }
 
@@ -1009,7 +1009,7 @@ int main(void) {
     if (!demo && argc > 1) {
         int i;
         for (i = 1; i < argc && n_av < 11; i++) {
-            av[n_av++] = (char *)sys_argv(i);
+            av[n_av++] = (char *)u_argv(i);
         }
     } else {
         av[n_av++] = "/bin/sh";

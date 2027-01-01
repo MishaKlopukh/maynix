@@ -10,4 +10,11 @@ int drv_fpu_sub(int a, int b);
 int drv_fpu_mul(int a, int b);
 int drv_fpu_div(int a, int b);
 
+int soft_fpu_itof(int x);
+int soft_fpu_ftoi(int f);
+int soft_fpu_add(int a, int b);
+int soft_fpu_sub(int a, int b);
+int soft_fpu_mul(int a, int b);
+int soft_fpu_div(int a, int b);
+
 #endif

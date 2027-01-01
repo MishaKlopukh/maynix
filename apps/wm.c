@@ -7,8 +7,8 @@
 
 int main(void) {
     int interactive = 0;
-    if (sys_argc() >= 2) {
-        const char *a = (const char *)sys_argv(1);
+    if (u_argc() >= 2) {
+        const char *a = (const char *)u_argv(1);
         if (a && a[0] == '-' && a[1] == 'i' && a[2] == 0) interactive = 1;
     }
 
@@ -18,9 +18,9 @@ int main(void) {
 
     if (!interactive) {
         puts("wm: ");
-        putint(wm->w);
+        u_putint(wm->w);
         putchar('x');
-        putint(wm->h);
+        u_putint(wm->h);
         puts(" pure WM server (run 'mde' for desktop environment)\n");
         return 0;
     }

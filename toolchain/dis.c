@@ -11,27 +11,27 @@
 static void dis_puthex(int v) {
     char hex[16];
     int n = 0;
-    u_puts("0x");
-    if (v == 0) { u_putc('0'); return; }
+    puts("0x");
+    if (v == 0) { putchar('0'); return; }
     while (v != 0 && n < 16) {
         int d = v & 15;
         hex[n++] = (d < 10) ? ('0' + d) : ('a' + d - 10);
         v = (v >> 4) & 0x0FFFFFFF;
     }
-    while (n > 0) u_putc(hex[--n]);
+    while (n > 0) putchar(hex[--n]);
 }
 
 int main(void) {
-    if (u_argc() < 2) { u_puts("usage: dis <bin>\n"); return 1; }
+    if (u_argc() < 2) { puts("usage: dis <bin>\n"); return 1; }
     const char *path = u_argv(1);
     int fd = open(path, O_RDONLY);
-    if (fd < 0) { u_puts("dis: not a MEXE binary\n"); return 1; }
+    if (fd < 0) { puts("dis: not a MEXE binary\n"); return 1; }
     int img[36];
     int rd = read(fd, (char *)img, 36);
     close(fd);
     if (rd < MEXE_HDR_WORDS ||
         (img[0] != MEXE_MAGIC && img[0] != MEXE_MAGIC_SH && img[0] != MEXE_MAGIC_RES)) {
-        u_puts("dis: bad magic\n");
+        puts("dis: bad magic\n");
         return 1;
     }
     int arch = img[1];
@@ -42,9 +42,9 @@ int main(void) {
         off = img[4];
         if (off >= rd) off = MEXE_HDR_WORDS;
     }
-    u_puts("MEXE"); u_putint(arch);
-    u_puts(" entry=+"); u_putint(entry);
-    u_puts(" words="); u_putint(nwords); u_putc('\n');
+    puts("MEXE"); u_putint(arch);
+    puts(" entry=+"); u_putint(entry);
+    puts(" words="); u_putint(nwords); putchar('\n');
 
     int lim = rd - off;
     if (nwords < lim) lim = nwords;
@@ -52,7 +52,7 @@ int main(void) {
     int i = 0;
     while (i < lim) {
         int w = img[off + i];
-        u_puts("  +"); u_putint(i); u_puts(": ");
+        puts("  +"); u_putint(i); puts(": ");
         int swi = (arch == 64) ? ((w >> 63) & 1) : ((w >> 31) & 1);
         int drs = (arch == 64) ? ((w >> 60) & 7) : ((w >> 28) & 7);
         int srs = (arch == 64) ? ((w >> 57) & 7) : ((w >> 25) & 7);
@@ -60,18 +60,18 @@ int main(void) {
         if (swi) {
             int dst = (arch == 64) ? ((w >> 32) & 0xFFFFFF) : ((w >> 12) & 0xFFF);
             int src = (arch == 64) ? (w & 0xFFFFFFFF) : (w & 0xFFF);
-            u_puts(lit ? "SWI #" : "SWI ");
-            if (srs) { u_puts("R"); u_putint((~srs) & 7); u_putc('+'); }
-            u_putint(src); u_puts(" ~> ");
-            if (drs) { u_puts("R"); u_putint((~drs) & 7); u_putc('+'); }
-            u_putint(dst); u_putc('\n');
+            puts(lit ? "SWI #" : "SWI ");
+            if (srs) { puts("R"); u_putint((~srs) & 7); putchar('+'); }
+            u_putint(src); puts(" ~> ");
+            if (drs) { puts("R"); u_putint((~drs) & 7); putchar('+'); }
+            u_putint(dst); putchar('\n');
             i++;
         } else {
             int dst = w & 0xFFFFFF;
             int src = (i + 1 < lim) ? img[off + i + 1] : 0;
-            u_puts(lit ? "DWI #" : "DWI ");
-            dis_puthex(src); u_puts(" ~> ");
-            dis_puthex(dst); u_putc('\n');
+            puts(lit ? "DWI #" : "DWI ");
+            dis_puthex(src); puts(" ~> ");
+            dis_puthex(dst); putchar('\n');
             i += 2;
         }
     }
