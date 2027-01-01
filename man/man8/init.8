@@ -1,0 +1,28 @@
+.TH INIT 8
+.SH NAME
+init - boot and service supervisor (PID 0)
+.SH DESCRIPTION
+Runs /etc/rc once, starts services for the selected boot profile, reaps
+children, and respawns the console shell. /etc/init.conf selects auto,
+console, gui, or rescue. Auto selects gui when display and input are present.
+Rescue skips /etc/rc and all automatic services.
+.PP
+/etc/services.conf lines contain name, profiles, restart policy, absolute
+executable, and arguments. Profiles: off, all, console, gui, console,gui.
+Restart policies: never, failure, always. Commands run directly without
+shell expansion. SSH and Telnet ship off; wm is enabled for gui.
+.PP
+An optional priority=high, priority=normal, or priority=low field precedes
+the executable. Normal is the default; wm ships with high priority.
+.PP
+Services read /dev/null and append output to /tmp/NAME.log. Restart backoff
+is 1 to 32 million cycles, doubling until capped. A run of 60 million cycles
+resets backoff. Stop cleans up the entire inherited service group, allowing
+5 million cycles after SIGTERM before SIGKILL.
+.PP
+halt/poweroff request shutdown through init: stop services and other
+processes, reap children, sync the filesystem, then halt.
+.SH FILES
+/etc/init.conf, /etc/services.conf, /etc/rc, /tmp/NAME.log
+.SH SEE ALSO
+svc(8), sh(1), wm(1), sshd(8), telnetd(8)

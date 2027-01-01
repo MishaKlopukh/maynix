@@ -61,16 +61,16 @@ $(BUILD)/mkdisk: tools/mkdisk.c | $(BUILD)
 $(BUILD)/mfs3: tools/mfs3.c | $(BUILD)
 	$(HOST_CC) -o $@ $<
 
-$(BUILD)/ssh_provision: tools/ssh_provision.c libc/crypto.c include/libc/crypto.h | $(BUILD)
+$(BUILD)/ssh_provision: tools/ssh_provision.c libc/crypto.c libc/crypto_x25519.h include/libc/crypto.h | $(BUILD)
 	$(HOST_CC) -o $@ $<
 
-$(BUILD)/ssh_host: tests/ssh_host.c tests/remote_host.h user/remote.h user/ssh.c user/ssh_transport.h user/ssh_crypto.h libc/crypto.c | $(BUILD)
+$(BUILD)/ssh_host: tests/ssh_host.c tests/remote_host.h user/remote.h user/ssh.c user/ssh_transport.h user/ssh_crypto.h libc/crypto.c libc/crypto_x25519.h | $(BUILD)
 	$(HOST_CC) -Wno-unused-function -Wno-sign-compare -o $@ $<
 
-$(BUILD)/sshd_host: tests/ssh_host.c tests/remote_host.h user/remote.h user/ssh.c user/ssh_transport.h user/ssh_crypto.h libc/crypto.c | $(BUILD)
+$(BUILD)/sshd_host: tests/ssh_host.c tests/remote_host.h user/remote.h user/ssh.c user/ssh_transport.h user/ssh_crypto.h libc/crypto.c libc/crypto_x25519.h | $(BUILD)
 	$(HOST_CC) -Wno-unused-function -Wno-sign-compare -DCMD_SSHD=1 -o $@ $<
 
-$(BUILD)/test_ssh_crypto: tests/ssh_crypto_host.c user/ssh_crypto.h libc/crypto.c | $(BUILD)
+$(BUILD)/test_ssh_crypto: tests/ssh_crypto_host.c user/ssh_crypto.h libc/crypto.c libc/crypto_x25519.h | $(BUILD)
 	$(HOST_CC) -Wno-unused-function -o $@ $<
 
 .PHONY: test-remote-proto test-remote-host test-remote-guest
@@ -141,6 +141,11 @@ $(OBJ)/%.32.mo: %.c $(HDRS) $(CC_MAYN) | $(OBJ)
 	@mkdir -p $(dir $@)
 	$(CC_MAYN) -m32 -O2 -c -Iinclude/libc -Iinclude/maynix -o $@ $<
 
+# Keep the 32-bit kernel below the stage-2 loader's 0xF800 limit.
+# O1 avoids code growth from leaf inlining in this large dispatch unit.
+$(OBJ)/kernel/syscall.32.mo: kernel/syscall.c $(HDRS) $(CC_MAYN) | $(OBJ)
+	$(CC_MAYN) -m32 -O1 -c -Iinclude/libc -Iinclude/maynix -o $@ $<
+
 $(OBJ)/drivers/math_soft.64.mo: drivers/math_soft.c $(HDRS) $(CC_MAYN) | $(OBJ)
 	$(CC_MAYN) -m64 -mfpu=soft -O2 -c -Iinclude/libc -Iinclude/maynix -o $@ $<
 
@@ -163,7 +168,7 @@ GAMES32 := $(patsubst %,$(BUILD)/game_%32.mexe,$(GAMES))
 BINS_TOOLS := ls cat wc grep head tail cp mv rm mkdir touch stat chmod ln mkfifo fsck hexdump diff sort uniq echo man troff lshw
 SYS_TOOLS  := uname dmesg free df lsmem lstiles ps cores preempt hwbench smpbench schedtest kfstest
 NET_TOOLS  := ifconfig arp ping nc httpget nettest
-ALL_USER_BINS := init proccheck orphancheck $(BINS_TOOLS) $(SYS_TOOLS) $(NET_TOOLS) telnet telnetd ssh sshd curl vi dis make mdb
+ALL_USER_BINS := cryptobench init svc proccheck orphancheck $(BINS_TOOLS) $(SYS_TOOLS) $(NET_TOOLS) telnet telnetd ssh sshd curl vi dis make mdb
 BINS64 := $(patsubst %,$(BUILD)/bin_%64.mexe,$(ALL_USER_BINS))
 BINS32 := $(patsubst %,$(BUILD)/bin_%32.mexe,$(ALL_USER_BINS))
 
@@ -190,16 +195,20 @@ $(foreach t,$(BINS_TOOLS),$(eval $(call BIN_RULE,$(t),user/bins.c,-DCMD_$(shell 
 $(foreach t,$(SYS_TOOLS),$(eval $(call BIN_RULE,$(t),user/sysutils.c,-DCMD_$(shell echo $(t) | tr a-z A-Z)=1)))
 $(foreach t,$(NET_TOOLS),$(eval $(call BIN_RULE,$(t),user/netutils.c,-DCMD_$(shell echo $(t) | tr a-z A-Z)=1)))
 $(eval $(call BIN_RULE,init,user/init.c,))
+$(eval $(call BIN_RULE,svc,user/svc.c,))
+$(eval $(call BIN_RULE,svcfixture,tests/svcfixture.c,))
 $(eval $(call BIN_RULE,proccheck,user/proccheck.c,))
 $(eval $(call BIN_RULE,orphancheck,user/orphancheck.c,))
 $(eval $(call BIN_RULE,curl,user/curl.c,))
+$(eval $(call BIN_RULE,cryptobench,user/cryptobench.c,))
+$(BUILD)/bin_cryptobench64.mexe $(BUILD)/bin_cryptobench32.mexe: tests/tls_bench_fixture.h libc/tls.c libc/crypto.c libc/crypto_x25519.h include/libc/crypto.h
 $(eval $(call BIN_RULE,telnet,user/telnet.c,))
 $(eval $(call BIN_RULE,telnetd,user/telnet.c,-DCMD_TELNETD=1))
 $(eval $(call BIN_RULE,ssh,user/ssh.c,))
 $(eval $(call BIN_RULE,sshd,user/ssh.c,-DCMD_SSHD=1))
 $(eval $(call BIN_RULE,remotecheck,tests/remotecheck.c,))
 
-$(BUILD)/bin_ssh64.mexe $(BUILD)/bin_ssh32.mexe $(BUILD)/bin_sshd64.mexe $(BUILD)/bin_sshd32.mexe: libc/crypto.c
+$(BUILD)/bin_ssh64.mexe $(BUILD)/bin_ssh32.mexe $(BUILD)/bin_sshd64.mexe $(BUILD)/bin_sshd32.mexe: libc/crypto.c libc/crypto_x25519.h
 $(eval $(call BIN_RULE,vi,user/vi.c,))
 $(eval $(call BIN_RULE,dis,toolchain/dis.c,))
 $(eval $(call BIN_RULE,make,user/make.c,))
@@ -258,7 +267,9 @@ $(BUILD)/rootfs/sbin/%: $(BUILD)/bin_%64.mexe | $(BUILD)/rootfs/sbin
 	cp $< $@
 
 # Build rootfs directory with all files - Dynamic approach
-$(BUILD)/rootfs-built: | $(BUILD)/rootfs
+ROOTFS_FILES := $(shell find rootfs -type f ! -name '.DS_Store')
+
+$(BUILD)/rootfs-built: $(ROOTFS_FILES) | $(BUILD)/rootfs
 	# Create basic directory structure
 	mkdir -p $(BUILD)/rootfs/etc $(BUILD)/rootfs/src $(BUILD)/rootfs/bin $(BUILD)/rootfs/sbin $(BUILD)/rootfs/dev $(BUILD)/rootfs/tmp $(BUILD)/rootfs/usr
 	# Copy existing files from rootfs to build rootfs (no hardcoded content)
@@ -267,7 +278,7 @@ $(BUILD)/rootfs-built: | $(BUILD)/rootfs
 
 # Build target for bundling all required files in a rootfs directory structure
 
-build/rootfs_mayn64: $(BUILD)/mkdisk $(GAMES64) $(BINS64) $(BUILD)/rootfs-built
+build/rootfs_mayn64: $(BUILD)/mkdisk $(GAMES64) $(BINS64) $(BUILD)/rootfs-built $(MAN_FILES)
 	@mkdir -p build/rootfs_mayn64
 	rm -f build/rootfs_mayn64/stage2_64.bin build/rootfs_mayn64/maynix64.bin
 	# Copy binaries to rootfs directory structure
@@ -288,7 +299,7 @@ build/rootfs_mayn64: $(BUILD)/mkdisk $(GAMES64) $(BINS64) $(BUILD)/rootfs-built
 	for f in $(BUILD)/bin_*64.mexe; do \
 		if [ -f "$$f" ]; then \
 			bin_name=$$(basename "$$f" | sed 's/^bin_//; s/64\.mexe$$//'); \
-			if [ "$$bin_name" != "init" ] && [ "$$bin_name" != "proccheck" ] && [ "$$bin_name" != "orphancheck" ]; then \
+			if [ "$$bin_name" != "init" ] && [ "$$bin_name" != "proccheck" ] && [ "$$bin_name" != "orphancheck" ] && [ "$$bin_name" != "svcfixture" ]; then \
 				cp "$$f" "build/rootfs_mayn64/bin/$$bin_name"; \
 			fi; \
 		fi; \
@@ -342,8 +353,10 @@ build/rootfs_mayn64: $(BUILD)/mkdisk $(GAMES64) $(BINS64) $(BUILD)/rootfs-built
 	find rootfs -type f \( -name '*.c' -o -name '*.h' -o -name '*.masm' -o -name '*.s' \) -print | while IFS= read -r f; do \
 		rel="$${f#rootfs/}"; printf 'bytes /%s\n' "$$rel"; \
 	done >> build/rootfs_mayn64/.mfsmeta
+	rm -f build/rootfs_mayn64/bin/svcfixture
+	touch $@
 
-build/rootfs_mayn32: $(BUILD)/mkdisk $(GAMES32) $(BINS32) $(BUILD)/rootfs-built
+build/rootfs_mayn32: $(BUILD)/mkdisk $(GAMES32) $(BINS32) $(BUILD)/rootfs-built $(MAN_FILES)
 	@mkdir -p build/rootfs_mayn32
 	rm -f build/rootfs_mayn32/stage2_32.bin build/rootfs_mayn32/maynix32.bin
 	# Copy binaries to rootfs directory structure
@@ -364,7 +377,7 @@ build/rootfs_mayn32: $(BUILD)/mkdisk $(GAMES32) $(BINS32) $(BUILD)/rootfs-built
 	for f in $(BUILD)/bin_*32.mexe; do \
 		if [ -f "$$f" ]; then \
 			bin_name=$$(basename "$$f" | sed 's/^bin_//; s/32\.mexe$$//'); \
-			if [ "$$bin_name" != "init" ] && [ "$$bin_name" != "proccheck" ] && [ "$$bin_name" != "orphancheck" ]; then \
+			if [ "$$bin_name" != "init" ] && [ "$$bin_name" != "proccheck" ] && [ "$$bin_name" != "orphancheck" ] && [ "$$bin_name" != "svcfixture" ]; then \
 				cp "$$f" "build/rootfs_mayn32/bin/$$bin_name"; \
 			fi; \
 		fi; \
@@ -418,6 +431,8 @@ build/rootfs_mayn32: $(BUILD)/mkdisk $(GAMES32) $(BINS32) $(BUILD)/rootfs-built
 	find rootfs -type f \( -name '*.c' -o -name '*.h' -o -name '*.masm' -o -name '*.s' \) -print | while IFS= read -r f; do \
 		rel="$${f#rootfs/}"; printf 'bytes /%s\n' "$$rel"; \
 	done >> build/rootfs_mayn32/.mfsmeta
+	rm -f build/rootfs_mayn32/bin/svcfixture
+	touch $@
 
 # Final disk image targets using the new rootfs structure
 $(BUILD)/maynix64.img $(BUILD)/remote64.img: $(BUILD)/mkdisk $(BUILD)/stage2_64.bin $(BUILD)/maynix64.bin build/rootfs_mayn64
@@ -464,7 +479,7 @@ $(BUILD)/game_%32.mexe: apps/%.c $(HDRS) $(SH_LIB_OBJS32) $(CC_MAYN) $(LD_MAYN) 
 	$(CC_MAYN) -m32 -O2 -c --mexe -Iinclude/libc -Iinclude/maynix -o $(OBJ)/apps/$*.32.mo $<
 	$(LD_MAYN) -32 -f mexe --org 0x600000 --entry _mexe_entry -o $@ $(OBJ)/apps/$*.32.mo $(SH_LIB_ARGS32)
 
-SMALLWEB_HDRS := apps/smallweb_core.h apps/sw_proto.h apps/smallweb_page.h include/libc/crypto.h libc/crypto.c include/libc/tls.h libc/tls.c
+SMALLWEB_HDRS := apps/smallweb_core.h apps/sw_proto.h apps/smallweb_page.h include/libc/crypto.h libc/crypto.c libc/crypto_x25519.h include/libc/tls.h libc/tls.c
 $(BUILD)/game_smallweb64.mexe $(BUILD)/game_smallweb32.mexe $(BUILD)/game_smallweb-tui64.mexe $(BUILD)/game_smallweb-tui32.mexe: $(SMALLWEB_HDRS)
 
 $(BUILD)/game_smallweb64.mexe $(BUILD)/game_smallweb-tui64.mexe: $(BUILD)/game_%64.mexe: apps/%.c $(HDRS) $(SH_LIB_OBJS64) $(CC_MAYN) $(LD_MAYN) | $(OBJ)
@@ -475,8 +490,8 @@ $(BUILD)/game_smallweb32.mexe $(BUILD)/game_smallweb-tui32.mexe: $(BUILD)/game_%
 	$(CC_MAYN) -m32 -O2 -c --mexe -Iinclude/libc -Iinclude/maynix -o $(OBJ)/apps/$*.32.mo $<
 	$(LD_MAYN) -32 -f mexe --org 0x600000 --entry _mexe_entry -o $@ $(OBJ)/apps/$*.32.mo $(SH_LIB_ARGS32)
 
-$(BUILD)/game_browser64.mexe $(BUILD)/game_browser32.mexe: apps/browser_page.h include/libc/crypto.h libc/crypto.c include/libc/tls.h libc/tls.c
-$(BUILD)/bin_curl64.mexe $(BUILD)/bin_curl32.mexe: user/curl_http.h include/libc/crypto.h libc/crypto.c include/libc/tls.h libc/tls.c
+$(BUILD)/game_browser64.mexe $(BUILD)/game_browser32.mexe: apps/browser_page.h include/libc/crypto.h libc/crypto.c libc/crypto_x25519.h include/libc/tls.h libc/tls.c
+$(BUILD)/bin_curl64.mexe $(BUILD)/bin_curl32.mexe: user/curl_http.h include/libc/crypto.h libc/crypto.c libc/crypto_x25519.h include/libc/tls.h libc/tls.c
 
 # Bootable 2-Stage Disk Images (Stage-2 + Pure SMP Kernel + MFS3 + /bin Tools/Apps + All Sources/Headers)
 $(BUILD)/remote64.img: $(BUILD)/bin_remotecheck64.mexe
@@ -503,10 +518,10 @@ run32: all
 	$(EMU32) --cfg $(EMU32_CFG) -B $(BUILD)/maynix32.img -c 0:$(BUILD)/stage1_32.bin
 
 run-gui: all
-	printf 'wm -i\nhalt\n' | $(EMU64) --cfg $(EMU64_CFG) -G -B $(BUILD)/maynix64.img -c 0:$(BUILD)/stage1_64.bin
+	$(EMU64) --cfg $(EMU64_CFG) -G -B $(BUILD)/maynix64.img -c 0:$(BUILD)/stage1_64.bin
 
 run-gui32: all
-	printf 'wm -i\nhalt\n' | $(EMU32) --cfg $(EMU32_CFG) -G -B $(BUILD)/maynix32.img -c 0:$(BUILD)/stage1_32.bin
+	$(EMU32) --cfg $(EMU32_CFG) -G -B $(BUILD)/maynix32.img -c 0:$(BUILD)/stage1_32.bin
 
 run-wm: run-gui
 
@@ -716,3 +731,10 @@ test: test-apps test-mfs test-dma test-emu test-sh test-net test-rtl test-mdb te
 
 clean:
 	rm -rf $(BUILD)
+
+.PHONY: test-init test-supervisor
+test-init: all
+	sh tools/test_init.sh
+
+test-supervisor: all $(BUILD)/bin_svcfixture64.mexe $(BUILD)/bin_svcfixture32.mexe
+	sh tools/test_supervisor.sh

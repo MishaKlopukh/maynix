@@ -7,6 +7,7 @@ test_dir=$(mktemp -d "${TMPDIR:-/tmp}/maynix-browser.XXXXXX")
 trap 'rm -rf "$test_dir"' EXIT
 
 cat > "$test_dir/commands" <<'EOF'
+browser --test-loader
 browser -d
 browser -d file:///etc/browser.html
 browser -d http://10.0.2.3/
@@ -33,7 +34,7 @@ for bits in 64 32; do
         < "$test_dir/commands" > "$log" 2>&1
 
     for expected in \
-        'Welcome to Maynix Web' 'Keyboard' 'Hello from MAYN Virtual Network!' \
+        'browser: loader cancellation PASS' 'Welcome to Maynix Web' 'Keyboard' 'Hello from MAYN Virtual Network!' \
         'unsupported:1' 'missing:1' 'Cannot open local file' 'MAYNIX halted'; do
         if ! grep -Fq "$expected" "$log"; then
             cat "$log"

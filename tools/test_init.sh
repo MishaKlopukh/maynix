@@ -6,7 +6,7 @@ make build/maynix64.img build/maynix32.img
 {
   i=0
   while [ "$i" -lt 24 ]; do
-    printf 'proccheck\nexit\n'
+    printf '/sbin/proccheck\nexit\n'
     sleep 0.05
     i=$((i + 1))
   done
@@ -21,14 +21,14 @@ grep -q 'init: /etc/rc completed' build/init64-test.log
 [ "$(grep -c 'init: /etc/rc completed' build/init64-test.log)" -eq 1 ]
 [ "$(grep -c 'init-rc-once' build/init64-test.log)" -eq 1 ]
 
-printf 'proccheck\nexit\necho INIT-RESPAWN-32\nhalt\n' \
+printf '/sbin/proccheck\nexit\necho INIT-RESPAWN-32\nhalt\n' \
   | ../build/mayn32_soc_emu --cfg emu32.conf --max-cycles 100000000 \
       -B build/maynix32.img -c 0:build/stage1_32.bin > build/init32-test.log 2>&1
 grep -q 'non-child wait rejected' build/init32-test.log
 grep -q 'INIT-RESPAWN-32' build/init32-test.log
 
 sed 's/N_CORES=4/N_CORES=1/' emu32.conf > build/emu32-1core.conf
-printf 'proccheck\nexit\necho ORPHAN-RESPAWN-32\nhalt\n' \
+printf '/sbin/proccheck\nexit\necho ORPHAN-RESPAWN-32\nhalt\n' \
   | ../build/mayn32_soc_emu --cfg build/emu32-1core.conf --max-cycles 100000000 \
       -B build/maynix32.img -c 0:build/stage1_32.bin > build/init32-1core-test.log 2>&1
 grep -q 'non-child wait rejected' build/init32-1core-test.log

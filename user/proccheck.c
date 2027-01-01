@@ -3,7 +3,7 @@
 #include "../include/libc/wait.h"
 
 int main(void) {
-    char *av[2] = { "/bin/orphancheck", (char *)0 };
+    char *av[2] = { "/sbin/orphancheck", (char *)0 };
     int child = spawn(av[0], av, SPAWN_PREEMPT | SPAWN_NOWAIT);
     if (child < 0) {
         puts("proccheck: orphan spawn failed "); u_putint(child); putchar('\n'); return 3;

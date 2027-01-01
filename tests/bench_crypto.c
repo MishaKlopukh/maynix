@@ -23,5 +23,11 @@ int main(void) {
                (double)iterations * sizeof(data) / (1024 * 1024) /
                ((double)(clock() - start) / CLOCKS_PER_SEC));
     }
+    {
+        clock_t start = clock();
+        for (i = 0; i < 200; i++) crypto_x25519_base(tag, key);
+        printf("X25519: %.3f ms/operation\n",
+               (double)(clock() - start) * 1000 / CLOCKS_PER_SEC / 200);
+    }
     return 0;
 }

@@ -13,7 +13,7 @@ Bare hostnames imply http://; absolute paths imply file://.
 Examples: browser http://10.0.2.3/ or browser file:///etc/browser.html
 .PP
 Click the address bar or press Ctrl+L to replace the URL, then Enter.
-Escape cancels address editing. The toolbar buttons <, >, R and H
+Escape cancels an active page load, or leaves address editing. The toolbar buttons <, >, R and H
 navigate back, forward, reload and home. Click blue underlined links,
 or press Tab to select a link and Enter to follow it.
 .PP
@@ -36,8 +36,9 @@ verification. HTTP error/redirect bodies are displayed with a status
 message. Supports 8191 source characters, 16 links, and 8 successful
 history entries. Oversize pages are truncated. Text outside ASCII
 displays as '?'. URL fragments are removed, navigating to the top of
-the page. Network loads wait for the existing kernel DNS/TCP read
-timeouts. Other windows on the same desktop wait while the browser is
-loading.
+the page. HTTP/HTTPS loads run in a separately scheduled loader process.
+The browser continues handling input and redraws while loading. Navigating
+elsewhere or closing the window cancels the loader. Network operations
+retain the existing kernel DNS/TCP read timeouts.
 .SH SEE ALSO
 curl(1), httpget(1), ifconfig(1), mde(1), wm(1), net(2), tls(3), crypto(3)

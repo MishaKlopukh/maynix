@@ -7,7 +7,8 @@ sshd [-v] [-1] [-p port] [-h key] [-a authorized-pin] [-P password-record]
 .fi
 .SH DESCRIPTION
 Runs in the foreground on port 22, one authenticated root session at a
-time. -1 serves once. -v prints stages. Never started automatically.
+time. -1 serves once. -v prints stages. Disabled at boot by default;
+use svc start sshd or enable its profile in /etc/services.conf.
 Default files are /etc/ssh.key, /etc/ssh.auth and /etc/ssh.pass.
 Credentials must be root-owned regular mode 0600 files. Missing keys,
 credentials, or healthy cryptographic randomness disable the server.

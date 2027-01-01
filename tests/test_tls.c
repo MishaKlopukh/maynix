@@ -253,7 +253,43 @@ static void test_crypto_streaming(void) {
     printf("PASS SHA256 streaming/carry and ChaCha20 counter wrap/in-place\n");
 }
 
+/* Compare streamed AEAD authentication with the RFC padded message layout. */
+static void test_aead_padding(void) {
+    static unsigned char msg[4097], ct[4097], rt[4097], mac[4176];
+    unsigned char key[32], nonce[12] = {0}, aad[33], otk[64], tag[16], expected[16];
+    int lengths[10] = {0, 1, 15, 16, 17, 63, 64, 65, 4096, 4097};
+    int i, j, a, k, n, len;
+    for (i = 0; i < 32; i++) key[i] = (unsigned char)(i * 7 + 1);
+    for (i = 0; i < 33; i++) aad[i] = (unsigned char)i;
+    for (i = 0; i < 4097; i++) msg[i] = (unsigned char)(i * 13);
+    crypto_chacha20_block(key, 0, nonce, otk);
+    for (a = 0; a <= 33; a++) for (k = 0; k < 10; k++) {
+        len = lengths[k];
+        crypto_aead_encrypt(key, nonce, aad, a, msg, len, ct, tag);
+        n = 0;
+        for (i = 0; i < a; i++) mac[n++] = aad[i];
+        while (n & 15) mac[n++] = 0;
+        for (i = 0; i < len; i++) mac[n++] = ct[i];
+        while (n & 15) mac[n++] = 0;
+        for (j = 0; j < 16; j++) mac[n + j] = 0;
+        for (j = 0; j < 4; j++) {
+            mac[n + j] = (unsigned char)((unsigned int)a >> (8 * j));
+            mac[n + 8 + j] = (unsigned char)((unsigned int)len >> (8 * j));
+        }
+        crypto_poly1305_mac(otk, mac, n + 16, expected);
+        assert(memcmp(tag, expected, 16) == 0);
+        assert(crypto_aead_decrypt(key, nonce, aad, a, ct, len, tag, rt) == CRYPTO_OK);
+        assert(memcmp(msg, rt, (size_t)len) == 0);
+        tag[15] ^= 1;
+        memset(rt, 0xa5, sizeof(rt));
+        assert(crypto_aead_decrypt(key, nonce, aad, a, ct, len, tag, rt) == CRYPTO_ERR_BAD_MAC);
+        for (i = 0; i < 4097; i++) assert(rt[i] == 0xa5);
+    }
+    puts("PASS streamed AEAD padding boundaries and reject-before-decrypt");
+}
+
 int main(void) {
+    test_aead_padding();
     test_crypto_streaming();
     /* 1. SHA-256 ("abc") */
     unsigned char out32[32];

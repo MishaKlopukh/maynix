@@ -42,6 +42,7 @@
 typedef struct {
     int  magic;
     int  inited;
+    int  desktop_pid; /* sole hardware-input consumer when a desktop is live */
     int  w;
     int  h;
     int  bar_h;
@@ -59,6 +60,9 @@ typedef struct {
     int  win_h[WM_MAX_WINS];
     int  win_pid[WM_MAX_WINS];
     int  win_pending_ev[WM_MAX_WINS];
+    int  win_event_head[WM_MAX_WINS];
+    int  win_event_count[WM_MAX_WINS];
+    int  win_events[WM_MAX_WINS * 8];
     int  win_chrome_dirty[WM_MAX_WINS]; /* 0=clean, 1=full chrome+client, 2=titlebar only */
     int  zorder[WM_MAX_WINS];
     char win_title[WM_MAX_WINS * 20];
@@ -204,6 +208,7 @@ static wm_state_t *wm_ensure_init(void) {
         return wm;
     }
     wm->magic = WM_STATE_MAGIC;
+    wm->desktop_pid = 0;
     wm->panel_count = 0;
     wm->panel_title[0] = 0;
     wm_load_config(wm);
@@ -215,6 +220,8 @@ static wm_state_t *wm_ensure_init(void) {
         wm->win_used[i] = 0;
         wm->win_pid[i] = 0;
         wm->win_pending_ev[i] = 0;
+        wm->win_event_head[i] = 0;
+        wm->win_event_count[i] = 0;
         wm->win_chrome_dirty[i] = 0;
     }
     wm->zcount = 0;
@@ -589,6 +596,8 @@ static int wm_create(const char *title, int req_w, int req_h) {
     wm->win_used[wid] = 1;
     wm->win_pid[wid] = getpid();
     wm->win_pending_ev[wid] = 0;
+    wm->win_event_head[wid] = 0;
+    wm->win_event_count[wid] = 0;
     wm->win_chrome_dirty[wid] = 1;
     wm->win_w[wid] = req_w;
     wm->win_h[wid] = req_h;
@@ -753,6 +762,34 @@ static void wm_end_draw(int wid) {
     if (g_wmc_locked) { g_wmc_locked = 0; kstat(KSTAT_IRQ_UNMASK, 0, 0); }
 }
 
+/* Caller holds the WM lock. Keep slow clients from blocking desktop input. */
+static void wm_queue_event(wm_state_t *wm, int wid, int ev) {
+    if (!ev || wid < 0 || wid >= WM_MAX_WINS || !wm->win_used[wid]) return;
+    int count = wm->win_event_count[wid], head = wm->win_event_head[wid];
+    if ((ev >> 24) == WM_EV_CLOSE) {
+        wm->win_pending_ev[wid] = ev;
+        wm->win_event_count[wid] = 0;
+        return;
+    }
+    int last = wid * 8 + ((head + count - 1) & 7);
+    if (count && (ev >> 24) == WM_EV_MOUSE_MOVE && (wm->win_events[last] >> 24) == WM_EV_MOUSE_MOVE) {
+        wm->win_events[last] = ev;
+    } else if (count < 8) {
+        wm->win_events[wid * 8 + ((head + count) & 7)] = ev;
+        wm->win_event_count[wid] = count + 1;
+    }
+}
+static int wm_queued_event(wm_state_t *wm, int wid) {
+    if (!wm->win_event_count[wid]) return 0;
+    int head = wm->win_event_head[wid];
+    int ev = wm->win_events[wid * 8 + head];
+    wm->win_event_head[wid] = (head + 1) & 7;
+    wm->win_event_count[wid]--;
+    return ev;
+}
+static int wm_desktop_active(wm_state_t *wm) {
+    return wm->desktop_pid > 0 && kill(wm->desktop_pid, 0) == 0;
+}
 static int wm_wait_event(int wid) {
     wm_state_t *wm = wm_ensure_init();
     if (wid < 0 || wid >= WM_MAX_WINS || !wm->win_used[wid]) return WM_EV_NONE;
@@ -764,6 +801,13 @@ static int wm_wait_event(int wid) {
             wm->win_pending_ev[wid] = 0;
             kstat(KSTAT_IRQ_UNMASK, 0, 0);
             return pev;
+        }
+        int queued = wm_queued_event(wm, wid);
+        if (queued) { kstat(KSTAT_IRQ_UNMASK, 0, 0); return queued; }
+        if (wm_desktop_active(wm)) {
+            kstat(KSTAT_IRQ_UNMASK, 0, 0);
+            usleep(4000);
+            continue;
         }
         int preempt = kstat(KSTAT_PREEMPT_ACTIVE, 0, 0);
         if (!preempt) {
@@ -798,6 +842,11 @@ static int wm_poll_event(int wid) {
         wm->win_pending_ev[wid] = 0;
         kstat(KSTAT_IRQ_UNMASK, 0, 0);
         return pev;
+    }
+    int queued = wm_queued_event(wm, wid);
+    if (queued || wm_desktop_active(wm)) {
+        kstat(KSTAT_IRQ_UNMASK, 0, 0);
+        return queued;
     }
     int preempt = kstat(KSTAT_PREEMPT_ACTIVE, 0, 0);
     if (!preempt || wid == wm->focus_wid) {

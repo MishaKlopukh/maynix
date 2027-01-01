@@ -288,11 +288,28 @@ static void m_draw(void) {
     gfx_present();
 }
 
+static void m_launch(const char *command) {
+    int pid = wm_spawn_ex(command, SPAWN_NOWAIT);
+    if (pid >= 0) return;
+    printf("mde: launch failed (%d): %s\n", pid, command);
+    gfx_rect(0, g_h - 24, g_w, 24, g_col_bg);
+    gfx_text(8, g_h - 18, "Cannot launch app; close an unused window and retry.",
+             rgb(255, 180, 120), g_col_bg);
+    gfx_present();
+}
+
 int main(void) {
     int demo = 0;
     if (u_argc() > 1) {
         char *a = (char *)u_argv(1);
         if (a && a[0] == '-' && a[1] == 'd') demo = 1;
+    }
+
+    if (!demo) {
+        /* A supervised restart has already stopped the previous group. */
+        kstat(KSTAT_IRQ_MASK, 0, 0);
+        wm_state()->inited = 0;
+        kstat(KSTAT_IRQ_UNMASK, 0, 0);
     }
 
     m_load_wm_conf();
@@ -320,8 +337,33 @@ int main(void) {
     }
     m_draw();
 
+    wm_state_t *wm = wm_ensure_init();
+    kstat(KSTAT_IRQ_MASK, 0, 0);
+    wm->desktop_pid = getpid();
+    kstat(KSTAT_IRQ_UNMASK, 0, 0);
+    int last_reap = ticks();
     while (1) {
-        int ev = ps2_wait();
+        if (((ticks() - last_reap) & 0x3FFFFFFF) >= 1000000) {
+            int child_status;
+            while (waitpid(-1, &child_status, WNOHANG) > 0) {}
+            last_reap = ticks();
+        }
+        /* One consumer routes input to windows. Racing the focused client for
+         * the hardware FIFO used to silently eat its keys and mouse clicks. */
+        kstat(KSTAT_IRQ_MASK, 0, 0);
+        wm_prune_dead(wm, 0);
+        int ev = wm_ps2_next(wm, 0);
+        int focus = wm->focus_wid;
+        int desktop_event = g_menu_open ||
+            (ev_type(ev) == EV_MOUSE_DOWN && ev_my(ev) < g_bar_h);
+        if (ev && ev_type(ev) != EV_QUIT && focus >= 0 && wm->win_used[focus] && !desktop_event) {
+            int out = wm_filter_client_event(wm, focus, ev);
+            wm_queue_event(wm, focus, out);
+            kstat(KSTAT_IRQ_UNMASK, 0, 0);
+            continue;
+        }
+        kstat(KSTAT_IRQ_UNMASK, 0, 0);
+        if (!ev) { usleep(4000); continue; }
         int et = ev_type(ev);
         if (et == EV_QUIT) break;
         if (et == EV_KEY_DOWN) {
@@ -352,7 +394,9 @@ int main(void) {
                 if (mx >= dx && mx < dx + mw && my >= dy && my < dy + mh) {
                     int idx = sdiv(my - dy - 4, 18);
                     if (idx >= 0 && idx < g_nmenu) {
-                        wm_spawn(&g_menu_cmd[idx * CMD_STRIDE]);
+                        m_draw();
+                        m_launch(&g_menu_cmd[idx * CMD_STRIDE]);
+                        continue;
                     }
                     m_draw();
                     continue;
@@ -374,13 +418,15 @@ int main(void) {
                 if (mx >= pstart && mx < apps_x) {
                     int bi = sdiv(mx - pstart, 48);
                     if (bi >= 0 && bi < g_npanel) {
-                        wm_spawn(&g_panel_cmd[bi * CMD_STRIDE]);
-                        m_draw();
+                        m_launch(&g_panel_cmd[bi * CMD_STRIDE]);
                     }
                 }
             }
         }
     }
+    kstat(KSTAT_IRQ_MASK, 0, 0);
+    wm->desktop_pid = 0;
+    kstat(KSTAT_IRQ_UNMASK, 0, 0);
     wm_panel_reset((const char *)0);
     return 0;
 }

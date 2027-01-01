@@ -1,0 +1,30 @@
+.TH SVC 8
+.SH NAME
+svc - control init-managed services
+.SH SYNOPSIS
+.nf
+svc [status [name]]
+svc start name
+svc stop name
+svc restart name
+svc priority name high|normal|low
+svc profile
+.fi
+.SH DESCRIPTION
+Root-only control of the boot supervisor. Status lists state, leader PID,
+start count, last raw wait status, boot profiles, and priority. Profile
+prints the selected boot profile.
+.PP
+Start, stop, and restart acknowledge a requested state; completion is
+asynchronous. Starting an already running service is a no-op. Stop cancels
+restarts and terminates the whole service group. Restart waits for the old
+group to exit before starting a replacement. Check status for progress.
+.PP
+Runtime actions do not alter boot configuration. Edit /etc/services.conf
+and reboot for persistent changes. Output is appended to /tmp/NAME.log.
+.PP
+Priority changes apply to the whole live service group and subsequent
+starts. New child processes inherit priority. The default is normal;
+the shipped desktop uses high. Scheduler aging prevents starvation.
+.SH SEE ALSO
+init(8), wm(1), sshd(8), telnetd(8)

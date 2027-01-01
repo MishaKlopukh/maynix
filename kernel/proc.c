@@ -110,6 +110,8 @@ int proc_stk_words(void) {
     return LRAM_STK_WORDS;
 }
 
+/* PID 0 retains its boot stack. Its unused first 0x800 words at 0x20000
+ * are reserved for the init RPC mailbox (SYS_SERVICE). */
 static int proc_stk_sh_off(int pid) {
     if (g_hw.shram_words >= 0x140000) return 0x20000 + pid * proc_stk_words();
     return 0x12000 + pid * 0x200;
@@ -577,7 +579,11 @@ void sched_tick(void) {
             if (cand >= span) cand = 0;
             if (pcb_rd_raw(cand, PCB_STATE) != PROC_RUNNABLE) continue;
             int eff = pcb_rd_raw(cand, PCB_PRIO);
-            if (pcb_rd_raw(cand, PCB_WAIT) >= 8 && eff > 0) eff--;
+            /* Age through every priority level, including LOW -> HIGH.
+             * A permanently runnable HIGH task must not starve init. */
+            int waited = pcb_rd_raw(cand, PCB_WAIT);
+            if (waited >= 16) eff = PRIO_HIGH;
+            else if (waited >= 8 && eff > PRIO_HIGH) eff--;
             if (eff < best_eff) { best_eff = eff; next = cand; found = 1; }
         }
         if (!found && pcb_rd_raw(cur, PCB_STATE) != PROC_RUNNABLE) {

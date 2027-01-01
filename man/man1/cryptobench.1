@@ -1,0 +1,17 @@
+.TH CRYPTOBENCH 1
+.SH NAME
+cryptobench - measure TLS primitive costs in MAYN cycles
+.SH SYNOPSIS
+cryptobench
+.SH DESCRIPTION
+Reports cycle counts for X25519 public-key generation, X25519 shared-secret
+calculation, SHA-256 of 4096 bytes, and ChaCha20-Poly1305 encryption of 4096
+bytes. Acquires available crypto hardware and reports whether it succeeded.
+Checks authenticated decryption before reporting PASS.
+.PP
+Uses fixed synthetic inputs. Results include scheduling overhead and depend
+on the emulator or hardware configuration. Compare runs with the same
+architecture, memory, core count, and workload. This is a primitive benchmark,
+not a measurement of DNS, network latency, or complete web page loading.
+.SH SEE ALSO
+browser(1), curl(1), crypto(3), tls(3)

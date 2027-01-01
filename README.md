@@ -1,5 +1,8 @@
 # MAYNIX 1.0
 
+For boot profiles, startup services, `svc` commands, clean shutdown, and
+emulator graphics configuration, see [Init and services](docs/INIT.md).
+
 This is the README for the MAYNIX operating system. The changes made to the build system are:
 
 ## Key Changes Made

@@ -2,7 +2,10 @@
 
 `telnet`, `telnetd`, `ssh`, and `sshd` are native userspace programs for
 MAYN32 and MAYN64. Daemons run in the foreground, serve one connection at a
-time, and are never started automatically. `-1` serves one connection and
+time, and are disabled at boot by default. `svc start sshd` or
+`svc start telnetd` starts one through init. To enable one persistently,
+change its boot profile from `off` in `/etc/services.conf`; see
+[INIT.md](INIT.md). `-1` serves one connection and
 returns to the shell. Use one foreground network daemon at a time: the
 existing network stack has six sockets and per-core protocol state.
 

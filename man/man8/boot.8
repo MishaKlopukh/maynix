@@ -19,6 +19,8 @@ Core 0 (BSP) initializes VMM, locks, syscalls, and copies its live
 LRAM kernel image into Cores 1..N-1 through their blocks in shared
 System Control Tile 0x380.
 Secondary cores enter smp_ap_main() and pull tasks from the SHRAM run
-queue. Core 0 auto-mounts MFS3 from disk LBA 256 and executes /bin/sh from MFS3 as init. The kernel halts when init exits.
+queue. Core 0 auto-mounts MFS3 from disk LBA 256 and executes /sbin/init
+as PID 0. Init runs /etc/rc, starts profile-selected services, and maintains
+the console shell. The kernel halts when init exits.
 .SH SEE ALSO
-sysadmin(8), mfs3(5), tiles(4)
+init(8), svc(8), sysadmin(8), mfs3(5), tiles(4)

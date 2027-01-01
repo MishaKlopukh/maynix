@@ -12,6 +12,19 @@ int main(void) {
         if (a && a[0] == '-' && a[1] == 'i' && a[2] == 0) interactive = 1;
     }
 
+    hwinfo_t hw;
+    hwinfo(&hw);
+    if (!hw.has_fb || (interactive && !hw.has_ps2)) {
+        puts("wm: graphics/input unavailable\n");
+        return 1;
+    }
+
+    if (interactive) {
+        /* The previous service group is gone before a supervised restart. */
+        kstat(KSTAT_IRQ_MASK, 0, 0);
+        wm_state()->inited = 0;
+        kstat(KSTAT_IRQ_UNMASK, 0, 0);
+    }
     wm_state_t *wm = wm_ensure_init();
     wm_draw_desktop_bg(wm, -1);
     gfx_present();

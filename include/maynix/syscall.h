@@ -104,6 +104,7 @@
 #define SYS_DEBUG      78
 #define SYS_GETRANDOM  79
 #define SYS_RES_LIST   80
+#define SYS_SERVICE    81
 
 /* Network opcodes (SYS_NET) */
 #define NET_OP_INFO      0
@@ -212,6 +213,7 @@ typedef struct {
 #define SPAWN_PREEMPT  2
 #define SPAWN_NOWAIT   4
 #define SPAWN_CORE0    8 /* keep a preemptive process on Core 0 */
+#define SPAWN_SERVICE 16 /* init only: group bits 8..15, priority (0..2) bits 16..17 */
 #define WNOHANG        1
 #define WUNTRACED      2
 

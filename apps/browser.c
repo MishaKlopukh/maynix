@@ -5,6 +5,12 @@
 
 #define BR_HISTORY 8
 static tls_conn_t g_tls;
+static int g_loader;
+static int g_load_record;
+static int g_load_history = -1;
+static int g_fetch_html;
+static char g_load_url[BR_URL];
+static char g_load_path[64];
 static char g_url[BR_URL];
 static char g_address[BR_URL];
 static char g_history[BR_HISTORY * BR_URL];
@@ -65,7 +71,7 @@ static int browser_fetch(const char *url) {
         close(fd); browser_status("Connection failed"); return -1;
     }
     if (use_tls) {
-        browser_status("TLS 1.3 handshake..."); browser_draw();
+        browser_status("TLS 1.3 handshake...");
         if (tls_connect(&g_tls, fd, host) != TLS_OK) {
             close(fd); browser_status("TLS handshake failed"); return -1;
         }
@@ -123,7 +129,7 @@ static int browser_fetch(const char *url) {
         browser_status("HTTP error or redirect (redirects are not followed)");
     } else browser_status("Done");
     br_copy(br_source, g_response + i + 4, BR_DOC);
-    br_parse(url, h);
+    g_fetch_html = h;
     if (total == BR_DOC + 1023 || br_len(g_response + i + 4) >= BR_DOC - 1)
         browser_status("Page truncated at browser size limit");
     return 0;
@@ -143,6 +149,85 @@ static void browser_home(void) {
     browser_status("Ready - Ctrl+L to enter a URL");
 }
 
+/* Workers never draw or touch the GUI process's document state. */
+static int browser_worker(const char *url, const char *path) {
+    char target[BR_URL];
+    int ok = -1, fd, n, pos = 0;
+    if (br_url("", url, target) < 0 ||
+        (!br_prefix(target, "http://") && !br_prefix(target, "https://")))
+        browser_status("Invalid network URL");
+    else ok = browser_fetch(target);
+    g_response[0] = ok < 0 ? 'E' : (g_fetch_html ? 'H' : 'T');
+    br_copy(g_response + 1, g_status, 96);
+    g_response[96] = 0;
+    br_copy(g_response + 97, ok < 0 ? "" : br_source, BR_DOC);
+    n = 98 + br_len(g_response + 97);
+    fd = open(path, O_WRONLY | O_CREAT | O_TRUNC);
+    if (fd < 0) return 1;
+    while (pos < n) {
+        int w = write(fd, g_response + pos, n - pos);
+        if (w <= 0) { close(fd); return 1; }
+        pos += w;
+    }
+    close(fd);
+    return 0;
+}
+
+static void browser_cancel(void) {
+    if (g_loader > 0) {
+        kill(g_loader, 9);
+        waitpid(g_loader, 0, 0);
+        g_loader = 0;
+    }
+    g_load_history = -1;
+    unlink(g_load_path);
+}
+
+static void browser_commit(const char *target, int record) {
+    int n;
+    br_copy(g_url, target, BR_URL); br_copy(g_address, target, BR_URL);
+    g_scroll = 0; g_focus = 0; g_replace = 0;
+    if (record) {
+        if (g_hist_pos >= 0 && br_same(target, &g_history[g_hist_pos * BR_URL])) return;
+        g_hist_count = g_hist_pos + 1;
+        if (g_hist_count == BR_HISTORY) {
+            for (n = 1; n < BR_HISTORY; n++)
+                br_copy(&g_history[(n - 1) * BR_URL], &g_history[n * BR_URL], BR_URL);
+            g_hist_count--;
+        }
+        g_hist_pos = g_hist_count++;
+        br_copy(&g_history[g_hist_pos * BR_URL], target, BR_URL);
+    }
+}
+
+/* Poll completion so input, redraws and window close remain responsive. */
+static int browser_loaded(void) {
+    int st = 0, fd, n, total = 0;
+    if (g_loader <= 0 || waitpid(g_loader, &st, WNOHANG) == 0) return 0;
+    g_loader = 0;
+    fd = open(g_load_path, O_RDONLY);
+    if (fd >= 0) {
+        while (total < BR_DOC + 98) {
+            n = read(fd, g_response + total, BR_DOC + 98 - total);
+            if (n <= 0) break;
+            total += n;
+        }
+        close(fd);
+    }
+    unlink(g_load_path);
+    if (st || total < 98 || g_response[total - 1] != 0 || g_response[96] != 0) {
+        browser_status("Page loader failed");
+    } else if (g_response[0] == 'H' || g_response[0] == 'T') {
+        br_copy(br_source, g_response + 97, BR_DOC);
+        br_parse(g_load_url, g_response[0] == 'H');
+        browser_commit(g_load_url, g_load_record);
+        if (g_load_history >= 0) g_hist_pos = g_load_history;
+        browser_status(g_response + 1);
+    } else browser_status(g_response + 1);
+    g_load_history = -1;
+    return 1;
+}
+
 static void browser_open(const char *ref, int record) {
     char target[BR_URL];
     int fd, n, total;
@@ -150,6 +235,7 @@ static void browser_open(const char *ref, int record) {
         browser_status("Use http://, https://, file:///path, or about:home");
         return;
     }
+    browser_cancel();
     browser_status("Loading..."); browser_draw();
     if (br_eq(target, "about:home")) browser_home();
     else if (br_prefix(target, "file://")) {
@@ -167,21 +253,19 @@ static void browser_open(const char *ref, int record) {
         br_parse(target, (n >= 5 && br_eq(target + n - 5, ".html")) ||
                          (n >= 4 && br_eq(target + n - 4, ".htm")));
         browser_status(total == BR_DOC - 1 ? "Page truncated at browser size limit" : "Done");
-    } else if (browser_fetch(target) < 0) return;
-    br_copy(g_url, target, BR_URL); br_copy(g_address, target, BR_URL);
-    g_scroll = 0; g_focus = 0; g_replace = 0;
-    if (record) {
-        if (g_hist_pos >= 0 && br_same(target, &g_history[g_hist_pos * BR_URL])) return;
-        g_hist_count = g_hist_pos + 1;
-        if (g_hist_count == BR_HISTORY) {
-            for (n = 1; n < BR_HISTORY; n++)
-                br_copy(&g_history[(n - 1) * BR_URL], &g_history[n * BR_URL], BR_URL);
-            g_hist_count--;
-        }
-        g_hist_pos = g_hist_count++;
-        br_copy(&g_history[g_hist_pos * BR_URL], target, BR_URL);
+    } else {
+        char *av[5];
+        br_copy(g_load_url, target, BR_URL);
+        g_load_record = record;
+        av[0] = "/bin/browser"; av[1] = "--fetch";
+        av[2] = g_load_url; av[3] = g_load_path; av[4] = 0;
+        g_loader = spawn(av[0], av, SPAWN_PREEMPT | SPAWN_NOWAIT | SPAWN_CORE0);
+        if (g_loader < 0) { g_loader = 0; browser_status("Cannot start page loader"); }
+        return;
     }
+    browser_commit(target, record);
 }
+
 
 /* One layout pass handles drawing, link hit testing, and resize reflow alike. */
 static int browser_layout(int paint, int hit_x, int hit_y) {
@@ -253,22 +337,44 @@ static void browser_history(int delta) {
     int pos = g_hist_pos + delta;
     if (pos < 0 || pos >= g_hist_count) return;
     browser_open(&g_history[pos * BR_URL], 0);
-    if (br_same(g_url, &g_history[pos * BR_URL])) g_hist_pos = pos;
+    if (g_loader > 0) g_load_history = pos;
+    else if (br_same(g_url, &g_history[pos * BR_URL])) g_hist_pos = pos;
 }
 
 int main(void) {
-    int demo = 0, i;
+    int demo = 0, cancel_test = 0, i;
     const char *initial = "about:home";
+    if (u_argc() == 4 && br_eq((const char *)u_argv(1), "--fetch"))
+        return browser_worker((const char *)u_argv(2), (const char *)u_argv(3));
+    br_copy(g_load_path, "/tmp/browser-", 64);
+    {
+        int pid = getpid(), n = 13, j;
+        /* Fixed-width decimal PID keeps concurrent browsers' files separate. */
+        for (j = 9; j >= 0; j--) { g_load_path[n + j] = '0' + pid % 10; pid /= 10; }
+        g_load_path[n + 10] = 0;
+    }
     for (i = 1; i < u_argc(); i++) {
         const char *arg = (const char *)u_argv(i);
         if (br_eq(arg, "-d")) demo = 1;
+        else if (br_eq(arg, "--test-loader")) { demo = 1; cancel_test = 1; }
         else initial = arg;
     }
     g_wid = wm_create("Maynix Web", 560, 390);
     if (g_wid < 0) return 1;
-    browser_open(initial, 1);
+    if (cancel_test) {
+        int child, st;
+        browser_open("http://10.0.2.3/", 1);
+        child = g_loader;
+        browser_open("about:home", 1);
+        if (child <= 0 || g_loader || g_hist_count != 1 || waitpid(child, &st, WNOHANG) >= 0) {
+            puts("browser: loader cancellation FAIL\n");
+            browser_cancel(); wm_destroy(g_wid); return 1;
+        }
+        puts("browser: loader cancellation PASS\n");
+    } else browser_open(initial, 1);
     browser_draw();
     if (demo) {
+        while (g_loader > 0) { browser_loaded(); usleep(4000); }
         puts("browser: "); puts(g_status); puts(" chars="); u_putint(br_length);
         puts(" links="); u_putint(br_nlinks); puts("\n");
         if (g_hist_count) { puts("browser: page text:\n"); puts(br_text); puts("\n"); }
@@ -276,13 +382,18 @@ int main(void) {
         return g_hist_count ? 0 : 1;
     }
     while (1) {
-        int ev = wm_wait_event(g_wid), et = ev_type(ev);
+        int completed = browser_loaded();
+        int ev = g_loader > 0 ? wm_poll_event(g_wid) : (completed ? WM_EV_REDRAW : wm_wait_event(g_wid));
+        int et = ev_type(ev);
+        if (completed) browser_draw();
+        if (et == WM_EV_NONE) { usleep(4000); continue; }
         if (et == WM_EV_CLOSE) break;
         if (et == WM_EV_KEY) {
             int k = ev_key(ev), n = br_len(g_address);
-            if (k == 12) { g_focus = -1; g_replace = 1; }
+            if (k == KEY_ESC && g_loader > 0) { browser_cancel(); browser_status("Cancelled"); }
+            else if (k == 12) { g_focus = -1; g_replace = 1; }
             else if (g_focus == -1) {
-                if (k == KEY_ESC) { g_focus = 0; br_copy(g_address, g_url, BR_URL); }
+                if (k == KEY_ESC) { browser_cancel(); browser_status("Cancelled"); g_focus = 0; br_copy(g_address, g_url, BR_URL); }
                 else if (k == 10 || k == 13) browser_open(g_address, 1);
                 else if (k == 8 || k == 127) {
                     if (g_replace) g_address[0] = 0;
@@ -322,6 +433,7 @@ int main(void) {
         } else if (et != WM_EV_REDRAW) continue;
         browser_draw();
     }
+    browser_cancel();
     wm_destroy(g_wid);
     return 0;
 }

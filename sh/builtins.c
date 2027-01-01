@@ -375,7 +375,9 @@ int sh_run_builtin(sh_t *sh, int argc, char **argv) {
     }
 
     if (strcmp(cmd, "halt") == 0 || strcmp(cmd, "poweroff") == 0) {
-        sys_halt();
+        if (sys_halt() < 0) return 1;
+        sh->exiting = 1;
+        sh->exit_rc = 0;
         return 0;
     }
 

@@ -466,50 +466,51 @@ void crypto_chacha20_xor(const unsigned char key[32], unsigned int counter,
  * Poly1305 & AEAD_CHACHA20_POLY1305 (RFC 8439)
  * ============================================================================ */
 
-void crypto_poly1305_mac(const unsigned char key[32],
-                         const unsigned char *msg, int msg_len,
-                         unsigned char tag[16]) {
-    unsigned int r[17], h[17], c[17], s[17], prod[34];
-    int i, j, pos = 0;
-
+static void crypto_poly1305_init(unsigned int r[17], unsigned int h[17],
+                                 const unsigned char key[32]) {
+    int i;
     for (i = 0; i < 16; i++) r[i] = key[i] & 0xFFu;
     r[16] = 0;
     r[3]  &= 15u; r[7]  &= 15u; r[11] &= 15u; r[15] &= 15u;
     r[4]  &= 252u; r[8] &= 252u; r[12] &= 252u;
     for (i = 0; i < 17; i++) h[i] = 0;
 
-    while (pos < msg_len) {
-        int chunk = msg_len - pos;
-        unsigned int u;
-        if (chunk > 16) chunk = 16;
-        for (i = 0; i < 17; i++) c[i] = 0;
-        for (i = 0; i < chunk; i++) c[i] = msg[pos + i] & 0xFFu;
-        c[chunk] = 1u;
-        pos += chunk;
+}
 
-        u = 0;
-        for (i = 0; i < 17; i++) { u += h[i] + c[i]; h[i] = u & 0xFFu; u >>= 8; }
-        for (i = 0; i < 34; i++) prod[i] = 0;
-        /* The clamped key has only 16 nonzero byte limbs. */
-        for (i = 0; i < 17; i++)
-            for (j = 0; j < 16; j++)
-                prod[i + j] += h[i] * r[j];
-        u = 0;
-        for (i = 0; i < 34; i++) { u += prod[i]; prod[i] = u & 0xFFu; u >>= 8; }
-        u = prod[16] & 3u;
-        for (i = 0; i < 17; i++) h[i] = prod[i];
-        h[16] = u;
-        for (i = 0; i < 17; i++) {
-            unsigned int hi = (prod[16 + i] >> 2) | ((prod[17 + i] & 3u) << 6);
-            h[i] += hi * 5u;
-        }
-        u = 0;
-        for (i = 0; i < 17; i++) { u += h[i]; h[i] = u & 0xFFu; u >>= 8; }
-        u = (h[16] >> 2) * 5u;
-        h[16] &= 3u;
-        for (i = 0; i < 17; i++) { u += h[i]; h[i] = u & 0xFFu; u >>= 8; }
+static void crypto_poly1305_block(const unsigned int r[17], unsigned int h[17],
+                                  const unsigned char *msg, int len) {
+    unsigned int c[17], prod[34], u;
+    int i, j;
+    for (i = 0; i < 17; i++) c[i] = 0;
+    for (i = 0; i < len; i++) c[i] = msg[i] & 0xFFu;
+    c[len] = 1u;
+    u = 0;
+    for (i = 0; i < 17; i++) { u += h[i] + c[i]; h[i] = u & 0xFFu; u >>= 8; }
+    for (i = 0; i < 34; i++) prod[i] = 0;
+    /* The clamped key has only 16 nonzero byte limbs. */
+    for (i = 0; i < 17; i++)
+        for (j = 0; j < 16; j++)
+            prod[i + j] += h[i] * r[j];
+    u = 0;
+    for (i = 0; i < 34; i++) { u += prod[i]; prod[i] = u & 0xFFu; u >>= 8; }
+    u = prod[16] & 3u;
+    for (i = 0; i < 17; i++) h[i] = prod[i];
+    h[16] = u;
+    for (i = 0; i < 17; i++) {
+        unsigned int hi = (prod[16 + i] >> 2) | ((prod[17 + i] & 3u) << 6);
+        h[i] += hi * 5u;
     }
+    u = 0;
+    for (i = 0; i < 17; i++) { u += h[i]; h[i] = u & 0xFFu; u >>= 8; }
+    u = (h[16] >> 2) * 5u;
+    h[16] &= 3u;
+    for (i = 0; i < 17; i++) { u += h[i]; h[i] = u & 0xFFu; u >>= 8; }
+}
 
+static void crypto_poly1305_final(unsigned int h[17], const unsigned char key[32],
+                                  unsigned char tag[16]) {
+    unsigned int s[17];
+    int i;
     {
         unsigned int g[17], u = 5u, mask, neg;
         for (i = 0; i < 16; i++) { u += h[i]; g[i] = u & 0xFFu; u >>= 8; }
@@ -530,26 +531,51 @@ void crypto_poly1305_mac(const unsigned char key[32],
     }
 }
 
+void crypto_poly1305_mac(const unsigned char key[32], const unsigned char *msg,
+                         int msg_len, unsigned char tag[16]) {
+    unsigned int r[17], h[17];
+    int pos = 0;
+    crypto_poly1305_init(r, h, key);
+    while (pos < msg_len) {
+        int chunk = msg_len - pos;
+        if (chunk > 16) chunk = 16;
+        crypto_poly1305_block(r, h, msg + pos, chunk);
+        pos += chunk;
+    }
+    crypto_poly1305_final(h, key, tag);
+}
+
+/* AEAD pads each section to a full block before authenticating lengths.
+ * Keep only a single block on the stack, independent of record size. */
+static void crypto_poly1305_padded(const unsigned int r[17], unsigned int h[17],
+                                   const unsigned char *data, int len) {
+    unsigned char tail[16];
+    int pos = 0, i;
+    while (len - pos >= 16) {
+        crypto_poly1305_block(r, h, data + pos, 16);
+        pos += 16;
+    }
+    if (pos < len) {
+        for (i = 0; i < 16; i++) tail[i] = i < len - pos ? data[pos + i] : 0;
+        crypto_poly1305_block(r, h, tail, 16);
+    }
+}
+
 static void crypto_poly1305_aead_tag(const unsigned char otk[32],
                                      const unsigned char *aad, int aad_len,
                                      const unsigned char *ct, int ct_len,
                                      unsigned char tag[16]) {
-    unsigned char mac_in[CRYPTO_MAX_AAD_CT];
-    int n = 0, pad, i;
-
-    for (i = 0; i < aad_len; i++) mac_in[n++] = aad[i];
-    pad = (16 - (aad_len & 15)) & 15;
-    for (i = 0; i < pad; i++) mac_in[n++] = 0;
-
-    for (i = 0; i < ct_len; i++) mac_in[n++] = ct[i];
-    pad = (16 - (ct_len & 15)) & 15;
-    for (i = 0; i < pad; i++) mac_in[n++] = 0;
-
-    c_store_le32(mac_in + n, (unsigned int)aad_len); n += 4;
-    c_store_le32(mac_in + n, 0u); n += 4;
-    c_store_le32(mac_in + n, (unsigned int)ct_len); n += 4;
-    c_store_le32(mac_in + n, 0u); n += 4;
-    crypto_poly1305_mac(otk, mac_in, n, tag);
+    unsigned int r[17], h[17];
+    unsigned char lengths[16];
+    crypto_poly1305_init(r, h, otk);
+    crypto_poly1305_padded(r, h, aad, aad_len);
+    crypto_poly1305_padded(r, h, ct, ct_len);
+    c_store_le32(lengths, (unsigned int)aad_len);
+    c_store_le32(lengths + 4, 0u);
+    c_store_le32(lengths + 8, (unsigned int)ct_len);
+    c_store_le32(lengths + 12, 0u);
+    crypto_poly1305_block(r, h, lengths, 16);
+    crypto_poly1305_final(h, otk, tag);
 }
 
 void crypto_aead_encrypt(const unsigned char key[32], const unsigned char nonce[12],
@@ -733,6 +759,7 @@ unsigned int crypto_clmul32(unsigned int a, unsigned int b) {
  * X25519 (RFC 7748) — overflow-free 32-byte limbs in GF(2^255 - 19)
  * ============================================================================ */
 
+#ifdef CRYPTO_X25519_LEGACY
 typedef unsigned int cfe_t[32];
 
 static void cfe_zero(cfe_t o) { int i; for (i = 0; i < 32; i++) o[i] = 0; }
@@ -839,7 +866,33 @@ static void cfe_mul(cfe_t o, const cfe_t a, const cfe_t b) {
     cfe_reduce(o);
 }
 
-static void cfe_sq(cfe_t o, const cfe_t a) { cfe_mul(o, a, a); }
+static void cfe_sq(cfe_t o, const cfe_t a) {
+#if (defined(__MAYN64__) || !defined(__MAYN__)) && !defined(CRYPTO_X25519_SMALL_WORDS)
+    unsigned long long t[32], packed[16], c = 0;
+    int i, j;
+    for (i = 0; i < 32; i++) t[i] = 0;
+    for (i = 0; i < 16; i++)
+        packed[i] = (a[2 * i] & 0xFFu) | ((a[2 * i + 1] & 0xFFu) << 8);
+    /* Each off-diagonal product appears twice in a square. */
+    for (i = 0; i < 16; i++) {
+        t[2 * i] += packed[i] * packed[i];
+        for (j = i + 1; j < 16; j++) t[i + j] += 2u * packed[i] * packed[j];
+    }
+    for (i = 0; i < 16; i++) {
+        c += t[i] + 38u * t[i + 16];
+        o[2 * i] = (unsigned int)(c & 0xFFu);
+        o[2 * i + 1] = (unsigned int)((c >> 8) & 0xFFu);
+        c >>= 16;
+    }
+    c *= 38u;
+    for (i = 0; i < 32; i++) { c += o[i]; o[i] = (unsigned int)(c & 0xFFu); c >>= 8; }
+#else
+    /* The unrolled byte-limb multiply is faster on the MAYN32 compiler. */
+    cfe_mul(o, a, a);
+    return;
+#endif
+    cfe_reduce(o);
+}
 
 static void cfe_cswap(cfe_t p, cfe_t q, unsigned int b) {
     unsigned int mask = (b & 1u) ? 0xFFu : 0x00u;
@@ -850,35 +903,88 @@ static void cfe_cswap(cfe_t p, cfe_t q, unsigned int b) {
     }
 }
 
-static void cfe_inv(cfe_t o, const cfe_t a) {
-    cfe_t c;
+static void cfe_decode(cfe_t o, const unsigned char point[32]) {
     int i;
-    cfe_copy(c, a);
-    for (i = 253; i >= 0; i--) {
-        cfe_sq(c, c);
-        if (i != 2 && i != 4) cfe_mul(c, c, a);
-    }
-    cfe_copy(o, c);
+    for (i = 0; i < 32; i++) o[i] = point[i] & 0xFFu;
+    o[31] &= 0x7Fu;
 }
+static void cfe_encode(unsigned char out[32], const cfe_t a) {
+    int i;
+    for (i = 0; i < 32; i++) out[i] = (unsigned char)(a[i] & 0xFFu);
+}
+#else
+#include "crypto_x25519.h"
+#endif
+
+/* Fixed addition chain for a^(2^255-21): 254 squares, 11 multiplies.
+ * All loop counts are public constants. */
+static void cfe_inv(cfe_t o, const cfe_t a) {
+    cfe_t t0, t1, t2, t3;
+    int i;
+    cfe_sq(t0, a);
+    cfe_sq(t1, t0); cfe_sq(t1, t1);
+    cfe_mul(t1, a, t1);
+    cfe_mul(t0, t0, t1);
+    cfe_sq(t2, t0);
+    cfe_mul(t1, t1, t2); /* 2^5 - 1 */
+    cfe_sq(t2, t1);
+    for (i = 1; i < 5; i++) cfe_sq(t2, t2);
+    cfe_mul(t1, t2, t1); /* 2^10 - 1 */
+    cfe_sq(t2, t1);
+    for (i = 1; i < 10; i++) cfe_sq(t2, t2);
+    cfe_mul(t2, t2, t1); /* 2^20 - 1 */
+    cfe_sq(t3, t2);
+    for (i = 1; i < 20; i++) cfe_sq(t3, t3);
+    cfe_mul(t2, t3, t2); /* 2^40 - 1 */
+    for (i = 0; i < 10; i++) cfe_sq(t2, t2);
+    cfe_mul(t1, t2, t1); /* 2^50 - 1 */
+    cfe_sq(t2, t1);
+    for (i = 1; i < 50; i++) cfe_sq(t2, t2);
+    cfe_mul(t2, t2, t1); /* 2^100 - 1 */
+    cfe_sq(t3, t2);
+    for (i = 1; i < 100; i++) cfe_sq(t3, t3);
+    cfe_mul(t2, t3, t2); /* 2^200 - 1 */
+    for (i = 0; i < 50; i++) cfe_sq(t2, t2);
+    cfe_mul(t1, t2, t1); /* 2^250 - 1 */
+    for (i = 0; i < 5; i++) cfe_sq(t1, t1);
+    cfe_mul(o, t1, t0);
+}
+
+#ifdef CRYPTO_X25519_LEGACY
+/* The ladder's public constant needs only one multiply per byte limb. */
+static void cfe_mul121666(cfe_t o, const cfe_t a) {
+    unsigned int carry = 0;
+    int i;
+    for (i = 0; i < 32; i++) {
+        carry += (a[i] & 0xFFu) * 121666u;
+        o[i] = carry & 0xFFu;
+        carry >>= 8;
+    }
+    carry *= 38u;
+    for (i = 0; i < 32; i++) {
+        carry += o[i];
+        o[i] = carry & 0xFFu;
+        carry >>= 8;
+    }
+    cfe_reduce(o);
+}
+#endif
 
 void crypto_x25519(unsigned char out[32], const unsigned char scalar[32],
                    const unsigned char point[32]) {
     unsigned char z[32];
-    cfe_t x, a, b, c, d, e, f, t1, t2, a24;
+    cfe_t x, a, b, c, d, e, f, t1, t2;
     unsigned int swap = 0;
     int i;
 
     c_memcpy(z, scalar, 32);
     z[31] = (unsigned char)((z[31] & 127u) | 64u);
     z[0]  = (unsigned char)(z[0] & 248u);
-    for (i = 0; i < 32; i++) x[i] = point[i] & 0xFFu;
-    x[31] &= 0x7Fu;
+    cfe_decode(x, point);
     cfe_reduce(x);
 
     cfe_one(a); cfe_zero(b);
     cfe_copy(c, x); cfe_one(d);
-    cfe_zero(a24);
-    a24[0] = 0x42u; a24[1] = 0xDBu; a24[2] = 0x01u; /* 121666 = (A+2)/4 */
 
     for (i = 254; i >= 0; i--) {
         unsigned int r = (unsigned int)((z[i >> 3] >> (i & 7)) & 1u);
@@ -902,7 +1008,7 @@ void crypto_x25519(unsigned char out[32], const unsigned char scalar[32],
         cfe_sq(b, f);
         cfe_sub(t1, a, b);
         cfe_mul(a, a, b);
-        cfe_mul(t2, t1, a24);
+        cfe_mul121666(t2, t1);
         cfe_add(b, b, t2);
         cfe_mul(b, b, t1);
     }
@@ -911,7 +1017,7 @@ void crypto_x25519(unsigned char out[32], const unsigned char scalar[32],
     cfe_inv(b, b);
     cfe_mul(a, a, b);
     cfe_freeze(a);
-    for (i = 0; i < 32; i++) out[i] = (unsigned char)(a[i] & 0xFFu);
+    cfe_encode(out, a);
 }
 
 void crypto_x25519_base(unsigned char out[32], const unsigned char scalar[32]) {

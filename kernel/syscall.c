@@ -1,4 +1,5 @@
 #include "syscall.h"
+#include "../include/maynix/service.h"
 #include "io.h"
 #include "proc.h"
 #include "vmm.h"
@@ -125,6 +126,7 @@ static int g_fd_pipe[MAX_FD_TASKS * MAX_FDS];
 static int g_task_cwd[MAX_FD_TASKS];
 static int g_task_uid[MAX_FD_TASKS];
 static int g_task_gid[MAX_FD_TASKS];
+static int g_task_service[MAX_FD_TASKS];
 static int g_task_argc[MAX_FD_TASKS];
 static char **g_task_argv[MAX_FD_TASKS];
 
@@ -1285,6 +1287,7 @@ void ksys_on_preempt_exit(int pid) {
         shm_detach_task(ts + 1);
         for (i = 0; i < KSIG_NSIG; i++) g_sig_handlers[(ts + 1) * KSIG_NSIG + i] = KSIG_DFL;
         g_in_sig_deliver[ts + 1] = 0;
+        g_task_service[ts + 1] = 0;
         g_task_cwd[ts + 1] = 0;
         g_task_argc[ts + 1] = 0;
         g_task_argv[ts + 1] = (char **)0;
@@ -1651,7 +1654,10 @@ static int ksys_spawn_preempt_c0(int ino, int argc, char **ptrs, int flags, int 
     char pname[16];
     mfs_ino_get_name(ino, pname);
     int sh_off = mexe_slot_sh_off(slot);
-    int pid = proc_spawn_ex(pname, fn_addr(preempt_mexe_trampoline), PRIO_NORMAL, sh_off);
+    int priority = PRIO_NORMAL;
+    if (flags & SPAWN_SERVICE) priority = (flags >> 16) & 3;
+    else if (g_task_service[cur_task_slot()]) priority = proc_get_prio(g_cur_pid);
+    int pid = proc_spawn_ex(pname, fn_addr(preempt_mexe_trampoline), priority, sh_off);
     if (pid <= 0) {
         mexe_free_slot(slot);
         proc_irq_unmask();
@@ -1694,7 +1700,8 @@ static int ksys_spawn_preempt_c0(int ino, int argc, char **ptrs, int flags, int 
             g_fd_pos[cidx] = 0;
             g_fd_flags[cidx] = 0;
             g_fd_pipe[cidx] = 0;
-            if (g_fd_type[pidx] != FD_NONE && !(g_fd_flags[pidx] & FD_FLAG_CLOEXEC)) {
+            if (g_fd_type[pidx] != FD_NONE && !(g_fd_flags[pidx] & FD_FLAG_CLOEXEC) &&
+                (!(flags & SPAWN_SERVICE) || fd < 3)) {
                 g_fd_type[cidx]  = g_fd_type[pidx];
                 g_fd_ino[cidx]   = g_fd_ino[pidx];
                 g_fd_pos[cidx]   = g_fd_pos[pidx];
@@ -1708,6 +1715,7 @@ static int ksys_spawn_preempt_c0(int ino, int argc, char **ptrs, int flags, int 
         g_task_uid[child_ts] = g_task_uid[parent_ts];
         g_task_gid[child_ts] = g_task_gid[parent_ts];
     }
+    g_task_service[child_ts] = (flags & SPAWN_SERVICE) ? ((flags >> 8) & 255) : g_task_service[cur_task_slot()];
     g_task_argc[child_ts] = 0;
     g_task_argv[child_ts] = (char **)0;
 
@@ -1840,6 +1848,14 @@ static int ksys_spawn_preempt(int ino, int argc, char **ptrs, int flags) {
 
 static int ksys_spawn(const char *path, char **argv, int flags) {
     if (!path || !path[0]) return -2;
+    if (flags & SPAWN_SERVICE) {
+        if (hw_core_id() != 0 || g_cur_pid != 0 ||
+            ((flags >> 8) & 255) < 1 || ((flags >> 8) & 255) > SVC_MAX ||
+            ((flags >> 16) & 3) > PRIO_LOW) return -1;
+        flags |= SPAWN_PREEMPT | SPAWN_NOWAIT | SPAWN_CORE0;
+    }
+    if (g_task_service[cur_task_slot()])
+        flags |= SPAWN_PREEMPT | SPAWN_NOWAIT | SPAWN_CORE0;
     int d = stage_alloc();
     if (d < 0) return -11;
     char **ptrs = stage_ptrs(d);
@@ -2239,7 +2255,7 @@ static int ksys_proc_info(int idx, procinfo_t *out) {
     /* 2. Active non-owned (nested Core 0) MEX2 slots */
     for (i = 0; i < MEX2_MAX_SLOTS; i++) {
         int mpid = mex2_pid_get(i);
-        if (mpid > 0 && mex2_own_get(i) == 0) {
+        if (mpid > 0 && mex2_own_get(i) == 0 && !(i == 0 && peek(C0REQ_BASE + 8))) {
             if (seen == idx) {
                 out->pid = mpid;
                 out->core = 0;
@@ -2317,6 +2333,99 @@ static int ksys_proc_info(int idx, procinfo_t *out) {
     return -1;
 }
 
+/* Init's RPC mailbox uses 0x20000..0x207FF: PID 0 keeps its boot stack,
+ * so its reserved SHRAM stack is unused. This is reachable through the pinned
+ * SHRAM window on both architectures (unlike high VMM banks on MAYN32).
+ * C0REQ+8 holds its address; C0REQ+9 is the shutdown latch. The single mailbox
+ * has a ticket and lease so a killed client cannot wedge future requests.
+ * Service descendants stay on Core 0 and inherit a group independent of PPID;
+ * orphaning a child therefore cannot escape service stop/restart. */
+#define SVC_META 5 /* state, ticket, owner PID, last activity, next ticket */
+
+static int ksys_service(int op, int a1, int a2) {
+    int caller = hw_core_id() ? smp_cur_pid() : g_cur_pid;
+    int is_init = hw_core_id() == 0 && caller == 0;
+    if (g_hw.shram_words < 0x140000) return -38;
+    if (op == SVC_REGISTER) {
+        if (!is_init) return -1;
+        if (peek(C0REQ_BASE + 8)) return 0;
+        int base = SHRAM_BASE + 0x20000;
+        memset((void *)base, 0, SVC_META + sizeof(svc_message_t));
+        poke(C0REQ_BASE + 9, 0);
+        poke(C0REQ_BASE + 8, base);
+        return 0;
+    }
+    if (op == SVC_SHUTTING_DOWN) return is_init ? peek(C0REQ_BASE + 9) : -1;
+    if (op == SVC_GROUP_COUNT || op == SVC_GROUP_SIGNAL || op == SVC_GROUP_PRIORITY) {
+        if (!is_init || a1 < 1 || a1 > SVC_MAX) return -1;
+        if (op == SVC_GROUP_PRIORITY && (a2 < PRIO_HIGH || a2 > PRIO_LOW)) return -22;
+        int i, n = 0, irq = kirq_save();
+        for (i = 1; i <= g_proc_high_pid; i++) {
+            if (proc_get_state(i) != PROC_FREE && g_task_service[pid_to_task_slot(i)] == a1) {
+                n++;
+                if (op == SVC_GROUP_SIGNAL) ksys_kill(i, a2);
+                if (op == SVC_GROUP_PRIORITY) proc_set_prio(i, a2);
+            }
+        }
+        kirq_restore(irq);
+        return n;
+    }
+    int base = peek(C0REQ_BASE + 8);
+    if (!base) return -38;
+    if (g_task_uid[cur_task_slot()] != 0) return -1;
+    svc_message_t *msg = (svc_message_t *)a1;
+    int irq = kirq_save();
+    klock_acquire(KLOCK_SYS);
+    int state = peek(base), ticket = peek(base + 1), result = -22;
+    int now = hw_cycles();
+    /* Core cycle counters have different boot epochs. Only init's Core 0
+     * clock may timestamp and expire a lease. */
+    if (is_init && state >= 2 && ((now - peek(base + 3)) & 0x3FFFFFFF) >= SVC_RPC_TIMEOUT) {
+        state = 0;
+        poke(base, 0);
+    }
+    int copy_out = 0, copy_in = 0;
+    if (op == SVC_SUBMIT && msg) {
+        result = -16;
+        if (peek(C0REQ_BASE + 9)) result = -108;
+        else if (!state) {
+            ticket = (peek(base + 4) + 1) & 0x3FFFFFFF;
+            if (!ticket) ticket = 1;
+            poke(base + 4, ticket);
+            poke(base + 1, ticket);
+            poke(base + 2, caller);
+            poke(base, 1);
+            copy_in = 1;
+            result = ticket;
+        }
+    } else if (op == SVC_TAKE && is_init && msg) {
+        result = 0;
+        if (state == 1) { poke(base + 3, now); poke(base, 2); copy_out = 1; result = ticket; }
+    } else if (op == SVC_REPLY && is_init && msg && state == 2 && a2 == ticket) {
+        poke(base + 3, now);
+        poke(base, 3); copy_in = 1; result = 0;
+    } else if (op == SVC_RESULT || op == SVC_CANCEL) {
+        result = -2;
+        if (state && a2 == ticket && peek(base + 2) == caller) {
+            result = -11;
+            if (op == SVC_CANCEL || (state == 3 && msg)) {
+                poke(base, 0); result = 0;
+                copy_out = op == SVC_RESULT;
+            }
+        }
+    }
+    if (copy_out) memcpy(msg, (void *)(base + SVC_META), sizeof(svc_message_t));
+    if (copy_in) {
+        memcpy((void *)(base + SVC_META), msg, sizeof(svc_message_t));
+        svc_message_t *dst = (svc_message_t *)(base + SVC_META);
+        dst->name[SVC_NAME - 1] = 0;
+        dst->text[SVC_TEXT - 1] = 0;
+    }
+    klock_release(KLOCK_SYS);
+    kirq_restore(irq);
+    return result;
+}
+
 int ksys_sh_exec(const char *cmd) {
     if (!cmd) return 0;
     int d = stage_alloc();
@@ -2356,6 +2465,7 @@ static int dma_bank_allowed(int bank, int owner) {
 }
 
 int ksys_dispatch(int num, int a0, int a1, int a2) {
+    if (num == SYS_SERVICE) return ksys_service(a0, a1, a2);
     if (num == SYS_DEBUG) return kdebug_control(a0, a1, a2);
     /* The foreground debug transport owns this core's interrupt vector. */
     if (g_debug_active && (num == SYS_THREAD ||
@@ -2364,18 +2474,24 @@ int ksys_dispatch(int num, int a0, int a1, int a2) {
     if (num == SYS_EXIT)       { ksys_do_exit(a0); return a0; }
     /* Hot path syscalls dispatched first */
     if (num == SYS_GFX) {
+        if (a0 >= 11 && a0 <= 13 && !g_hw.has_ps2) return a0 == 11 ? 0 : (6 << 24);
+        if (!(a0 >= 11 && a0 <= 13) && !g_hw.has_fb) return -19;
         if (a0 == 13) {
-            if (hw_core_id() == 0) return drv_ps2_wait();
             for (;;) {
-                if (peek(SMP_SHUTDOWN) != 0 || smp_check_killed()) return (6 << 24);
+                int on_ap = hw_core_id() != 0;
+                if (on_ap && (peek(SMP_SHUTDOWN) != 0 || smp_check_killed())) return (6 << 24);
                 int q = kirq_save();
                 klock_acquire(KLOCK_GFX);
                 int ev = (drv_ps2_count() > 0) ? drv_ps2_pop() : 0;
                 klock_release(KLOCK_GFX);
                 kirq_restore(q);
                 if (ev != 0) return ev;
-                int w;
-                for (w = 0; w < 64; w++) {}
+                /* The hardware WAIT register stalls the entire core. Sleep a
+                 * schedulable task instead, without holding the graphics lock. */
+                if (!on_ap) {
+                    if (g_preempt_active) proc_sleep_cyc(4000);
+                    ksys_deliver_signals();
+                }
             }
         }
         if (hw_core_id() != 0 && (a0 == 11 || a0 == 12) &&
@@ -2651,7 +2767,15 @@ int ksys_dispatch(int num, int a0, int a1, int a2) {
     if (num == SYS_WAITPID) { _ret = ksys_waitpid(a0, (int *)a1, a2); ksys_deliver_signals(); return _ret; }
     if (num == SYS_KILL)    { return ksys_kill(a0, a1); }
     if (num == SYS_PROC_INFO){ int q = kirq_save(); int r = ksys_proc_info(a0, (procinfo_t *)a1); kirq_restore(q); return r; }
-    if (num == SYS_HALT)    { smp_shutdown_all(); k_puts("MAYNIX halted.\n"); halt(); return 0; }
+    if (num == SYS_HALT) {
+        if (g_task_uid[cur_task_slot()] != 0) return -1;
+        if ((hw_core_id() != 0 || g_cur_pid != 0) &&
+            g_hw.shram_words >= 0x140000 && peek(C0REQ_BASE + 8)) {
+            poke(C0REQ_BASE + 9, 1);
+            return 0;
+        }
+        smp_shutdown_all(); k_puts("MAYNIX halted.\n"); halt(); return 0;
+    }
     if (num == SYS_MOUNT)   { int q = kirq_save(); klock_acquire(KLOCK_MFS); int r = mfs_mount(); klock_release(KLOCK_MFS); kirq_restore(q); return r; }
     if (num == SYS_ISATTY)  {
         if (a0 < 0 || a0 >= MAX_FDS) return 0;
@@ -2965,6 +3089,7 @@ void ksys_init(void) {
         g_task_cwd[i] = 0;
         g_task_uid[i] = 0;
         g_task_gid[i] = 0;
+        g_task_service[i] = 0;
         g_task_argc[i] = 0;
         g_task_argv[i] = (char **)0;
     }

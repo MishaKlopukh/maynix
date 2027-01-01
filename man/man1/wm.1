@@ -17,6 +17,12 @@ Desktop Environment mde(1) configured via /etc/mde.conf.
 .PP
 Without -i, wm initializes and draws the desktop, prints its dimensions,
 and exits. GUI clients cooperate through the shared window state.
+.PP
+The init gui profile starts the wm service automatically, invoking mde
+directly to save a launcher process. Use svc stop wm or
+svc restart wm to control the desktop and its child processes.
+The desktop uses high scheduling priority by default; svc priority wm
+high|normal|low changes it at runtime.
 .SH OPTIONS
 -i  Initialize the WM server and launch /bin/mde interactively.
 .SH FILES
