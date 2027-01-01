@@ -82,6 +82,11 @@ X25519 multiplication packs byte limbs into 16-bit limbs on MAYN64
 and host builds, using wide accumulators. MAYN32 uses an unrolled
 byte-limb loop and does not require wide compiler types.
 .PP
+When available, X25519 also leases the field multiply/square tile at 0xD50
+(resource class 0x000F) through compact Portal 2. It streams one or two native
+field operands, launches a complete operation, then reads the reduced result.
+If the tile is absent or the request fails, X25519 uses the software path.
+.PP
 crypto_hw_acquire() is refcounted. On MAYNIX it requests an exclusive
 BITOP/crypto tile (0xD00..0xD07, class 0x000D) from the kernel via
 SYS_RES_REQ(MAYN_RES_BITOP, 0), maps it to compact Portal 7 (PORTAL_BITOP),

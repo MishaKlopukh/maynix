@@ -23,9 +23,12 @@
 #endif
 
 static unsigned int g_crypto_bitop_base = 0;
+static unsigned int g_crypto_field_base = 0;
 #ifdef __MAYN__
 static int g_crypto_bitop_unit = -1;
 static int g_crypto_bitop_refs = 0;
+static int g_crypto_field_unit = -1;
+static int g_crypto_field_refs = 0;
 #endif
 
 void crypto_set_bitop_addr(unsigned int base_addr) {
@@ -36,8 +39,28 @@ int crypto_hw_active(void) {
     return g_crypto_bitop_base != 0;
 }
 
+int crypto_field_hw_active(void) {
+    return g_crypto_field_base != 0;
+}
+
+#ifdef __MAYN__
+static void crypto_field_hw_acquire(void) {
+    if (g_crypto_field_refs > 0) { g_crypto_field_refs++; return; }
+    int field_unit = res_req(MAYN_RES_FIELDMUL, 0);
+    if (field_unit >= 0) {
+        unsigned int cfg = 0x80000000u | (((unsigned int)field_unit & 0xFFFu) << 16);
+        *(volatile unsigned int *)MMIO_PORTAL_IDX = PORTAL_FIELDMUL;
+        *(volatile unsigned int *)MMIO_PORTAL_CFG = cfg;
+        g_crypto_field_base = (unsigned int)(PORTAL_BASE + PORTAL_FIELDMUL * PORTAL_WORDS);
+        g_crypto_field_unit = field_unit;
+        g_crypto_field_refs = 1;
+    }
+}
+#endif
+
 int crypto_hw_acquire(void) {
 #ifdef __MAYN__
+    crypto_field_hw_acquire();
     if (g_crypto_bitop_refs > 0) {
         g_crypto_bitop_refs++;
         return g_crypto_bitop_base != 0;
@@ -62,6 +85,13 @@ int crypto_hw_acquire(void) {
 
 void crypto_hw_release(void) {
 #ifdef __MAYN__
+    if (g_crypto_field_refs > 0 && --g_crypto_field_refs == 0 && g_crypto_field_unit >= 0) {
+        *(volatile unsigned int *)MMIO_PORTAL_IDX = PORTAL_FIELDMUL;
+        *(volatile unsigned int *)MMIO_PORTAL_CFG = 0;
+        res_rel(g_crypto_field_unit);
+        g_crypto_field_base = 0;
+        g_crypto_field_unit = -1;
+    }
     if (g_crypto_bitop_refs <= 0) return;
     g_crypto_bitop_refs--;
     if (g_crypto_bitop_refs == 0 && g_crypto_bitop_unit >= 0) {

@@ -23,6 +23,7 @@
 #define MAYN_RES_NET      0x000C
 #define MAYN_RES_BITOP    0x000D
 #define MAYN_RES_RNG      0x000E
+#define MAYN_RES_FIELDMUL 0x000F
 #define MAYN_RES_VENDOR_BASE 0x8000
 
 /* DMA descriptor capabilities. Local RAM is addressed by core ID. */

@@ -41,7 +41,9 @@
 #define TILE_ETH          0xC00
 #define TILE_BITOP        0xD00
 #define TILE_RNG      0xD40
+#define TILE_FIELDMUL  0xD50
 #define PORTAL_BITOP      7
+#define PORTAL_FIELDMUL   2
 
 /* DMA tile registers, in words. */
 #define DMA_SRC       0
@@ -85,6 +87,12 @@
 #define BITOP_ADC_CARRY   0x1B
 #define BITOP_AES_SBOX    0x1C
 #define BITOP_AES_MIXCOL  0x1D
+
+/* Field word multiplier tile registers. */
+#define FIELDMUL_CMD      0x00
+#define FIELDMUL_DATA     0x01
+#define FIELDMUL_DATA_OUT 0x02
+#define FIELDMUL_STATUS   0x03
 
 /* Shared System Control and per-core register blocks */
 #define SYS_MAGIC          0x0000

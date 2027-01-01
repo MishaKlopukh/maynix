@@ -26,5 +26,12 @@ bits 27:16, and tile base offset in bits 15:0.
 0xC00        Ethernet MAC + TX/RX frame buffers (MAYN_RES_NET = 0x000C)
 0xD00..0xD07 Bit-Manip & Crypto Primitives (MAYN_RES_BITOP = 0x000D)
 0xD40        Cryptographic RNG (MAYN_RES_RNG = 0x000E; emulator backend)
+0xD50        X25519 field multiply/square (MAYN_RES_FIELDMUL = 0x000F)
+.PP
+The field tile accepts native bounded CFE limbs through streaming register
+0x01, starts multiply or square with register 0x00, and streams reduced result
+limbs from register 0x02. The command completes after a fixed 39-cycle
+radix-2^13 convolution. MAYN64 uses ten alternating 26/25-bit limbs; MAYN32
+uses twenty radix-2^13 limbs.
 .SH SEE ALSO
 bitop(4), eth(4), crypto(3), tls(3), vmm(2), gfx(2), boot(8), sysadmin(8)

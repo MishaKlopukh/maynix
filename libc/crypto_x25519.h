@@ -14,6 +14,33 @@ typedef unsigned int cfe_word;
 #define CFE_MASK(i) ((((cfe_word)1) << CFE_BITS(i)) - 1)
 typedef cfe_word cfe_t[CFE_LIMBS];
 
+/* Batch a complete field operation through the tile using the native bounded
+ * limb representation. */
+static int cfe_hw_fieldop(cfe_t o, const cfe_t a, const cfe_t b, int square) {
+#ifdef __MAYN__
+    if (g_crypto_field_base != 0) {
+#if defined(__MAYN64__)
+        typedef unsigned long long cfe_busword;
+        enum { CFE_MODE_WIDE = 2 };
+#else
+        typedef unsigned int cfe_busword;
+        enum { CFE_MODE_WIDE = 0 };
+#endif
+        volatile cfe_busword *r = (volatile cfe_busword *)g_crypto_field_base;
+        int k;
+        for (k = 0; k < CFE_LIMBS; k++) r[FIELDMUL_DATA] = (cfe_busword)a[k];
+        if (!square)
+            for (k = 0; k < CFE_LIMBS; k++) r[FIELDMUL_DATA] = (cfe_busword)b[k];
+        r[FIELDMUL_CMD] = (cfe_busword)(CFE_MODE_WIDE | (square ? 1 : 0));
+        for (k = 0; k < CFE_LIMBS; k++) o[k] = (cfe_word)r[FIELDMUL_DATA_OUT];
+        return 1;
+    }
+#else
+    (void)o; (void)a; (void)b; (void)square;
+#endif
+    return 0;
+}
+
 static void cfe_zero(cfe_t o) { int i; for (i = 0; i < CFE_LIMBS; i++) o[i] = 0; }
 static void cfe_one(cfe_t o) { cfe_zero(o); o[0] = 1; }
 static void cfe_copy(cfe_t o, const cfe_t a) {
@@ -68,6 +95,7 @@ static void cfe_sub(cfe_t o, const cfe_t a, const cfe_t b) {
 /* Alternating 26/25-bit limbs. Odd*odd terms have one extra power of two;
  * terms crossing bit 255 fold by 19. Each sum stays below 2^61. */
 static void cfe_mul(cfe_t o, const cfe_t a, const cfe_t b) {
+    if (cfe_hw_fieldop(o, a, b, 0)) return;
     cfe_t t;
     t[0] = a[0] * b[0] +
            a[1] * b[9] * 38 +
@@ -174,6 +202,7 @@ static void cfe_mul(cfe_t o, const cfe_t a, const cfe_t b) {
 }
 
 static void cfe_sq(cfe_t o, const cfe_t a) {
+    if (cfe_hw_fieldop(o, a, a, 1)) return;
     cfe_t t;
     t[0] = a[0] * a[0] +
            a[1] * a[9] * 76 +
@@ -349,6 +378,7 @@ static void cfe_row20(unsigned int *dst, const unsigned int *src, unsigned int a
  * 20 * 8191^2 < 2^31, so MAYN32 needs no double-width arithmetic.
  * Normalize the product before folding 2^260 = 608 (mod p). */
 static void cfe_mul(cfe_t o, const cfe_t a, const cfe_t b) {
+    if (cfe_hw_fieldop(o, a, b, 0)) return;
     unsigned int t[40], carry = 0;
     int i, j;
     for (i = 0; i < 40; i++) t[i] = 0;
@@ -376,7 +406,10 @@ static void cfe_mul(cfe_t o, const cfe_t a, const cfe_t b) {
     for (i = 0; i < 20; i++) o[i] = t[i] + 608u * t[i + 20];
     cfe_reduce(o);
 }
-static void cfe_sq(cfe_t o, const cfe_t a) { cfe_mul(o, a, a); }
+static void cfe_sq(cfe_t o, const cfe_t a) {
+    if (cfe_hw_fieldop(o, a, a, 1)) return;
+    cfe_mul(o, a, a);
+}
 #endif
 
 static void cfe_mul121666(cfe_t o, const cfe_t a) {
@@ -396,19 +429,32 @@ static void cfe_cswap(cfe_t p, cfe_t q, unsigned int bit) {
 }
 
 static void cfe_decode(cfe_t o, const unsigned char point[32]) {
-    int i, j, bit = 0;
+    int i, byte = 0, have = 0;
+    cfe_word acc = 0;
     for (i = 0; i < CFE_LIMBS; i++) {
-        cfe_word limb = 0;
-        for (j = 0; j < CFE_BITS(i); j++, bit++)
-            limb |= (cfe_word)((point[bit >> 3] >> (bit & 7)) & 1u) << j;
-        o[i] = limb;
+        int need = CFE_BITS(i);
+        while (have < need) {
+            acc |= (cfe_word)(point[byte++] & 0xFFu) << have;
+            have += 8;
+        }
+        o[i] = acc & CFE_MASK(i);
+        acc >>= need;
+        have -= need;
     }
 }
 
 static void cfe_encode(unsigned char out[32], const cfe_t a) {
-    int i, j, bit = 0;
+    int i, byte = 0, have = 0;
+    cfe_word acc = 0;
     for (i = 0; i < 32; i++) out[i] = 0;
-    for (i = 0; i < CFE_LIMBS; i++)
-        for (j = 0; j < CFE_BITS(i); j++, bit++)
-            out[bit >> 3] |= (unsigned char)(((a[i] >> j) & 1u) << (bit & 7));
+    for (i = 0; i < CFE_LIMBS; i++) {
+        acc |= a[i] << have;
+        have += CFE_BITS(i);
+        while (have >= 8) {
+            out[byte++] = (unsigned char)(acc & 0xFFu);
+            acc >>= 8;
+            have -= 8;
+        }
+    }
+    if (have) out[byte] = (unsigned char)(acc & 0xFFu);
 }

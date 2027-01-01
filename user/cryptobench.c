@@ -4,6 +4,7 @@
 #include "../include/libc/string.h"
 #include "../libc/tls.c"
 #include "../tests/tls_bench_fixture.h"
+#include "../tests/x25519_field_vectors.h"
 
 static unsigned char data[4096], encrypted[4096];
 static unsigned char key[32], pub[32], shared[32], digest[32], tag[16];
@@ -34,30 +35,57 @@ static int replay_recv(void *ctx, unsigned char *buf, int len) {
     return len;
 }
 
+static int check_fields(void) {
+    cfe_t a, b, out;
+    unsigned char encoded[32];
+    int i, op;
+    crypto_hw_acquire();
+    puts("cryptobench: field tile="); u_putint(crypto_field_hw_active()); puts("\n");
+    for (i = 0; i < 8; i++) {
+        cfe_decode(a, cfe_vectors[i][0]); cfe_reduce(a);
+        cfe_decode(b, cfe_vectors[i][1]); cfe_reduce(b);
+        for (op = 0; op < 3; op++) {
+            cfe_copy(out, a);
+            if (op == 0) cfe_mul(out, out, b);
+            if (op == 1) cfe_sq(out, out);
+            if (op == 2) cfe_mul121666(out, out);
+            cfe_freeze(out); cfe_encode(encoded, out);
+            if (!crypto_ct_memeq(encoded, cfe_vectors[i][op + 2], 32)) {
+                puts("cryptobench: field vector FAIL\n"); return 1;
+            }
+        }
+    }
+    crypto_hw_release();
+    puts("cryptobench: field vectors PASS\n");
+    return 0;
+}
+
 int main(void) {
     int i, start;
+    if (u_argc() > 1 && strcmp((const char *)u_argv(1), "--fields") == 0) return check_fields();
     int handshake_only = u_argc() > 1 && strcmp((const char *)u_argv(1), "--handshake") == 0;
     for (i = 0; i < 32; i++) key[i] = i + 1;
     for (i = 0; i < 4096; i++) data[i] = i & 255;
-    puts("cryptobench: hardware="); u_putint(crypto_hw_acquire()); puts("\n");
+    puts("cryptobench: bitop="); u_putint(crypto_hw_acquire());
+    puts(" field="); u_putint(crypto_field_hw_active()); puts("\n");
     if (!handshake_only) {
-    start = u_ticks();
-    crypto_x25519_base(pub, key);
-    report("X25519 public key: ", start);
-    if (!crypto_ct_memeq(pub, expected_pub, 32)) { puts("FAIL X25519 public key\n"); return 1; }
-    start = u_ticks();
-    crypto_x25519(shared, key, pub);
-    report("X25519 shared secret: ", start);
-    if (!crypto_ct_memeq(shared, expected_shared, 32)) { puts("FAIL X25519 shared secret\n"); return 1; }
-    start = u_ticks();
-    crypto_sha256(data, 4096, digest);
-    report("SHA256 4096 bytes: ", start);
-    start = u_ticks();
-    crypto_aead_encrypt(key, nonce, aad, 5, data, 4096, encrypted, tag);
-    report("TLS AEAD 4096 bytes: ", start);
-    if (crypto_aead_decrypt(key, nonce, aad, 5, encrypted, 4096, tag, encrypted) != CRYPTO_OK)
-        return 1;
-    for (i = 0; i < 4096; i++) if (encrypted[i] != data[i]) return 1;
+        start = u_ticks();
+        crypto_x25519_base(pub, key);
+        report("X25519 public key: ", start);
+        if (!crypto_ct_memeq(pub, expected_pub, 32)) { puts("FAIL X25519 public key\n"); return 1; }
+        start = u_ticks();
+        crypto_x25519(shared, key, pub);
+        report("X25519 shared secret: ", start);
+        if (!crypto_ct_memeq(shared, expected_shared, 32)) { puts("FAIL X25519 shared secret\n"); return 1; }
+        start = u_ticks();
+        crypto_sha256(data, 4096, digest);
+        report("SHA256 4096 bytes: ", start);
+        start = u_ticks();
+        crypto_aead_encrypt(key, nonce, aad, 5, data, 4096, encrypted, tag);
+        report("TLS AEAD 4096 bytes: ", start);
+        if (crypto_aead_decrypt(key, nonce, aad, 5, encrypted, 4096, tag, encrypted) != CRYPTO_OK)
+            return 1;
+        for (i = 0; i < 4096; i++) if (encrypted[i] != data[i]) return 1;
     }
     {
         unsigned char rnd[32], reply[32];

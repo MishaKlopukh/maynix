@@ -4,7 +4,8 @@
  * Automatically leases a TILE_BITOP (0xD00..0xD07, class 0x000D) unit from
  * the kernel via SYS_RES_REQ / SYS_RES_REL on Portal 7, falling back cleanly
  * to constant-time software implementations when no hardware unit is present
- * or available.
+ * or available. X25519 separately leases TILE_FIELDMUL (0xD50, class 0x000F)
+ * on Portal 2 and batches complete field operations through it.
  *
  * Provides:
  *   - SHA-256 (FIPS 180-4) — HW-accelerated SUM0/SUM1/SIG0/SIG1/CH/MAJ
@@ -13,7 +14,7 @@
  *   - Poly1305 & AEAD_CHACHA20_POLY1305 (RFC 8439)
  *   - AES-128 block encrypt (FIPS 197) — HW-accelerated AES_SBOX / AES_MIXCOL
  *   - GF(2) carry-less multiply (crypto_clmul32) — HW-accelerated CLMUL
- *   - X25519 (RFC 7748) — byte limbs, packed multiplication on 64-bit targets
+ *   - X25519 (RFC 7748) — batched field multiply/square tile with SW fallback
  */
 #ifndef MAYNIX_LIBC_CRYPTO_H
 #define MAYNIX_LIBC_CRYPTO_H
@@ -34,6 +35,7 @@ typedef struct {
 int  crypto_hw_acquire(void);   /* Returns 1 if HW TILE_BITOP leased, 0 if SW fallback */
 void crypto_hw_release(void);   /* Releases leased TILE_BITOP back to kernel */
 int  crypto_hw_active(void);    /* Returns 1 if HW acceleration currently active */
+int  crypto_field_hw_active(void); /* Returns 1 if the X25519 field tile is leased */
 void crypto_set_bitop_addr(unsigned int base_addr); /* Direct bare-metal override */
 
 /* SHA-256 */

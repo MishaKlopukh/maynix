@@ -309,10 +309,16 @@ static int smp_enqueue_ex(int kind, int target, int arg0, int arg1, int prio, in
     int pid = peek(SMP_NEXT_PID);
     poke(SMP_NEXT_PID, pid + 1);
 
+    int service = 0;
     if (ctx_idx >= 0 && ctx_idx < SMP_CTX_SLOTS && g_hw.shram_words >= 0x140000) {
         int cb = SMP_CTX_BASE + ctx_idx * SMP_CTX_WORDS;
         poke(cb + 1, pid);
         meta10 |= (peek(cb + 7) & 3) << 24;
+        service = peek(cb + SMP_CTX_SERVICE);
+        if (service && (peek(SMP_SERVICE_STOPPING) & (1 << (service - 1)))) {
+            res_unlock(); return -1;
+        }
+        if (service) prio = peek(cb + SMP_CTX_PRIORITY);
     }
 
     int base = SMP_RQ_BASE + slot * 16;
@@ -325,7 +331,7 @@ static int smp_enqueue_ex(int kind, int target, int arg0, int arg1, int prio, in
     poke(base + 6, 0);
     poke(base + 7, -1);
     poke(base + 8, 0);
-    poke(base + 9, (prio & 3) | ((res_mask & 255) << 4));
+    poke(base + 9, (prio & 3) | ((res_mask & 255) << 4) | (service << SMP_RQ_SERVICE_SHIFT));
     poke(base + 10, meta10);
     int k;
     for (k = 0; k < 5; k++) {

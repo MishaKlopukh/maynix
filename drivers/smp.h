@@ -20,10 +20,15 @@
 #define SMP_CTX_BASE      (SHRAM_BASE + SMP_CTX_SH_OFF)
 #define SMP_CTX_F_PREEMPT 1
 #define SMP_CTX_F_NOWAIT  2
+/* Last two context words are outside the 98-word argv pool. */
+#define SMP_CTX_SERVICE 126
+#define SMP_CTX_PRIORITY 127
+#define SMP_RQ_SERVICE_SHIFT 16
 
 /* Core 0 spawn relay mailbox (0x1DFF0..0x1DFFF, 16w) */
 #define SMP_REAP_BASE     (SHRAM_BASE + 0x1DC00) /* PID and parent pairs, then synthetic PID counter */
 #define C0REQ_BASE        (SHRAM_BASE + 0x1DFF0)
+#define SMP_SERVICE_STOPPING (C0REQ_BASE + 10)
 
 /* Core states */
 #define SMP_CORE_OFFLINE   0

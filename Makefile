@@ -201,7 +201,7 @@ $(eval $(call BIN_RULE,proccheck,user/proccheck.c,))
 $(eval $(call BIN_RULE,orphancheck,user/orphancheck.c,))
 $(eval $(call BIN_RULE,curl,user/curl.c,))
 $(eval $(call BIN_RULE,cryptobench,user/cryptobench.c,))
-$(BUILD)/bin_cryptobench64.mexe $(BUILD)/bin_cryptobench32.mexe: tests/tls_bench_fixture.h libc/tls.c libc/crypto.c libc/crypto_x25519.h include/libc/crypto.h
+$(BUILD)/bin_cryptobench64.mexe $(BUILD)/bin_cryptobench32.mexe: tests/tls_bench_fixture.h tests/x25519_field_vectors.h libc/tls.c libc/crypto.c libc/crypto_x25519.h include/libc/crypto.h
 $(eval $(call BIN_RULE,telnet,user/telnet.c,))
 $(eval $(call BIN_RULE,telnetd,user/telnet.c,-DCMD_TELNETD=1))
 $(eval $(call BIN_RULE,ssh,user/ssh.c,))
@@ -738,3 +738,8 @@ test-init: all
 
 test-supervisor: all $(BUILD)/bin_svcfixture64.mexe $(BUILD)/bin_svcfixture32.mexe
 	sh tools/test_supervisor.sh
+	sh tools/test_service_smp.sh
+
+.PHONY: test-service-smp
+test-service-smp: all $(BUILD)/bin_svcfixture64.mexe $(BUILD)/bin_svcfixture32.mexe
+	sh tools/test_service_smp.sh

@@ -2,12 +2,18 @@
 .SH NAME
 cryptobench - measure TLS primitive costs in MAYN cycles
 .SH SYNOPSIS
-cryptobench
+cryptobench [--handshake | --fields]
 .SH DESCRIPTION
 Reports cycle counts for X25519 public-key generation, X25519 shared-secret
 calculation, SHA-256 of 4096 bytes, and ChaCha20-Poly1305 encryption of 4096
 bytes. Acquires available crypto hardware and reports whether it succeeded.
-Checks authenticated decryption before reporting PASS.
+Checks X25519 outputs and authenticated decryption before reporting PASS.
+Also measures a complete client TLS 1.3 handshake using a fixed server-flight
+replay, verifies the outgoing client handshake bytes, and reads an
+authenticated application record. Replay timing excludes DNS, TCP and server
+latency. --handshake runs only this replay. --fields checks native field
+multiplication, squaring and constant multiplication against integer-derived
+boundary and random vectors, including the MAYN32 assembly path.
 .PP
 Uses fixed synthetic inputs. Results include scheduling overhead and depend
 on the emulator or hardware configuration. Compare runs with the same

@@ -103,10 +103,21 @@ the delay. These are emulated cycles, not wall-clock seconds.
 Service children inherit their service group, including after orphaning.
 Stop sends SIGTERM, lets stopped tasks continue, waits up to 5 million
 cycles, then sends SIGKILL. A crashed leader's remaining descendants are
-stopped before a replacement starts. Service processes stay on Core 0 so
-group lifecycle and signal handling use the preemptive scheduler. The
-kernel's existing concurrent-process limits still apply; a configured
-service may back off when all process slots are occupied.
+stopped before a replacement starts. Service leaders stay on Core 0, but
+children launched with `SPAWN_PREEMPT` may use idle secondary cores. The
+service group and priority travel with the SMP context, survive orphaning,
+and are retained when an AP launch falls back to Core 0. Group stop/count
+includes queued and running AP children. Once stopping begins, new children
+cannot enter that group until init starts the service again.
+
+Legacy synchronous commands and explicit `SPAWN_CORE0` launches still use
+Core 0's scheduler. In particular, the browser keeps its network loader on
+Core 0 because TCP state is per-core; its GUI may run on an AP. AP processes
+currently observe termination at cooperative syscall boundaries, rather than
+receiving Core 0's preemptive signal delivery. Priority affects AP queue
+selection, not time slicing of a running AP process. The kernel's existing
+concurrent-process limits still apply; a configured service may back off
+when all process slots are occupied.
 
 ## Shutdown
 

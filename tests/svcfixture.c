@@ -1,6 +1,7 @@
 /* Guest-only lifecycle fixtures; never installed in production images. */
 #include "../include/libc/stdio.h"
 #include "../include/libc/string.h"
+#include "../include/libc/stdlib.h"
 #include "../include/libc/unistd.h"
 #include "../include/maynix/service.h"
 #include "../include/libc/wm.h"
@@ -26,6 +27,50 @@ static void term(int sig) {
 }
 int main(void) {
     char *mode = u_argc() > 1 ? u_argv(1) : "clean";
+    if (!strcmp(mode, "smp-browser")) {
+        char *av[4]; int status;
+        av[0] = "/bin/browser"; av[1] = "-d"; av[2] = "http://10.0.2.3/"; av[3] = 0;
+        int pid = spawn(av[0], av, SPAWN_PREEMPT | SPAWN_NOWAIT);
+        if (pid <= 0 || waitpid(pid, &status, 0) != pid || status != 0) return 1;
+        puts("fixture: SMP browser PASS\n");
+        return 0;
+    }
+    if (!strcmp(mode, "smp-check") || !strcmp(mode, "smp-priority-check")) {
+        char mark[64];
+        int fd = open("/tmp/smp-placement", O_RDONLY), n;
+        if (fd < 0) return 1;
+        n = read(fd, mark, 63); close(fd);
+        if (n <= 0) return 2;
+        mark[n] = 0;
+        if (!strcmp(mode, "smp-priority-check")) {
+            procinfo_t info; int index;
+            for (index = 0; proc_info(index, &info) == 0; index++) {
+                if (info.pid == atoi(mark)) {
+                    if (info.prio != 2) return 4;
+                    puts("fixture: SMP priority PASS\n"); return 0;
+                }
+            }
+            return 5;
+        }
+        if (kill(atoi(mark), 0) == 0) { puts("fixture: SMP orphan survived stop\n"); return 3; }
+        puts("fixture: SMP orphan stop PASS\n");
+        return 0;
+    }
+    if (!strcmp(mode, "smp-leaf")) {
+        char mark[64];
+        int fd = open("/tmp/smp-placement", O_WRONLY | O_CREAT | O_TRUNC);
+        int n = snprintf(mark, sizeof(mark), "%d %d\n", getpid(), hw_core_id());
+        if (fd < 0 || write(fd, mark, n) != n) return 1;
+        close(fd);
+        for (;;) usleep(10000);
+    }
+    if (!strcmp(mode, "smptree") || !strcmp(mode, "smp-parent")) {
+        char *av[3]; av[0] = "/bin/svcfixture";
+        av[1] = !strcmp(mode, "smptree") ? "smp-parent" : "smp-leaf"; av[2] = 0;
+        int pid = spawn(av[0], av, SPAWN_PREEMPT | SPAWN_NOWAIT);
+        if (pid <= 0) return 1;
+        if (!strcmp(mode, "smp-parent")) return 0; /* leave an orphan in the same group */
+    }
     if (!strcmp(mode, "crash")) return 7;
     if (!strcmp(mode, "clean")) return 0;
     if (!strcmp(mode, "wait")) { usleep(90000000); return 0; }

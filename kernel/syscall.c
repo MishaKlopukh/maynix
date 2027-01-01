@@ -1419,6 +1419,10 @@ static int smp_ctx_alloc_copy(int argc, char **ptrs, int flags, int parent_ts) {
     poke(cb + 5, g_task_uid[parent_ts]);
     poke(cb + 6, g_task_gid[parent_ts]);
     poke(cb + 7, flags);
+    poke(cb + SMP_CTX_SERVICE, g_task_service[parent_ts]);
+    int inherited_priority = proc_get_prio(g_cur_pid);
+    if (hw_core_id()) inherited_priority = peek(SMP_RQ_BASE + smp_cur_rq_slot() * 16 + 9) & 3;
+    poke(cb + SMP_CTX_PRIORITY, inherited_priority);
     int fd;
     for (fd = 0; fd < 3; fd++) {
         int fidx = fd_idx(parent_ts, fd);
@@ -1455,6 +1459,7 @@ static int smp_ctx_alloc_copy(int argc, char **ptrs, int flags, int parent_ts) {
 
 void ksys_ap_enter(int ctx_idx) {
     int fd;
+    g_task_service[0] = 0;
     for (fd = 0; fd < MAX_FDS; fd++) {
         int i = fd_idx(0, fd);
         g_fd_type[i] = FD_NONE;
@@ -1480,6 +1485,7 @@ void ksys_ap_enter(int ctx_idx) {
     g_task_cwd[0] = g_cwd;
     g_task_uid[0] = peek(cb + 5);
     g_task_gid[0] = peek(cb + 6);
+    g_task_service[0] = peek(cb + SMP_CTX_SERVICE);
     g_task_argc[0] = peek(cb + 3);
     g_task_argv[0] = (char **)(cb + 20);
     for (fd = 0; fd < 3; fd++) {
@@ -1510,6 +1516,7 @@ void ksys_ap_exit(int ctx_idx, int mex2_slot) {
             if (vmm_bank_owner_get(i) == ap_pid + 1) vmm_bank_free(i);
         }
     }
+    g_task_service[0] = 0;
     if (mex2_slot >= 0) mexe_free_slot(mex2_slot);
     if (ctx_idx >= 0) smp_ctx_free(ctx_idx);
 }
@@ -1610,6 +1617,10 @@ static int smp_spawn_mex2_ctx(int ino, int argc, char **ptrs, int ctx_flags) {
 
 static int ksys_spawn_preempt_c0(int ino, int argc, char **ptrs, int flags, int src_ctx) {
     proc_irq_mask();
+    int inherited_service = src_ctx >= 0 ? peek(smp_ctx_base(src_ctx) + SMP_CTX_SERVICE) : g_task_service[cur_task_slot()];
+    if (inherited_service && (peek(SMP_SERVICE_STOPPING) & (1 << (inherited_service - 1)))) {
+        proc_irq_unmask(); return -4;
+    }
     int ts = -1, i;
     for (i = 0; i < PREEMPT_MAX_TASKS; i++) {
         if (g_ptask_pid[i] == 0) { ts = i; break; }
@@ -1656,6 +1667,7 @@ static int ksys_spawn_preempt_c0(int ino, int argc, char **ptrs, int flags, int 
     int sh_off = mexe_slot_sh_off(slot);
     int priority = PRIO_NORMAL;
     if (flags & SPAWN_SERVICE) priority = (flags >> 16) & 3;
+    else if (src_ctx >= 0) priority = peek(smp_ctx_base(src_ctx) + SMP_CTX_PRIORITY);
     else if (g_task_service[cur_task_slot()]) priority = proc_get_prio(g_cur_pid);
     int pid = proc_spawn_ex(pname, fn_addr(preempt_mexe_trampoline), priority, sh_off);
     if (pid <= 0) {
@@ -1715,7 +1727,8 @@ static int ksys_spawn_preempt_c0(int ino, int argc, char **ptrs, int flags, int 
         g_task_uid[child_ts] = g_task_uid[parent_ts];
         g_task_gid[child_ts] = g_task_gid[parent_ts];
     }
-    g_task_service[child_ts] = (flags & SPAWN_SERVICE) ? ((flags >> 8) & 255) : g_task_service[cur_task_slot()];
+    g_task_service[child_ts] = (flags & SPAWN_SERVICE) ? ((flags >> 8) & 255) :
+        (src_ctx >= 0 ? peek(smp_ctx_base(src_ctx) + SMP_CTX_SERVICE) : g_task_service[cur_task_slot()]);
     g_task_argc[child_ts] = 0;
     g_task_argv[child_ts] = (char **)0;
 
@@ -1852,10 +1865,17 @@ static int ksys_spawn(const char *path, char **argv, int flags) {
         if (hw_core_id() != 0 || g_cur_pid != 0 ||
             ((flags >> 8) & 255) < 1 || ((flags >> 8) & 255) > SVC_MAX ||
             ((flags >> 16) & 3) > PRIO_LOW) return -1;
+        res_lock();
+        poke(SMP_SERVICE_STOPPING, peek(SMP_SERVICE_STOPPING) & ~(1 << (((flags >> 8) & 255) - 1)));
+        res_unlock();
         flags |= SPAWN_PREEMPT | SPAWN_NOWAIT | SPAWN_CORE0;
     }
-    if (g_task_service[cur_task_slot()])
-        flags |= SPAWN_PREEMPT | SPAWN_NOWAIT | SPAWN_CORE0;
+    if (g_task_service[cur_task_slot()]) {
+        /* Explicit asynchronous/GUI launches may use idle AP cores. Keep
+         * legacy synchronous commands on C0's process and I/O scheduler. */
+        if (!(flags & SPAWN_PREEMPT)) flags |= SPAWN_CORE0;
+        flags |= SPAWN_PREEMPT | SPAWN_NOWAIT;
+    }
     int d = stage_alloc();
     if (d < 0) return -11;
     char **ptrs = stage_ptrs(d);
@@ -2338,7 +2358,7 @@ static int ksys_proc_info(int idx, procinfo_t *out) {
  * SHRAM window on both architectures (unlike high VMM banks on MAYN32).
  * C0REQ+8 holds its address; C0REQ+9 is the shutdown latch. The single mailbox
  * has a ticket and lease so a killed client cannot wedge future requests.
- * Service descendants stay on Core 0 and inherit a group independent of PPID;
+ * Service groups follow both PCB and SMP children independently of PPID;
  * orphaning a child therefore cannot escape service stop/restart. */
 #define SVC_META 5 /* state, ticket, owner PID, last activity, next ticket */
 
@@ -2352,6 +2372,7 @@ static int ksys_service(int op, int a1, int a2) {
         int base = SHRAM_BASE + 0x20000;
         memset((void *)base, 0, SVC_META + sizeof(svc_message_t));
         poke(C0REQ_BASE + 9, 0);
+        poke(SMP_SERVICE_STOPPING, 0);
         poke(C0REQ_BASE + 8, base);
         return 0;
     }
@@ -2360,12 +2381,31 @@ static int ksys_service(int op, int a1, int a2) {
         if (!is_init || a1 < 1 || a1 > SVC_MAX) return -1;
         if (op == SVC_GROUP_PRIORITY && (a2 < PRIO_HIGH || a2 > PRIO_LOW)) return -22;
         int i, n = 0, irq = kirq_save();
+        if (op == SVC_GROUP_SIGNAL && (a2 == KSIG_TERM || a2 == KSIG_KILL)) {
+            res_lock();
+            poke(SMP_SERVICE_STOPPING, peek(SMP_SERVICE_STOPPING) | (1 << (a1 - 1)));
+            res_unlock();
+        }
         for (i = 1; i <= g_proc_high_pid; i++) {
             if (proc_get_state(i) != PROC_FREE && g_task_service[pid_to_task_slot(i)] == a1) {
                 n++;
                 if (op == SVC_GROUP_SIGNAL) ksys_kill(i, a2);
                 if (op == SVC_GROUP_PRIORITY) proc_set_prio(i, a2);
             }
+        }
+        /* SMP membership is stored in the queue, so it survives reparenting
+         * and is visible even before the child enters its private kernel. */
+        for (i = 0; i < SMP_RQ_SLOTS; i++) {
+            int qb = SMP_RQ_BASE + i * 16, pid = 0;
+            res_lock();
+            int state = peek(qb), meta = peek(qb + 9);
+            if ((state == SMP_TASK_READY || state == SMP_TASK_RUNNING) &&
+                ((meta >> SMP_RQ_SERVICE_SHIFT) & 255) == a1) {
+                n++; pid = peek(qb + 1);
+                if (op == SVC_GROUP_PRIORITY) poke(qb + 9, (meta & ~3) | a2);
+            }
+            res_unlock();
+            if (pid && op == SVC_GROUP_SIGNAL) ksys_kill(pid, a2);
         }
         kirq_restore(irq);
         return n;
