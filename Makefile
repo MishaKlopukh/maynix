@@ -539,7 +539,7 @@ test-emu: all
 	@grep -q 'MAYNIX halted' $(BUILD)/emu64-test.log
 	@! grep -E 'exec:|command not found|\[fault\]|FAIL' $(BUILD)/emu64-test.log
 	@echo "=== MAYNIX 1.0 (64b) 2-Stage Reboot Persistence (Auto-Mounted MFS3!) ==="
-	@printf 'lshw\nfsck\nstat /tmp/pfile\nstat /tmp/plink\nschedtest\nenv\necho $$PATH\necho $$INCLUDE_DIRS\nexport FOO=maynix_env\necho $$FOO\nunset FOO\nexport PATH=/bin:/tmp\nwm &\nwait\nps\ndf\nman -l\nman ls\nman mde\nman 5 mde.conf\nman 3 stdlib\nman 3 wm\nman -k undo\nls /include/libc\nls /src/kernel\nstat /src/toolchain/maynix_cc.c\nhead /src/apps/spider.c\ncat /tmp/note.txt\nstat /tmp/big.dat\nhello\nfib\nopt2\nbank\nfull_c\nbigfs\nflappy -d\nsnake -d\nmines -d\nsolitaire -d\nspider -d\nterm -d\ncalc -d\nedit -d\nfiles -d\nsysmon -d\nmde -d\nhalt\n' | $(EMU64) --cfg $(EMU64_CFG) --max-cycles 5000000000 -B $(BUILD)/test64.img --fb-out $(BUILD)/maynix_mde64.ppm -c 0:$(BUILD)/stage1_64.bin | tee $(BUILD)/emu64-test.log
+	@printf 'lshw\nfsck\nstat /tmp/pfile\nstat /tmp/plink\nschedtest\nenv\necho $$PATH\necho $$INCLUDE_DIRS\nexport FOO=maynix_env\necho $$FOO\nunset FOO\nexport PATH=/bin:/tmp\nwm &\nwait\nps\ndf\nman -l\nman ls | cat\nman mde | cat\nman 5 mde.conf | cat\nman 3 stdlib | cat\nman 3 wm | cat\nman -k undo\nls /include/libc\nls /src/kernel\nstat /src/toolchain/maynix_cc.c\nhead /src/apps/spider.c\ncat /tmp/note.txt\nstat /tmp/big.dat\nhello\nfib\nopt2\nbank\nfull_c\nbigfs\nflappy -d\nsnake -d\nmines -d\nsolitaire -d\nspider -d\nterm -d\ncalc -d\nedit -d\nfiles -d\nsysmon -d\nmde -d\nhalt\n' | $(EMU64) --cfg $(EMU64_CFG) --max-cycles 5000000000 -B $(BUILD)/test64.img --fb-out $(BUILD)/maynix_mde64.ppm -c 0:$(BUILD)/stage1_64.bin | tee $(BUILD)/emu64-test.log
 	@grep -q 'fsck: clean' $(BUILD)/emu64-test.log
 	@grep -q 'mode=0751' $(BUILD)/emu64-test.log
 	@grep -q 'type=symlink' $(BUILD)/emu64-test.log
@@ -672,6 +672,7 @@ test-net: all test-tls
 	@grep -q 'MAYNIX halted' $(BUILD)/net32-test.log
 
 test-rtl: all
+	@if [ ! -x "$(RTL32)" ] || [ ! -x "$(RTL64)" ]; then $(MAKE) -C $(MAYN_ROOT) rtl-mp; fi
 	@cp $(BUILD)/maynix32.img $(BUILD)/test_rtl32.img
 	@cp $(BUILD)/maynix64.img $(BUILD)/test_rtl64.img
 	@echo "=== MAYNIX 1.0 (32b, 2-Stage Disk Boot + /bin/sh + SMP) on 4-Core Verilator RTL ==="

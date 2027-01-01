@@ -3228,10 +3228,19 @@ int mexe_exec_argv(int ino, int argc, char **argv, int *out_rc) {
             }
         }
         int debugging = kdebug_loaded(MEXE_SHRAM_BASE + entry_off, nwords, slot_cap);
+        /* Synchronous executables share their caller's PID. Preserve banks the
+         * caller already owns, but release banks allocated by this invocation. */
+        int bank_owner = (on_ap ? smp_cur_pid() : g_cur_pid) + 1;
+        int bank_was_owned[VMM_NUM_BANKS], bank_i;
+        for (bank_i = VMM_USER_FIRST; bank_i < VMM_NUM_BANKS; bank_i++)
+            bank_was_owned[bank_i] = vmm_bank_owner_get(bank_i) == bank_owner;
         kirq_restore(irq);
         rc = call_mexe_unwindable(MEXE_SHRAM_BASE + entry_off);
         if (debugging) kdebug_done();
         irq = kirq_save();
+        for (bank_i = VMM_USER_FIRST; bank_i < VMM_NUM_BANKS; bank_i++)
+            if (!bank_was_owned[bank_i] && vmm_bank_owner_get(bank_i) == bank_owner)
+                vmm_bank_free(bank_i);
         mexe_free_slot(slot);
         if (!on_ap && g_preempt_active) proc_set_sh_off(g_cur_pid, prev_pcb_sh);
         vmm_map_win(USER_WIN_A, prev_tile, prev_off);
