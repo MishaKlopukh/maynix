@@ -1,10 +1,12 @@
 #ifndef MAYNIX_SPI_H
 #define MAYNIX_SPI_H
 
-#define SPI_OFF_TXRX   0
-#define SPI_OFF_STATUS 1
-#define SPI_OFF_CTRL   2
-#define SPI_OFF_DIV    3
+#define SPI_OFF_STATUS 0x00
+#define SPI_OFF_CTRL   0x01  /* bits[2:1]={CPOL,CPHA}, bits[6:3]=cs_n (active-low) */
+#define SPI_OFF_DIV    0x02
+#define SPI_OFF_TXRX   0x03
+#define SPI_OFF_BURST  0x04  /* 1=TX 512B from sec_buf, 2=RX 512B into sec_buf */
+#define SPI_OFF_BUF    0x0100
 
 typedef struct {
     int win;

@@ -1,6 +1,6 @@
 // ============================================================================
 // MAYNIX Stage-1 Boot ROM — MAYN32 (boot/stage1_32.masm)
-//   SPI Master on Window 3 (0x40000000).
+//   SPI Master on Window 3 (0x400000).
 // ============================================================================
 
 .org 0
@@ -8,12 +8,14 @@
 
 .include "../include/maynix/soc.masm"
 
-.equ SPI_TXRX   0x400000
-.equ SPI_STATUS 0x400001
-.equ SPI_CTRL   0x400002
-.equ SPI_DIV    0x400003
-.equ S1_SEC_BUF 0xA800          // 256-word scratch buffer below SP (0xB000)
+.equ SPI_STATUS  0x400000
+.equ SPI_CTRL    0x400001
+.equ SPI_DIV     0x400002
+.equ SPI_TXRX    0x400003
+.equ S1_SEC_BUF  0xA800          // 256-word scratch buffer below SP (0xB000)
 
+.equ SPI_ASSERT    0x70
+.equ SPI_DEASSERT  0x78
 .org 0x40
 _s1_start:
     0xB000 ~> SP
@@ -71,7 +73,7 @@ _s1_next_sec:
     JMP _s1_sec_loop
 
 _s1_boot:
-    1 ~> SPI_CTRL                  // CS_N = 1 (deasserted)
+    SPI_DEASSERT ~> SPI_CTRL
     '[' ~> 0x30
     'S' ~> 0x30
     '1' ~> 0x30
@@ -138,7 +140,7 @@ _spi_r1_ok:
 // ---- _sd_init: brings SD card out of IDLE into ready state ----
 _sd_init:
     0 ~> SPI_DIV
-    1 ~> SPI_CTRL                  // CS_N = 1 (deasserted)
+    SPI_DEASSERT ~> SPI_CTRL
     10 ~> _sd_cnt
 _sd_dummy:
     0xFF ~> _spi_tx
@@ -152,7 +154,7 @@ _sd_dummy_n:
     #SW       ~> IP
 
 _sd_cmd0:
-    0 ~> SPI_CTRL                  // CS_N = 0 (asserted)
+    SPI_ASSERT ~> SPI_CTRL
     0x40 ~> _spi_tx
     _sd_c0_1 ~> _spi_ret
     JMP _spi_xfer

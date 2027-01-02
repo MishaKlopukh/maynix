@@ -27,12 +27,12 @@ void spi_cs(const spi_dev_t *dev, int asserted) {
     spi_bus_t *bus = dev->bus;
     spi_select_bus(bus);
 
-    int mask = 1 << dev->cs_bit;
+    int mask = 1 << (dev->cs_bit + 3); /* CS0_N is bit 3 of CTRL */
     int ctrl = peek(bus->base + SPI_OFF_CTRL);
     if (asserted) ctrl &= ~mask; /* active-low */
     else          ctrl |=  mask;
 
-    /* preserve mode bits if your RTL packs CPOL/CPHA in CTRL */
+    /* preserve mode bits CPOL/CPHA in bits[2:1] */
     poke(bus->base + SPI_OFF_CTRL, (ctrl & ~0x06) | (dev->mode & 0x06));
 }
 

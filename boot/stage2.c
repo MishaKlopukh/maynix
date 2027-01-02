@@ -16,10 +16,10 @@
 
 #include "../include/maynix/hw.h"
 
-#define SPI_TXRX (BLK_BASE + 0)
-#define SPI_STATUS (BLK_BASE + 1)
-#define SPI_CTRL (BLK_BASE + 2)
-#define SPI_DIV (BLK_BASE + 3)
+#define SPI_STATUS (BLK_BASE + 0)
+#define SPI_CTRL (BLK_BASE + 1)
+#define SPI_DIV (BLK_BASE + 2)
+#define SPI_TXRX (BLK_BASE + 3)
 
 #define MXBT_MAGIC 0x4D584254 /* "MXBT" */
 #define MXBI_MAGIC 0x4D584249 /* "MXBI" */

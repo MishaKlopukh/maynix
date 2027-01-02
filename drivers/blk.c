@@ -59,6 +59,11 @@ static inline64 int spi_xfer_fast(int base, int tx) {
     return peek(base + SPI_OFF_TXRX) & 0xFF;
 }
 
+static void spi_burst(int base, int mode) {
+    poke(base + SPI_OFF_BURST, mode);
+    while (peek(base + SPI_OFF_STATUS) & 1) {}
+}
+
 int blk_read(const blk_dev_t *blk, int lba, int *dst) {
     const spi_dev_t *spi = blk->spi;
     int base = spi->bus->base;
@@ -76,12 +81,9 @@ int blk_read(const blk_dev_t *blk, int lba, int *dst) {
 
     for (s = 0; s < nsecs; s++) {
         while (spi_xfer_fast(base, 0xFF) != 0xFE) {}
+        spi_burst(base, 2); /* RX 512B -> sec_buf */
         for (i = 0; i < words; i++) {
-            int w = 0;
-            for (b = 0; b < bpw; b++) {
-                w = (w << 8) | spi_xfer_fast(base, 0xFF);
-            }
-            dst[s * words + i] = w;
+            dst[s * words + i] = peek(base + SPI_OFF_BUF + i);
         }
         spi_xfer_fast(base, 0xFF); /* CRC */
         spi_xfer_fast(base, 0xFF);
@@ -113,11 +115,9 @@ int blk_write(const blk_dev_t *blk, int lba, const int *src) {
     for (s = 0; s < nsecs; s++) {
         spi_xfer_fast(base, 0xFC); /* multi-block start token */
         for (i = 0; i < words; i++) {
-            int w = src[s * words + i];
-            for (b = bpw - 1; b >= 0; b--) {
-                spi_xfer_fast(base, (w >> (b * 8)) & 0xFF);
-            }
+            poke(base + SPI_OFF_BUF + i, src[s * words + i]);
         }
+        spi_burst(base, 1); /* TX 512B from sec_buf */
         spi_xfer_fast(base, 0xFF); /* dummy CRC */
         spi_xfer_fast(base, 0xFF);
         if ((spi_wait_r1(spi) & 0x1F) != 0x05) {
