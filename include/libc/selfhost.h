@@ -8,7 +8,7 @@
  *
  *   Memory Layout on Worker/Compiler Core (64K LRAM + SHRAM Window 0):
  *     - LRAM 0x0040..0xDFFF : Compiler binary + globals
- *     - LRAM 0xE000..0xF800 : Compiler stack
+ *     - LRAM 0xE000..0xFA00 : Compiler stack
  *     - SHRAM Window 0 (0x10000):
  *         0x10000..0x1000F : Compiler IPC control block:
  *                            [0]=magic(0x43434950 "CCIP"), [1]=status(0=ok,1=err),

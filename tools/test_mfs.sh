@@ -11,7 +11,7 @@ run_guest() {
     local name=$1 image=$2 commands=$3
     log="build/mfs$arch-$name.log"
     printf '%bhalt\n' "$commands" |
-        "$emu" --cfg "$cfg" -j 1 -n "${4:-1}" -d --max-cycles 200000000 \
+        "$emu" --cfg "$cfg" -j 1 -n "${4:-1}" -d --max-cycles 2000000000 \
             -B "$image" -c "0:build/stage1_$arch.bin" > "$log" 2>&1
     if ! grep -q 'MAYNIX halted' "$log" || grep -Eq 'fault|FAIL|not found' "$log" ||
        [[ $(grep -c 'Welcome to MAYNIX' "$log") != 1 ]]; then

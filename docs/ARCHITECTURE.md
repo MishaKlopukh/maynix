@@ -4,11 +4,11 @@
 ```
 Block Disk (maynix64.img / maynix32.img)
   LBA 0        : MXBT Boot Superblock (stage2 LBA/size/entry, kernel LBA/size/entry, MFS LBA=256)
-  LBA 1..N     : Stage-2 Bootloader (linked at 0xF800, stack 0xFFE0)
+  LBA 1..N     : Stage-2 Bootloader (linked at 0xFA00, stack 0xFFE0)
   LBA N+1..255 : Kernel area (actual start and size in MXBT)
   LBA 256..    : MFS3 Persistent Hierarchical Filesystem Partition
 ```
-1. **Stage-1 ROM (`boot/stage1_64.masm`, `boot/stage1_32.masm`)** loads at `0x0040`, verifies `MXBT` (`0x4D584254`), copies Stage-2 into `0xF800`, and jumps to `0xF800`.
+1. **Stage-1 ROM (`boot/stage1_64.masm`, `boot/stage1_32.masm`)** loads at `0x0040`, verifies `MXBT` (`0x4D584254`), copies Stage-2 into `0xFA00`, and jumps to `0xFA00`.
 2. **Stage-2 (`boot/stage2.c`)** probes arch (`64`/`32`), `core_count`, and hardware tiles, writes `boot_info_t` (`MXBI` = `0x4D584249`) to `SHRAM[0x0000..0x000D]`, loads the kernel into `0x0040..`, and transfers control. The kernel then enumerates the authoritative `MSYS` descriptor table in shared System Control Tile `0x380`.
 
 MAYNIX uses compact portal 3 (`0xE60..0xE7F`) for System Control discovery

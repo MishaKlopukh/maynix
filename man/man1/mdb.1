@@ -61,7 +61,7 @@ The current transport handles one foreground debug session on core 0.
 It rejects sessions while preemptive scheduling is active or when started
 on an application processor. Targets must use MEX2 or SHRAM MXR2 format;
 the normal loader validates and provisions them. Memory inspection covers
-target SHRAM mappings and the active local stack above 0xF800. Breakpoint
+target SHRAM mappings and the active local stack above 0xFA00. Breakpoint
 and disassembly addresses must be in the executable payload.
 .PP
 There is no process attachment, source-line information, symbol lookup,

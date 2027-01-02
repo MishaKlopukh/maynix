@@ -1,6 +1,6 @@
 // ============================================================================
 // MAYNIX Stage-1 Boot ROM — MAYN32 (boot/stage1_32.masm)
-//   WIN_SIZE = 0x80000 (512Kw), Block Disk on Window 3 (BLK_BASE = 0x400000).
+//   SPI Master on Window 3 (0x40000000).
 // ============================================================================
 
 .org 0
@@ -8,22 +8,34 @@
 
 .include "../include/maynix/soc.masm"
 
+.equ SPI_TXRX   0x400000
+.equ SPI_STATUS 0x400001
+.equ SPI_CTRL   0x400002
+.equ SPI_DIV    0x400003
+.equ S1_SEC_BUF 0xA800          // 256-word scratch buffer below SP (0xB000)
+
 .org 0x40
 _s1_start:
     0xB000 ~> SP
 
-    // Map Block Disk (Tile 0x400) onto Window 3 (0x400000)
+    // Map SPI Master (Tile 0x400) onto Window 3 (0x400000)
     3     ~> 0x08
     0x400 ~> 0x09
     0     ~> 0x0A
     1     ~> 0x0B
 
-    // Read Sector 0 (MXBT Boot Superblock)
-    0 ~> 0x400000
-    1 ~> 0x400001
+    _s1_after_init ~> _sd_ret
+    JMP _sd_init
 
-    // Verify MXBT magic (0x4D584254)
-    ALU_OP ALU_EQ, #0x400100, 0x4D584254, RC
+_s1_after_init:
+    // Read MXBT Boot Superblock (MXBT LBA 0 -> SD sectors 0..1)
+    0          ~> _blk_lba
+    S1_SEC_BUF ~> _blk_dst
+    _s1_check_magic ~> _blk_ret
+    JMP _sd_read_blk
+
+_s1_check_magic:
+    ALU_OP ALU_EQ, #S1_SEC_BUF, 0x4D584254, RC
     _s1_ok   ~> RA
     _s1_fail ~> RB
     #SW      ~> IP
@@ -35,10 +47,10 @@ _s1_fail:
     HALT
 
 _s1_ok:
-    #0x400102 ~> _s1_lba      // stage2_lba
-    #0x400103 ~> _s1_nsecs    // stage2_sectors
-    #0x400104 ~> _s1_dst      // stage2_load_addr (0xF800)
-    #0x400105 ~> _s1_entry    // stage2_entry
+    #(S1_SEC_BUF + 2) ~> _s1_lba      // stage2_lba
+    #(S1_SEC_BUF + 3) ~> _s1_nsecs    // stage2_sectors
+    #(S1_SEC_BUF + 4) ~> _s1_dst      // stage2_load_addr
+    #(S1_SEC_BUF + 5) ~> _s1_entry    // stage2_entry
 
 _s1_sec_loop:
     ALU_OP ALU_EQ, #_s1_nsecs, 0, RC
@@ -47,33 +59,19 @@ _s1_sec_loop:
     #SW      ~> IP
 
 _s1_read:
-    #_s1_lba ~> 0x400000
-    1        ~> 0x400001
-
-    0x400100 ~> _s1_src
-    256      ~> _s1_cnt
-
-_s1_word_loop:
-    ALU_OP ALU_EQ, #_s1_cnt, 0, RC
-    _s1_next_sec ~> RA
-    _s1_copy_w   ~> RB
-    #SW          ~> IP
-
-_s1_copy_w:
-    #_s1_src ~> RA
-    #_s1_dst ~> RB
-    #RA+0    ~> RB+0
-    ADD #_s1_src, 1, _s1_src
-    ADD #_s1_dst, 1, _s1_dst
-    SUB #_s1_cnt, 1, _s1_cnt
-    JMP _s1_word_loop
+    #_s1_lba ~> _blk_lba
+    #_s1_dst ~> _blk_dst
+    _s1_next_sec ~> _blk_ret
+    JMP _sd_read_blk
 
 _s1_next_sec:
+    ADD #_s1_dst, 256, _s1_dst
     ADD #_s1_lba, 1, _s1_lba
     SUB #_s1_nsecs, 1, _s1_nsecs
     JMP _s1_sec_loop
 
 _s1_boot:
+    1 ~> SPI_CTRL                  // CS_N = 1 (deasserted)
     '[' ~> 0x30
     'S' ~> 0x30
     '1' ~> 0x30
@@ -86,9 +84,267 @@ _s1_boot:
     10  ~> 0x30
     #_s1_entry ~> IP
 
-_s1_lba:   .word 0
-_s1_nsecs: .word 0
-_s1_src:   .word 0
-_s1_dst:   .word 0
-_s1_entry: .word 0
-_s1_cnt:   .word 0
+// ---- _sd_read_blk: reads 1 MXBT block (2 x 512B SD sectors = 256 x 32b words) ----
+_sd_read_blk:
+    ALU_OP ALU_SHL, #_blk_lba, 1, _sd_lba
+    #_blk_dst ~> _sd_dst
+    2 ~> _blk_cnt
+_blk_loop:
+    _blk_next ~> _sr_ret
+    JMP _sd_read_sec512
+_blk_next:
+    ADD #_sd_lba, 1, _sd_lba
+    SUB #_blk_cnt, 1, _blk_cnt
+    ALU_OP ALU_EQ, #_blk_cnt, 0, RC
+    _blk_done ~> RA
+    _blk_loop ~> RB
+    #SW       ~> IP
+_blk_done:
+    JMP #_blk_ret
+
+// ---- _spi_xfer: sends _spi_tx, returns _spi_rx ----
+_spi_xfer:
+    #_spi_tx ~> SPI_TXRX
+_spi_wait:
+    ALU_OP ALU_AND, #SPI_STATUS, 1, RC
+    _spi_wait ~> RA
+    _spi_done ~> RB
+    #SW       ~> IP
+_spi_done:
+    #SPI_TXRX ~> _spi_rx
+    JMP #_spi_ret
+
+// ---- _spi_wait_r1: polls 0xFF until _spi_rx != 0xFF (up to 64 tries) ----
+_spi_wait_r1:
+    64 ~> _spi_tries
+_spi_r1_loop:
+    0xFF ~> _spi_tx
+    _spi_r1_got ~> _spi_ret
+    JMP _spi_xfer
+_spi_r1_got:
+    ALU_OP ALU_EQ, #_spi_rx, 0xFF, RC
+    _spi_r1_dec ~> RA
+    _spi_r1_ok  ~> RB
+    #SW         ~> IP
+_spi_r1_dec:
+    SUB #_spi_tries, 1, _spi_tries
+    ALU_OP ALU_EQ, #_spi_tries, 0, RC
+    _s1_fail     ~> RA
+    _spi_r1_loop ~> RB
+    #SW          ~> IP
+_spi_r1_ok:
+    JMP #_spi_r1_ret
+
+// ---- _sd_init: brings SD card out of IDLE into ready state ----
+_sd_init:
+    0 ~> SPI_DIV
+    1 ~> SPI_CTRL                  // CS_N = 1 (deasserted)
+    10 ~> _sd_cnt
+_sd_dummy:
+    0xFF ~> _spi_tx
+    _sd_dummy_n ~> _spi_ret
+    JMP _spi_xfer
+_sd_dummy_n:
+    SUB #_sd_cnt, 1, _sd_cnt
+    ALU_OP ALU_EQ, #_sd_cnt, 0, RC
+    _sd_cmd0  ~> RA
+    _sd_dummy ~> RB
+    #SW       ~> IP
+
+_sd_cmd0:
+    0 ~> SPI_CTRL                  // CS_N = 0 (asserted)
+    0x40 ~> _spi_tx
+    _sd_c0_1 ~> _spi_ret
+    JMP _spi_xfer
+_sd_c0_1:
+    0x00 ~> _spi_tx
+    _sd_c0_2 ~> _spi_ret
+    JMP _spi_xfer
+_sd_c0_2:
+    0x00 ~> _spi_tx
+    _sd_c0_3 ~> _spi_ret
+    JMP _spi_xfer
+_sd_c0_3:
+    0x00 ~> _spi_tx
+    _sd_c0_4 ~> _spi_ret
+    JMP _spi_xfer
+_sd_c0_4:
+    0x00 ~> _spi_tx
+    _sd_c0_5 ~> _spi_ret
+    JMP _spi_xfer
+_sd_c0_5:
+    0x95 ~> _spi_tx
+    _sd_c0_r ~> _spi_ret
+    JMP _spi_xfer
+_sd_c0_r:
+    _sd_c0_chk ~> _spi_r1_ret
+    JMP _spi_wait_r1
+_sd_c0_chk:
+    ALU_OP ALU_EQ, #_spi_rx, 0x01, RC
+    _sd_acmd_loop ~> RA
+    _s1_fail      ~> RB
+    #SW           ~> IP
+
+_sd_acmd_loop:
+    0x77 ~> _spi_tx
+    _sd_c55_1 ~> _spi_ret
+    JMP _spi_xfer
+_sd_c55_1:
+    0x00 ~> _spi_tx
+    _sd_c55_2 ~> _spi_ret
+    JMP _spi_xfer
+_sd_c55_2:
+    0x00 ~> _spi_tx
+    _sd_c55_3 ~> _spi_ret
+    JMP _spi_xfer
+_sd_c55_3:
+    0x00 ~> _spi_tx
+    _sd_c55_4 ~> _spi_ret
+    JMP _spi_xfer
+_sd_c55_4:
+    0x00 ~> _spi_tx
+    _sd_c55_5 ~> _spi_ret
+    JMP _spi_xfer
+_sd_c55_5:
+    0x65 ~> _spi_tx
+    _sd_c55_r ~> _spi_ret
+    JMP _spi_xfer
+_sd_c55_r:
+    _sd_c41 ~> _spi_r1_ret
+    JMP _spi_wait_r1
+_sd_c41:
+    0x69 ~> _spi_tx
+    _sd_c41_1 ~> _spi_ret
+    JMP _spi_xfer
+_sd_c41_1:
+    0x40 ~> _spi_tx
+    _sd_c41_2 ~> _spi_ret
+    JMP _spi_xfer
+_sd_c41_2:
+    0x00 ~> _spi_tx
+    _sd_c41_3 ~> _spi_ret
+    JMP _spi_xfer
+_sd_c41_3:
+    0x00 ~> _spi_tx
+    _sd_c41_4 ~> _spi_ret
+    JMP _spi_xfer
+_sd_c41_4:
+    0x00 ~> _spi_tx
+    _sd_c41_5 ~> _spi_ret
+    JMP _spi_xfer
+_sd_c41_5:
+    0x77 ~> _spi_tx
+    _sd_c41_r ~> _spi_ret
+    JMP _spi_xfer
+_sd_c41_r:
+    _sd_c41_chk ~> _spi_r1_ret
+    JMP _spi_wait_r1
+_sd_c41_chk:
+    ALU_OP ALU_EQ, #_spi_rx, 0x00, RC
+    _sd_init_done ~> RA
+    _sd_acmd_loop ~> RB
+    #SW           ~> IP
+_sd_init_done:
+    JMP #_sd_ret
+
+// ---- _sd_read_sec512: reads 512B SD sector _sd_lba -> _sd_dst (128 x 32b, BE) ----
+_sd_read_sec512:
+    0x51 ~> _spi_tx
+    _sr_a3 ~> _spi_ret
+    JMP _spi_xfer
+_sr_a3:
+    ALU_OP ALU_SHR, #_sd_lba, 24, _spi_tx
+    ALU_OP ALU_AND, #_spi_tx, 0xFF, _spi_tx
+    _sr_a2 ~> _spi_ret
+    JMP _spi_xfer
+_sr_a2:
+    ALU_OP ALU_SHR, #_sd_lba, 16, _spi_tx
+    ALU_OP ALU_AND, #_spi_tx, 0xFF, _spi_tx
+    _sr_a1 ~> _spi_ret
+    JMP _spi_xfer
+_sr_a1:
+    ALU_OP ALU_SHR, #_sd_lba, 8, _spi_tx
+    ALU_OP ALU_AND, #_spi_tx, 0xFF, _spi_tx
+    _sr_a0 ~> _spi_ret
+    JMP _spi_xfer
+_sr_a0:
+    ALU_OP ALU_AND, #_sd_lba, 0xFF, _spi_tx
+    _sr_crc ~> _spi_ret
+    JMP _spi_xfer
+_sr_crc:
+    0x01 ~> _spi_tx
+    _sr_r1 ~> _spi_ret
+    JMP _spi_xfer
+_sr_r1:
+    _sr_wait_fe ~> _spi_r1_ret
+    JMP _spi_wait_r1
+_sr_wait_fe:
+    0xFF ~> _spi_tx
+    _sr_fe_chk ~> _spi_ret
+    JMP _spi_xfer
+_sr_fe_chk:
+    ALU_OP ALU_EQ, #_spi_rx, 0xFE, RC
+    _sr_data    ~> RA
+    _sr_wait_fe ~> RB
+    #SW         ~> IP
+_sr_data:
+    128 ~> _sr_wcnt
+_sr_wloop:
+    0  ~> _sr_word
+    24 ~> _sr_sh
+_sr_bloop:
+    0xFF ~> _spi_tx
+    _sr_bacc ~> _spi_ret
+    JMP _spi_xfer
+_sr_bacc:
+    ALU_OP ALU_SHL, #_spi_rx, #_sr_sh, _sr_tmp
+    ALU_OP ALU_OR,  #_sr_word, #_sr_tmp, _sr_word
+    ALU_OP ALU_EQ, #_sr_sh, 0, RC
+    _sr_wstore ~> RA
+    _sr_bnext  ~> RB
+    #SW        ~> IP
+_sr_bnext:
+    SUB #_sr_sh, 8, _sr_sh
+    JMP _sr_bloop
+_sr_wstore:
+    #_sd_dst  ~> RB
+    #_sr_word ~> RB+0
+    ADD #_sd_dst, 1, _sd_dst
+    SUB #_sr_wcnt, 1, _sr_wcnt
+    ALU_OP ALU_EQ, #_sr_wcnt, 0, RC
+    _sr_crc1  ~> RA
+    _sr_wloop ~> RB
+    #SW       ~> IP
+_sr_crc1:
+    0xFF ~> _spi_tx
+    _sr_crc2 ~> _spi_ret
+    JMP _spi_xfer
+_sr_crc2:
+    0xFF ~> _spi_tx
+    _sr_done ~> _spi_ret
+    JMP _spi_xfer
+_sr_done:
+    JMP #_sr_ret
+
+_s1_lba:     .word 0
+_s1_nsecs:   .word 0
+_s1_dst:     .word 0
+_s1_entry:   .word 0
+_blk_lba:    .word 0
+_blk_dst:    .word 0
+_blk_cnt:    .word 0
+_blk_ret:    .word 0
+_sd_lba:     .word 0
+_sd_dst:     .word 0
+_sd_cnt:     .word 0
+_sd_ret:     .word 0
+_sr_wcnt:    .word 0
+_sr_word:    .word 0
+_sr_sh:      .word 0
+_sr_tmp:     .word 0
+_sr_ret:     .word 0
+_spi_tx:     .word 0
+_spi_rx:     .word 0
+_spi_tries:  .word 0
+_spi_ret:    .word 0
+_spi_r1_ret: .word 0

@@ -86,7 +86,7 @@ void drv_smp_boot_all(void) {
     if (nc <= 1 || g_boot_kern_words <= 0) return;
 
     int klen = g_boot_kern_words;
-    if (klen > 0xF800) klen = 0xF800;
+    if (klen > 0xFA00) klen = 0xFA00;
 
     /* Keep each AP in reset until its private copy is complete. Start a
      * batch before waiting so independent controllers can run in parallel. */

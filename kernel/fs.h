@@ -6,6 +6,7 @@
 #include "../include/libc/string.h"
 #include "vmm.h"
 #include "res.h"
+#include "../drivers/blk.h"
 
 /* ============================================================================
  * MFS3 — Block-Allocated Disk Filesystem with SHRAM Write-Back Block Cache
@@ -37,10 +38,6 @@
 #define MFS_META_BYTES   (1 << 29)  /* File uses byte-based access instead of word-based */
 #define MFS_PACK_META(mode, uid, gid) (MFS_META_VALID | (((gid) & 255) << 20) | (((uid) & 255) << 12) | ((mode) & 0xFFF))
 
-#define BLK_LBA          (BLK_BASE + 0)
-#define BLK_CMD          (BLK_BASE + 1)
-#define BLK_STATUS       (BLK_BASE + 2)
-#define BLK_BUF          (BLK_BASE + 0x100)
 #define MFS3_MAGIC       0x4D465333 /* "MFS3" */
 
 /* Exactly 16 words per inode (512 * 16 = 8192w = SHRAM 0x1000..0x2FFF) */

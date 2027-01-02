@@ -4,6 +4,7 @@
 
 #include "fs.h"
 #include "../drivers/dma.h"
+#include "io.h"
 
 mfs_inode_t *g_inodes;
 int g_cwd;
@@ -21,6 +22,11 @@ static int g_mfs_sync_gen;
 /* Block allocation bitmap in SHRAM Bank 0 (512 words * 32 bits = 16,384 blocks!) */
 static int *g_bmp;
 static int g_fsck_bmp[MFS_BMP_WORDS];
+static int *g_bmp;
+static int g_fsck_bmp[MFS_BMP_WORDS];
+static spi_bus_t g_spi0;
+static spi_dev_t g_sd0_spi;
+static blk_dev_t g_root_blk;
 
 static int mfs_sb_checksum(const int *sb) {
     int h = 0x13572468;
@@ -149,7 +155,10 @@ static void mfs_hint_set(int v) {
 void mfs_ap_attach(void) {
     vmm_map_win(SHRAM_WIN, TILE_SHRAM, 0);
     vmm_map_win(MFS_WIN, TILE_SHRAM, MFS_CACHE_SH_OFF);
-    vmm_map_win(BLK_WIN, res_tile(MAYN_RES_STORAGE, 0), 0);
+    spi_bus_init(&g_spi0, BLK_WIN, res_tile(MAYN_RES_STORAGE, 0), BLK_BASE, 0);
+    spi_dev_init(&g_sd0_spi, &g_spi0, 0, 0);
+    g_root_blk.spi  = &g_sd0_spi;
+    g_root_blk.is64 = hw_is_64bit();
     g_inodes = (mfs_inode_t *)MFS_INO_BASE;
     g_bmp    = (int *)MFS_BMP_BASE;
     mfs_bind_meta();
@@ -161,32 +170,11 @@ static int *cache_slot_ptr(int slot) {
 }
 
 static void disk_read_sector(int lba, int *dst) {
-    vmm_map_win(BLK_WIN, res_tile(MAYN_RES_STORAGE, 0), 0);
-    poke(BLK_LBA, lba);
-    poke(BLK_CMD, 1);
-    int d = (int)dst;
-    if (d >= MFS_WIN_BASE && d < MFS_WIN_BASE + MFS_CACHE_SLOTS * MFS_BLK_WORDS) {
-        int off = MFS_CACHE_SH_OFF + (d - MFS_WIN_BASE);
-        if (drv_dma_tile_copy(res_tile(MAYN_RES_STORAGE, 0), 0x100, TILE_SHRAM, off, MFS_BLK_WORDS) == 0) return;
-    }
-    int i;
-    for (i = 0; i < MFS_BLK_WORDS; i++) dst[i] = peek(BLK_BUF + i);
+    if (blk_read(&g_root_blk, lba, dst) != 0) k_puts("[BLK] RD ERR\n");
 }
 
 static void disk_write_sector(int lba, const int *src) {
-    vmm_map_win(BLK_WIN, res_tile(MAYN_RES_STORAGE, 0), 0);
-    int s = (int)src;
-    int copied = 0;
-    if (s >= MFS_WIN_BASE && s < MFS_WIN_BASE + MFS_CACHE_SLOTS * MFS_BLK_WORDS) {
-        int off = MFS_CACHE_SH_OFF + (s - MFS_WIN_BASE);
-        copied = drv_dma_tile_copy(TILE_SHRAM, off, res_tile(MAYN_RES_STORAGE, 0), 0x100, MFS_BLK_WORDS) == 0;
-    }
-    if (!copied) {
-        int i;
-        for (i = 0; i < MFS_BLK_WORDS; i++) poke(BLK_BUF + i, src[i]);
-    }
-    poke(BLK_LBA, lba);
-    poke(BLK_CMD, 2);
+    if (blk_write(&g_root_blk, lba, src) != 0) k_puts("[BLK] WR ERR\n");
 }
 
 static void cache_init(void) {
@@ -1130,13 +1118,12 @@ int mfs_mount(void) {
     if (g_boot_mfs_lba <= 0) return -1;
     int base = g_boot_mfs_lba;
     int sb[MFS_BLK_WORDS];
-    vmm_map_win(BLK_WIN, res_tile(MAYN_RES_STORAGE, 0), 0);
-    poke(BLK_LBA, base);
-    poke(BLK_CMD, 1);
-    if (peek(BLK_STATUS) != 0 || peek(BLK_BUF + 0) != MFS3_MAGIC) return -1;
-
     int i;
-    for (i = 0; i < 16; i++) sb[i] = peek(BLK_BUF + i);
+
+    spi_bus_init(&g_spi0, BLK_WIN, res_tile(MAYN_RES_STORAGE, 0), BLK_BASE, 0);
+    spi_dev_init(&g_sd0_spi, &g_spi0, 0, 0);
+    if (blk_dev_init(&g_root_blk, &g_sd0_spi) != 0) return -1;
+    if (blk_read(&g_root_blk, base, sb) != 0 || sb[0] != MFS3_MAGIC) return -1;
 
     g_mfs_disk_mode  = 1;
     g_mfs_total_blks = sb[1];

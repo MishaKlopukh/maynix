@@ -36,6 +36,8 @@ C_MODS := \
     kernel/syscall.c \
     kernel/net.c \
     kernel/main.c \
+	drivers/spi.c \
+	drivers/blk.c \
     drivers/dma.c \
     drivers/math_hw.c \
     drivers/math_soft.c \
@@ -118,11 +120,11 @@ $(BUILD)/stage1_32.bin: boot/stage1_32.masm $(AS_MAYN) | $(BUILD)
 
 $(BUILD)/stage2_64.bin: boot/stage2.c include/maynix/hw.h include/maynix/hwinfo.h $(CC_MAYN) $(OBJ)/crt0.64.mo $(LD_MAYN) | $(BUILD)
 	$(CC_MAYN) -m64 -O2 -c -Iinclude/libc -Iinclude/maynix -o $(OBJ)/stage2.64.mo boot/stage2.c
-	$(LD_MAYN) -64 --org 0xF800 --entry _start -o $@ $(OBJ)/crt0.64.mo $(OBJ)/stage2.64.mo
+	$(LD_MAYN) -64 --org 0xFA00 --entry _start -o $@ $(OBJ)/crt0.64.mo $(OBJ)/stage2.64.mo
 
 $(BUILD)/stage2_32.bin: boot/stage2.c include/maynix/hw.h include/maynix/hwinfo.h $(CC_MAYN) $(OBJ)/crt0.32.mo $(LD_MAYN) | $(BUILD)
 	$(CC_MAYN) -m32 -O2 -c -Iinclude/libc -Iinclude/maynix -o $(OBJ)/stage2.32.mo boot/stage2.c
-	$(LD_MAYN) -32 --org 0xF800 --entry _start -o $@ $(OBJ)/crt0.32.mo $(OBJ)/stage2.32.mo
+	$(LD_MAYN) -32 --org 0xFA00 --entry _start -o $@ $(OBJ)/crt0.32.mo $(OBJ)/stage2.32.mo
 
 # Separate Compilation Rules: .c -> .masm -> .64.mo / .32.mo
 $(OBJ)/crt0.64.mo: kernel/crt0.masm $(AS_MAYN) | $(OBJ)
@@ -141,7 +143,7 @@ $(OBJ)/%.32.mo: %.c $(HDRS) $(CC_MAYN) | $(OBJ)
 	@mkdir -p $(dir $@)
 	$(CC_MAYN) -m32 -O2 -c -Iinclude/libc -Iinclude/maynix -o $@ $<
 
-# Keep the 32-bit kernel below the stage-2 loader's 0xF800 limit.
+# Keep the 32-bit kernel below the stage-2 loader's 0xFA00 limit.
 # O1 avoids code growth from leaf inlining in this large dispatch unit.
 $(OBJ)/kernel/syscall.32.mo: kernel/syscall.c $(HDRS) $(CC_MAYN) | $(OBJ)
 	$(CC_MAYN) -m32 -O1 -c -Iinclude/libc -Iinclude/maynix -o $@ $<
