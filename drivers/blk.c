@@ -47,85 +47,89 @@ int blk_dev_init(blk_dev_t *blk, spi_dev_t *spi) {
     return -1;
 }
 
-static int sd_read_sec512(const blk_dev_t *blk, int sd_lba, int *dst) {
-    const spi_dev_t *spi = blk->spi;
-    int i, b;
-    int words = blk->is64 ? 64 : 128;
-    int bytes_per_word = blk->is64 ? 8 : 4;
+#ifdef __MAYN_32__
+#define inline64 inline
+#else
+#define inline64
+#endif
 
-    spi_cs(spi, 1);
-    sd_send_cmd(spi, 17, sd_lba, 0x01); /* CMD17 */
-    if (spi_wait_r1(spi) != 0x00) {
-        spi_cs(spi, 0);
-        return -1;
-    }
-    while (spi_xfer(spi, 0xFF) != 0xFE) { /* wait for data token */ }
-
-    for (i = 0; i < words; i++) {
-        int w = 0;
-        for (b = 0; b < bytes_per_word; b++) {
-            w = (w << 8) | spi_xfer(spi, 0xFF);
-        }
-        dst[i] = w;
-    }
-    spi_xfer(spi, 0xFF);
-    spi_xfer(spi, 0xFF);
-    spi_cs(spi, 0);
-    return 0;
+static inline64 int spi_xfer_fast(int base, int tx) {
+    poke(base + SPI_OFF_TXRX, tx & 0xFF);
+    while (peek(base + SPI_OFF_STATUS) & 1) {}
+    return peek(base + SPI_OFF_TXRX) & 0xFF;
 }
 
-static int sd_write_sec512(const blk_dev_t *blk, int sd_lba, const int *src) {
+int blk_read(const blk_dev_t *blk, int lba, int *dst) {
     const spi_dev_t *spi = blk->spi;
-    int i, b;
+    int base = spi->bus->base;
+    int nsecs = blk->is64 ? 4 : 2;
     int words = blk->is64 ? 64 : 128;
-    int bytes_per_word = blk->is64 ? 8 : 4;
+    int bpw   = blk->is64 ? 8 : 4;
+    int s, i, b;
 
     spi_cs(spi, 1);
-    sd_send_cmd(spi, 24, sd_lba, 0x01); /* CMD24 */
+    sd_send_cmd(spi, 18, lba * nsecs, 0x01); /* CMD18 */
     if (spi_wait_r1(spi) != 0x00) {
         spi_cs(spi, 0);
         return -1;
     }
 
-    spi_xfer(spi, 0xFE);
-    for (i = 0; i < words; i++) {
-        int w = src[i];
-        for (b = bytes_per_word - 1; b >= 0; b--) {
-            spi_xfer(spi, (w >> (b * 8)) & 0xFF);
-        }
-    }
-    spi_xfer(spi, 0xFF);
-    spi_xfer(spi, 0xFF);
-
-    int resp = spi_wait_r1(spi) & 0x1F;
-    while (spi_xfer(spi, 0xFF) == 0x00) { /* wait while card busy */ }
-    spi_cs(spi, 0);
-
-    return (resp == 0x05) ? 0 : -1;
-}
-
-int blk_read(blk_dev_t *blk, int lba, int *dst) {
-    int nsecs = blk->is64 ? 4 : 2;
-    int wper  = blk->is64 ? 64 : 128;
-    int base  = lba * nsecs;
-    int s;
-
     for (s = 0; s < nsecs; s++) {
-        if (sd_read_sec512(blk, base + s, dst + s * wper) != 0)
-            return -1;
+        while (spi_xfer_fast(base, 0xFF) != 0xFE) {}
+        for (i = 0; i < words; i++) {
+            int w = 0;
+            for (b = 0; b < bpw; b++) {
+                w = (w << 8) | spi_xfer_fast(base, 0xFF);
+            }
+            dst[s * words + i] = w;
+        }
+        spi_xfer_fast(base, 0xFF); /* CRC */
+        spi_xfer_fast(base, 0xFF);
     }
+
+    sd_send_cmd(spi, 12, 0, 0x01); /* CMD12 stop transmission */
+    spi_xfer_fast(base, 0xFF);     /* stuff byte */
+    spi_wait_r1(spi);
+    while (spi_xfer_fast(base, 0xFF) == 0x00) {}
+    spi_cs(spi, 0);
     return 0;
 }
 
-int blk_write(blk_dev_t *blk, int lba, const int *src) {
+int blk_write(const blk_dev_t *blk, int lba, const int *src) {
+    const spi_dev_t *spi = blk->spi;
+    int base = spi->bus->base;
     int nsecs = blk->is64 ? 4 : 2;
-    int wper  = blk->is64 ? 64 : 128;
-    int base  = lba * nsecs;
-    int s;
+    int words = blk->is64 ? 64 : 128;
+    int bpw   = blk->is64 ? 8 : 4;
+    int s, i, b;
+
+    spi_cs(spi, 1);
+    sd_send_cmd(spi, 25, lba * nsecs, 0x01); /* CMD25 */
+    if (spi_wait_r1(spi) != 0x00) {
+        spi_cs(spi, 0);
+        return -1;
+    }
 
     for (s = 0; s < nsecs; s++) {
-        if (sd_write_sec512(blk, base + s, src + s * wper) != 0)
+        spi_xfer_fast(base, 0xFC); /* multi-block start token */
+        for (i = 0; i < words; i++) {
+            int w = src[s * words + i];
+            for (b = bpw - 1; b >= 0; b--) {
+                spi_xfer_fast(base, (w >> (b * 8)) & 0xFF);
+            }
+        }
+        spi_xfer_fast(base, 0xFF); /* dummy CRC */
+        spi_xfer_fast(base, 0xFF);
+        if ((spi_wait_r1(spi) & 0x1F) != 0x05) {
+            spi_cs(spi, 0);
             return -1;
+        }
+        while (spi_xfer_fast(base, 0xFF) == 0x00) {}
     }
+
+    spi_xfer_fast(base, 0xFD); /* stop-tran token */
+    spi_xfer_fast(base, 0xFF);
+    while (spi_xfer_fast(base, 0xFF) == 0x00) {}
+    spi_cs(spi, 0);
     return 0;
 }
