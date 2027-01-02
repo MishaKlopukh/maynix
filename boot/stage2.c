@@ -20,6 +20,11 @@
 #define SPI_CTRL (BLK_BASE + 1)
 #define SPI_DIV (BLK_BASE + 2)
 #define SPI_TXRX (BLK_BASE + 3)
+#define SPI_BURST (BLK_BASE + 4)
+#define SPI_BUF (BLK_BASE + 0x100)
+
+#define SPI_ASSERT   0x70 /* CS0_N=0, CS[3:1]=1, mode 0 */
+#define SPI_DEASSERT 0x78 /* all CS_N=1, mode 0 */
 
 #define MXBT_MAGIC 0x4D584254 /* "MXBT" */
 #define MXBI_MAGIC 0x4D584249 /* "MXBI" */
@@ -70,13 +75,18 @@ static int spi_wait_r1(void) {
   return 0xFF;
 }
 
-static void sd_read_sec512(int sd_lba, int *dst, int is64) {
-  int i, b;
-  int words = is64 ? 64 : 128;
-  int bytes_per_word = is64 ? 8 : 4;
+static void spi_burst(int mode) {
+  poke(SPI_BURST, mode);
+  while (peek(SPI_STATUS) & 1) { /* wait while BUSY */
+  }
+}
 
-  poke(SPI_CTRL, 0); /* CS_N = 0 */
-  spi_xfer(0x51);    /* CMD17 */
+static void sd_read_sec512(int sd_lba, int *dst, int is64) {
+  int i;
+  int words = is64 ? 64 : 128;
+
+  poke(SPI_CTRL, SPI_ASSERT); /* CS0_N = 0 */
+  spi_xfer(0x51);             /* CMD17 */
   spi_xfer((sd_lba >> 24) & 0xFF);
   spi_xfer((sd_lba >> 16) & 0xFF);
   spi_xfer((sd_lba >> 8) & 0xFF);
@@ -87,12 +97,9 @@ static void sd_read_sec512(int sd_lba, int *dst, int is64) {
   while (spi_xfer(0xFF) != 0xFE) { /* wait for data token */
   }
 
+  spi_burst(2); /* RX 512B -> sec_buf */
   for (i = 0; i < words; i++) {
-    int w = 0;
-    for (b = 0; b < bytes_per_word; b++) {
-      w = (w << 8) | spi_xfer(0xFF);
-    }
-    dst[i] = w;
+    dst[i] = peek(SPI_BUF + i);
   }
   spi_xfer(0xFF); /* CRC */
   spi_xfer(0xFF);
@@ -115,7 +122,7 @@ int main(void) {
 
   /* Map SPI Master and read MXBT Boot Superblock (LBA 0) */
   mux_map(BLK_WIN, TILE_BLK, 0);
-  poke(SPI_DIV, 0);
+  poke(SPI_DIV, 2);
   sd_read_blk(0, s2_sec_buf, is64);
   if ((s2_sec_buf[0] & 0xFFFFFFFF) != MXBT_MAGIC) {
     s2_putint(s2_sec_buf[0]);

@@ -66,20 +66,18 @@ static void spi_burst(int base, int mode) {
 
 int blk_read(const blk_dev_t *blk, int lba, int *dst) {
     const spi_dev_t *spi = blk->spi;
-    int base = spi->bus->base;
+    int base  = spi->bus->base;
     int nsecs = blk->is64 ? 4 : 2;
     int words = blk->is64 ? 64 : 128;
-    int bpw   = blk->is64 ? 8 : 4;
-    int s, i, b;
-
-    spi_cs(spi, 1);
-    sd_send_cmd(spi, 18, lba * nsecs, 0x01); /* CMD18 */
-    if (spi_wait_r1(spi) != 0x00) {
-        spi_cs(spi, 0);
-        return -1;
-    }
+    int s, i;
 
     for (s = 0; s < nsecs; s++) {
+        spi_cs(spi, 1);
+        sd_send_cmd(spi, 17, lba * nsecs + s, 0x01); /* CMD17 */
+        if (spi_wait_r1(spi) != 0x00) {
+            spi_cs(spi, 0);
+            return -1;
+        }
         while (spi_xfer_fast(base, 0xFF) != 0xFE) {}
         spi_burst(base, 2); /* RX 512B -> sec_buf */
         for (i = 0; i < words; i++) {
@@ -87,33 +85,27 @@ int blk_read(const blk_dev_t *blk, int lba, int *dst) {
         }
         spi_xfer_fast(base, 0xFF); /* CRC */
         spi_xfer_fast(base, 0xFF);
+        spi_cs(spi, 0);
+        spi_xfer_fast(base, 0xFF); /* 8 idle clocks before next CS */
     }
-
-    sd_send_cmd(spi, 12, 0, 0x01); /* CMD12 stop transmission */
-    spi_xfer_fast(base, 0xFF);     /* stuff byte */
-    spi_wait_r1(spi);
-    while (spi_xfer_fast(base, 0xFF) == 0x00) {}
-    spi_cs(spi, 0);
     return 0;
 }
 
 int blk_write(const blk_dev_t *blk, int lba, const int *src) {
     const spi_dev_t *spi = blk->spi;
-    int base = spi->bus->base;
+    int base  = spi->bus->base;
     int nsecs = blk->is64 ? 4 : 2;
     int words = blk->is64 ? 64 : 128;
-    int bpw   = blk->is64 ? 8 : 4;
-    int s, i, b;
-
-    spi_cs(spi, 1);
-    sd_send_cmd(spi, 25, lba * nsecs, 0x01); /* CMD25 */
-    if (spi_wait_r1(spi) != 0x00) {
-        spi_cs(spi, 0);
-        return -1;
-    }
+    int s, i;
 
     for (s = 0; s < nsecs; s++) {
-        spi_xfer_fast(base, 0xFC); /* multi-block start token */
+        spi_cs(spi, 1);
+        sd_send_cmd(spi, 24, lba * nsecs + s, 0x01); /* CMD24 */
+        if (spi_wait_r1(spi) != 0x00) {
+            spi_cs(spi, 0);
+            return -1;
+        }
+        spi_xfer_fast(base, 0xFE); /* single-block start token */
         for (i = 0; i < words; i++) {
             poke(base + SPI_OFF_BUF + i, src[s * words + i]);
         }
@@ -125,11 +117,8 @@ int blk_write(const blk_dev_t *blk, int lba, const int *src) {
             return -1;
         }
         while (spi_xfer_fast(base, 0xFF) == 0x00) {}
+        spi_cs(spi, 0);
+        spi_xfer_fast(base, 0xFF); /* 8 idle clocks before next CS */
     }
-
-    spi_xfer_fast(base, 0xFD); /* stop-tran token */
-    spi_xfer_fast(base, 0xFF);
-    while (spi_xfer_fast(base, 0xFF) == 0x00) {}
-    spi_cs(spi, 0);
     return 0;
 }

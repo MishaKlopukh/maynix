@@ -143,7 +143,7 @@ _spi_r1_ok:
 
 // ---- _sd_init: brings SD card out of IDLE into ready state ----
 _sd_init:
-    0 ~> SPI_DIV
+    2 ~> SPI_DIV
     SPI_DEASSERT ~> SPI_CTRL
     10 ~> _sd_cnt
 _sd_dummy:

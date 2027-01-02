@@ -155,7 +155,7 @@ static void mfs_hint_set(int v) {
 void mfs_ap_attach(void) {
     vmm_map_win(SHRAM_WIN, TILE_SHRAM, 0);
     vmm_map_win(MFS_WIN, TILE_SHRAM, MFS_CACHE_SH_OFF);
-    spi_bus_init(&g_spi0, BLK_WIN, res_tile(MAYN_RES_STORAGE, 0), BLK_BASE, 0);
+    spi_bus_init(&g_spi0, BLK_WIN, res_tile(MAYN_RES_STORAGE, 0), BLK_BASE, 2);
     spi_dev_init(&g_sd0_spi, &g_spi0, 0, 0);
     g_root_blk.spi  = &g_sd0_spi;
     g_root_blk.is64 = hw_is_64bit();
@@ -1120,7 +1120,7 @@ int mfs_mount(void) {
     int sb[MFS_BLK_WORDS];
     int i;
 
-    spi_bus_init(&g_spi0, BLK_WIN, res_tile(MAYN_RES_STORAGE, 0), BLK_BASE, 0);
+    spi_bus_init(&g_spi0, BLK_WIN, res_tile(MAYN_RES_STORAGE, 0), BLK_BASE, 2);
     spi_dev_init(&g_sd0_spi, &g_spi0, 0, 0);
     if (blk_dev_init(&g_root_blk, &g_sd0_spi) != 0) return -1;
     if (blk_read(&g_root_blk, base, sb) != 0 || sb[0] != MFS3_MAGIC) return -1;
